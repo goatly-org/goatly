@@ -21,8 +21,10 @@ import {
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
+  setHeapGrowing,
   workerBudgetMb,
   workerLimitMb,
+  workerResourceLimits,
   type WorkerHeap,
 } from "../utils/memory"
 import { writeFileIfChanged } from "../cache-layout"
@@ -276,7 +278,7 @@ function addGuard(sum: GuardStats, guard: GuardStats | undefined) {
   sum.releases += guard.releases
 }
 
-const formatMb = (n: number) =>
+export const formatMb = (n: number) =>
   n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.max(0, Math.round(n))} MB`
 
 /** the file in `cacheDir` with what the site's query workers needed in the last build */
@@ -474,7 +476,7 @@ export function createQueryWorkers(
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
-      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      ...workerResourceLimits(heap, limitMb),
     })
     const slot: Slot = {
       id,
@@ -898,6 +900,12 @@ export function createQueryWorkers(
           const input = governorInput(now, sample)
           const before = input.workers.filter((w) => !w.retiring).length
           const d = adaptive.governor.step(input)
+          // (V8's heap growth follows the free memory, too: see heapGrowingPercent)
+          const growing = setHeapGrowing(sample, d.zone !== "green")
+          if (growing !== undefined)
+            reporter.verbose(
+              `heap growth ${growing}% (${mb(sample.availMb)} free, the build uses ${mb(sample.ownMb)})`,
+            )
           const byId = new Map(live().map((s) => [s.id, s]))
           for (const [id, budget] of d.budgets) {
             const s = byId.get(id)

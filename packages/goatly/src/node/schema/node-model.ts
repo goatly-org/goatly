@@ -11,7 +11,7 @@ import {
   runQueryIds,
 } from "./query-engine"
 import { ALL_TYPES, QueryDependencies } from "../query/dependencies"
-import { inlineObjectRoots, trackInlineObjects } from "./inline-objects"
+import { HandedOut, inlineObjectRoot, trackInlineObjects } from "./inline-objects"
 
 export interface NodeModelOptions {
   schema: () => GraphQLSchema
@@ -27,12 +27,23 @@ export class LocalNodeModel {
   /** data dependencies of the running query (incremental query running) */
   readonly dependencies?: QueryDependencies
   private customContext: Record<string, unknown>
+  /**
+   * the nodes handed out through this model (and the models `withContext` derives from it) whose
+   * inline objects are not tracked yet: see HandedOut
+   */
+  readonly handedOut: HandedOut
 
-  constructor(options: NodeModelOptions, path?: string, dependencies?: QueryDependencies) {
+  constructor(
+    options: NodeModelOptions,
+    path?: string,
+    dependencies?: QueryDependencies,
+    handedOut = new HandedOut(),
+  ) {
     this.getSchema = options.schema
     this.customContext = options.customContext ?? {}
     this.path = path
     this.dependencies = dependencies
+    this.handedOut = handedOut
   }
 
   get schema() {
@@ -48,15 +59,20 @@ export class LocalNodeModel {
       { schema: this.getSchema, customContext: this.customContext },
       path,
       dependencies,
+      this.handedOut,
     )
   }
 
-  /** the same node model recording reads into `dependencies` */
+  /**
+   * The same node model recording reads into `dependencies`, for a step of a query (the fields of
+   * a node a filter or sort reads): what it hands out is kept for that step only.
+   */
   withDependencies(dependencies: QueryDependencies) {
     return new LocalNodeModel(
       { schema: this.getSchema, customContext: this.customContext },
       this.path,
       dependencies,
+      new HandedOut(this.handedOut),
     )
   }
 
@@ -83,32 +99,44 @@ export class LocalNodeModel {
     return (node) => name === node.internal.type
   }
 
-  getNodeById(args: { id: string; type?: unknown }, _pageDependencies?: unknown): Node | null {
+  /**
+   * `result` (here and below; goatly's own resolvers): whether the caller returns the nodes to the
+   * query executor as its field's value, which then hands them out (see HandedOut.completion)
+   */
+  getNodeById(
+    args: { id: string; type?: unknown },
+    _pageDependencies?: unknown,
+    result?: () => boolean,
+  ): Node | null {
     const { id, type } = args ?? ({} as any)
     if (!id) return null
     // (also when the node does not exist yet: creating it changes the result)
     this.dependencies?.addNode(id)
     const node = getNode(id)
     if (!node || !this.matchesType(node, type)) return null
-    trackInlineObjects(node)
+    trackInlineObjects(node, this.handedOut, result)
     return node
   }
 
-  getNodesByIds(args: { ids: string[]; type?: unknown }, _pageDependencies?: unknown): Node[] {
+  getNodesByIds(
+    args: { ids: string[]; type?: unknown },
+    _pageDependencies?: unknown,
+    result?: () => boolean,
+  ): Node[] {
     const { ids, type } = args ?? ({} as any)
     if (!Array.isArray(ids)) return []
-    const result: Node[] = []
+    const nodes: Node[] = []
     // (the type is looked up once a node is found, as before)
     let matches: ((node: Node) => boolean) | undefined
     for (const id of ids) {
       this.dependencies?.addNode(id)
       const node = getNode(id)
       if (node && (matches ??= this.typeMatcher(type))(node)) {
-        trackInlineObjects(node)
-        result.push(node)
+        trackInlineObjects(node, this.handedOut, result)
+        nodes.push(node)
       }
     }
-    return result
+    return nodes
   }
 
   /** @deprecated removed in Gatsby 5 – kept for older plugins */
@@ -130,6 +158,7 @@ export class LocalNodeModel {
   async findAll(
     args: { type: unknown; query?: { filter?: any; sort?: any; skip?: number; limit?: number } },
     _options?: { connectionType?: string },
+    result?: () => boolean,
   ): Promise<{ entries: Node[]; totalCount: () => Promise<number> }> {
     const type = this.resolveType(args.type)
     if (!type) return { entries: [], totalCount: async () => 0 }
@@ -146,7 +175,7 @@ export class LocalNodeModel {
           ? ids.slice(skip, limit !== undefined ? skip + limit : undefined)
           : ids
       const entries = nodesByIds(pageIds)
-      for (const n of entries) trackInlineObjects(n)
+      for (const n of entries) trackInlineObjects(n, this.handedOut, result)
       return { entries, totalCount: async () => ids.length }
     }
     const all = await runQuery(
@@ -157,22 +186,23 @@ export class LocalNodeModel {
     const limit = args.query?.limit
     // (a copy: the query engine's result arrays are shared cache entries callers might mutate)
     const entries = all.slice(skip, limit !== undefined ? skip + limit : undefined)
-    for (const n of entries) trackInlineObjects(n)
+    for (const n of entries) trackInlineObjects(n, this.handedOut, result)
     return { entries, totalCount: async () => all.length }
   }
 
   async findOne(
     args: { type: unknown; query?: { filter?: any; sort?: any } },
     _options?: unknown,
+    result?: () => boolean,
   ): Promise<Node | null> {
     const type = this.resolveType(args.type)
     if (!type) return null
-    const result = await runQuery(
+    const found = await runQuery(
       { type, query: args.query, firstOnly: true },
       { schema: this.schema, context: this.createResolverContext() },
     )
-    const node = result[0] ?? null
-    if (node) trackInlineObjects(node)
+    const node = found[0] ?? null
+    if (node) trackInlineObjects(node, this.handedOut, result)
     return node
   }
 
@@ -205,7 +235,8 @@ export class LocalNodeModel {
     let node: Node | undefined
     if (obj?.internal?.type && obj.id) node = obj
     else {
-      const rootId = obj && typeof obj === "object" ? inlineObjectRoots.get(obj) : undefined
+      const rootId =
+        obj && typeof obj === "object" ? inlineObjectRoot(obj, this.handedOut) : undefined
       node = rootId ? getNode(rootId) : undefined
     }
     let last: Node | undefined
@@ -218,6 +249,16 @@ export class LocalNodeModel {
     return predicate ? null : (last ?? null)
   }
 
+  /**
+   * `node` is handed to the resolvers of this model's query (goatly's own resolvers and query
+   * engine call this): its objects are tracked when a lookup can concern them, see
+   * trackInlineObjects. `result`: see getNodeById.
+   */
+  handOut(node: Node, result?: () => boolean) {
+    trackInlineObjects(node, this.handedOut, result)
+  }
+
+  /** Gatsby's API, for plugins: the objects of `node` are known from now on */
   trackInlineObjectsInRootNode(node: Node) {
     trackInlineObjects(node)
   }

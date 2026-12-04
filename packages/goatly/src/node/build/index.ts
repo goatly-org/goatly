@@ -34,7 +34,7 @@ import { logicalCpus } from "../utils/cpus"
 import {
   createInProcessPool,
   createWorkerPool,
-  defaultWorkerCount,
+  defaultWorkers,
   fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
@@ -58,6 +58,7 @@ import {
 import {
   createAdaptivePool,
   createQueryWorkers,
+  formatMb,
   mergeRunResults,
   readWorkerNeed,
   type QueryWorkers,
@@ -85,6 +86,9 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  followHeapGrowing,
+  setHeapGrowing,
+  type HeapGrowingFollower,
   heapText,
   planQueryWorkers,
   planRenderWorkers,
@@ -190,6 +194,24 @@ async function writeJson(file: string, value: unknown) {
  * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
+  // (the heaps' growth follows the free memory while the build runs: see followHeapGrowing)
+  const heapGrowing = followHeapGrowing({
+    onChange: (percent, sample) =>
+      reporter.verbose(
+        `heap growth ${percent}% (${formatMb(sample.availMb)} free, the build uses ${formatMb(sample.ownMb)})`,
+      ),
+  })
+  try {
+    return await runBuild(options, heapGrowing)
+  } finally {
+    heapGrowing.stop()
+  }
+}
+
+async function runBuild(
+  options: BuildOptions,
+  heapGrowing: HeapGrowingFollower,
+): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
@@ -353,6 +375,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
+          generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
         }) +
@@ -367,7 +390,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlinePageData: !!config.inlinePageData,
       inlineCss: !!config.inlineCss,
       publicDir,
-      generator: GENERATOR,
+      generator: config.generatorMeta !== false && GENERATOR,
       renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
     return { manifest, buildHash, ssrHash, rendererOptions }
@@ -441,7 +464,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // GOATLY_WORKERS=<n>: exactly n workers (as many as fit), fixed at the start; else the
   // adaptive pool starts up to `renderWorkers` / GOATLY_RENDER_WORKERS / the cores − 1
   const fixedWorkers = fixedWorkerCount()
-  const workerCount = fixedWorkers ?? defaultWorkerCount(config.renderWorkers)
+  const workersFor = defaultWorkers(config.renderWorkers)
+  const workerCount = fixedWorkers ?? workersFor(dirty.length)
+  // (2 CPUs, a large build: a worker on each – both, or the main thread as for a smaller build)
+  const allOrNone = fixedWorkers === undefined && workerCount > workersFor(0)
   let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
@@ -465,6 +491,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ds.trimCache?.()
     releaseCaches()
   }
+  // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
+  setHeapGrowing()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
@@ -472,6 +500,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     sharedDatastore: !!ds.sharedAcrossThreads,
     // (what the site's workers needed in the last build, see createAdaptivePool)
     learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
+    pages: dirty.length,
   })
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
@@ -494,7 +523,11 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }`,
     )
   }
-  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : 2)
+  if (wantParallel && adaptive && allOrNone && workerPlan.count < workerCount)
+    reporter.verbose(
+      `not enough memory for ${workerCount} query workers – running the page queries in the main thread`,
+    )
+  const parallel = wantParallel && workerPlan.count >= (adaptive && !allOrNone ? 1 : 2)
   if (wantParallel && !parallel) adaptive?.close()
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
@@ -799,6 +832,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await mapLimit(queryPages, 64, async (page) => {
       results.set(page.path, await runPageQuery(page))
       progress.tick()
+      // (queries resolve without a turn of the event loop: no timer fires while they run, and
+      // their results are held until the pages are rendered)
+      heapGrowing.check()
     })
     progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
@@ -871,12 +907,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
       // left – none could start any more – are rendered here, in the main thread)
+      const renderWorkers = fixedWorkers ?? workersFor(outdated.length)
       const renderPlan =
-        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1 || parallel
+        outdated.length < IN_PROCESS_THRESHOLD || renderWorkers === 1 || parallel
           ? undefined
           : planRenderWorkers({
-              wanted: workerCount,
+              wanted: renderWorkers,
               batches: Math.ceil(outdated.length / BATCH_SIZE),
+              pages: outdated.length,
             })
       if (renderPlan)
         reporter.verbose(`render workers: ${renderPlan.count}, ${heapText(renderPlan.heap)}`)

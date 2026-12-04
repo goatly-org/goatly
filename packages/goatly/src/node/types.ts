@@ -151,6 +151,8 @@ export interface GoatlyExtras {
   inlinePageData?: boolean
   /** Inline the CSS of a page into <style> tags (Gatsby default) instead of <link> tags */
   inlineCss?: boolean
+  /** Add `<meta name="generator" content="goatly ...">` to the `<head>` of pages (default: true) */
+  generatorMeta?: boolean
   /** Server-render pages in `develop` (default: true) */
   devSSR?: boolean
   /** What renders the pages instead of react-dom: `{ name, module, options? }`, see node/renderer.ts */

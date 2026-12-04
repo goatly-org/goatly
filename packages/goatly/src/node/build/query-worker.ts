@@ -330,6 +330,8 @@ async function main(data: QueryWorkerData) {
           limitMb: limitMb
             ? Math.max(RENDER_THREAD_MIN_MB, Math.round(limitMb - heapMb))
             : undefined,
+          // (pages are rendered there: the young generation planned for this worker)
+          youngMb: resourceLimits?.maxYoungGenerationSizeMb,
           // (the main thread stops this worker and builds its pages again, like when the worker
           // itself runs out of memory or exits)
           onDeath: (error, oom) =>
@@ -510,7 +512,8 @@ async function main(data: QueryWorkerData) {
         taskChars = 0
         // (the chunk's new directories once each, before its pages are written – not two
         // recursive mkdirs per page in the renderer)
-        await dirs?.ensure(outputDirs(chunk))
+        const made = dirs?.ensure(outputDirs(chunk))
+        if (made) await made
         const res = await renderer!.renderBatch(chunk)
         addPageDataStats((timings.pageData ??= emptyPageDataStats()), res.pageData)
         if (renderThread) {
@@ -668,7 +671,8 @@ async function main(data: QueryWorkerData) {
           renderer =
             (wantsRenderThread(true) ? await startRenderThreadFor(job.renderer) : undefined) ??
             (await createRenderer(job.renderer))
-          dirs = createDirectoryMaker(job.publicDir)
+          // (this thread waits for the directories: made synchronously while the disk is fast)
+          dirs = createDirectoryMaker(job.publicDir, { sync: true })
         } catch (e) {
           // (reported for each page this worker gets – they are not built)
           setupError = e instanceof Error ? e : new Error(String(e))

@@ -52,6 +52,10 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
     })
   })
 
+  it("leaves the generator meta tag out with generatorMeta: false", () => {
+    expect(read("index.html")).not.toContain('<meta name="generator"')
+  })
+
   it("sources nodes from a local TypeScript plugin with validated options and type builders", () => {
     const html = read("index.html")
     expect(html).toContain("Product 3")
