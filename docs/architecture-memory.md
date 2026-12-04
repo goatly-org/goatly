@@ -262,15 +262,21 @@ what they save:
   and at least 2 GB – builds set 100% instead: 4% less time and 5–7% less CPU time for 50–180 MB
   more memory on the same two sites. It goes back to 50% when the free memory falls below 3 times
   what the build uses (or 1.5 GB), and at once when the memory governor of the query workers
-  leaves its green zone. V8 reads the setting whenever it computes a heap's next limit, so a
-  change reaches every running thread with its next collection of the old generation.
-  `GOATLY_HEAP_GROWING_PERCENT=<percent>` fixes it.
-- **Nodes read once are not kept.** The logfile store's cache of decoded nodes kept every node a
-  thread read until thousands of others pushed it out: long enough to be moved to the old
-  generation, where a node read once – the node of the page a query runs for – is garbage that
-  only a full collection frees. Now a node is kept when it is decoded a second time (the author,
-  the category, the site's settings); a node read for the first time stays for the next 32 reads,
-  so the reads of one query get the same object.
+  leaves its green zone. Every build looks at the memory once a second for as long as it runs –
+  also one whose pages the main thread builds, one with `GOATLY_WORKERS`, and while render workers
+  run; the page queries of the main thread, which keep the event loop from its timers, ask for
+  that look themselves. So a heap's next limit is twice its live size at most, and it was
+  computed while the free memory was 3 times all the build used. V8 reads the setting whenever it
+  computes a heap's next limit, so a change reaches every running thread with its next collection
+  of the old generation. `GOATLY_HEAP_GROWING_PERCENT=<percent>` fixes it.
+- **Query workers don't keep nodes they read once.** The logfile store's cache of decoded nodes
+  kept every node a thread read until thousands of others pushed it out: long enough to be moved
+  to the old generation, where a node read once – the node of the page a query runs for – is
+  garbage that only a full collection frees. In a query worker a node is now kept when it is
+  decoded a second time (the author, the category, the site's settings); a node read for the
+  first time stays for the next 32 reads, so the reads of one query get the same object. The main
+  thread, where nodes are written, keeps what it reads as before: `createParentChildLink` writes
+  a parent a plugin read – and may have changed – from the object in the cache.
 - **Page files are written from parts.** The document is rendered around a placeholder for the
   page's markup (unless the site has an `html.js` of its own, which gets the markup), and the
   parts of the HTML and of page-data.json are encoded one after the other into a buffer the
