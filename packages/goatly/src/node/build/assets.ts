@@ -138,4 +138,52 @@ export class AssetResolver {
     }
     return map
   }
+
+  /**
+   * The parts of Gatsby's public/webpack.stats.json that plugins read after the build:
+   * `assetsByChunkName` (the files of each named chunk group, relative to public/, without a
+   * leading slash or the path prefix) and `namedChunkGroups` (the same files as `{ name }`
+   * assets). The client entry is the group `app`, like Gatsby's, and each page component is the
+   * group of its component chunk name (`component---src-pages-index-jsx`), with everything it
+   * loads statically, including what it shares with the entry, as webpack lists it.
+   *
+   * gatsby-plugin-netlify reads it to give these files immutable caching headers in _headers (and
+   * fails the build without the file). Webpack lists only JS and CSS files here, because Gatsby
+   * writes the images and fonts the code imports to public/static/, which the plugin covers with a
+   * `/static/*` rule. Vite writes them next to the chunks in public/assets/, so they are listed
+   * too: they are content-hashed like the chunks, and get the same headers.
+   */
+  webpackStats(components: Map<string, string>): {
+    assetsByChunkName: Record<string, string[]>
+    namedChunkGroups: Record<string, { name: string; assets: { name: string }[] }>
+  } {
+    const groupFiles = (key: string) => {
+      const files = new Set<string>()
+      const assets = new Set<string>()
+      const visit = (k: string, seen: Set<string>) => {
+        if (seen.has(k)) return
+        seen.add(k)
+        const chunk = this.manifest[k]
+        if (!chunk) return
+        files.add(chunk.file)
+        for (const c of chunk.css ?? []) files.add(c)
+        for (const a of chunk.assets ?? []) assets.add(a)
+        for (const i of chunk.imports ?? []) visit(i, seen)
+      }
+      visit(key, new Set())
+      return [...files, ...assets]
+    }
+    const assetsByChunkName: Record<string, string[]> = { app: groupFiles(this.entryKey) }
+    for (const [chunkName, componentPath] of components) {
+      const key = this.keyFor(componentPath)
+      if (key) assetsByChunkName[chunkName] = groupFiles(key)
+    }
+    const namedChunkGroups = Object.fromEntries(
+      Object.entries(assetsByChunkName).map(([name, files]) => [
+        name,
+        { name, assets: files.map((file) => ({ name: file })) },
+      ]),
+    )
+    return { assetsByChunkName, namedChunkGroups }
+  }
 }

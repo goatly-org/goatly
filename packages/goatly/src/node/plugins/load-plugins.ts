@@ -43,7 +43,7 @@ const BUILT_IN_REPLACEMENTS = new Set(["gatsby-plugin-page-creator"])
 const UNSUPPORTED_PLUGINS = new Map<string, string>([
   [
     "gatsby-plugin-offline",
-    `"gatsby-plugin-offline" is not supported by goatly: it generates its service worker from webpack's build output (public/webpack.stats.json), which goatly doesn't produce.
+    `"gatsby-plugin-offline" is not supported by goatly: it generates its service worker from webpack's build output (its webpack-runtime and app chunks, and their file names), which goatly doesn't produce.
 
 To migrate, remove it from your plugins:
   - If the site was deployed with it, add "gatsby-plugin-remove-serviceworker" for a while. It replaces public/sw.js with a service worker that removes itself, so visitors' browsers stop serving the old cached site.
