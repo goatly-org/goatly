@@ -13,7 +13,7 @@ import {
   runQueryIds,
   type RunQueryArgs,
 } from "./query-engine"
-import { rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
+import { handOutNode, rootFree, sharedArgs, withSyncVariant } from "./inline-objects"
 
 export interface PaginationArgs {
   skip?: number
@@ -57,9 +57,13 @@ export function findOneResolver(typeName: string) {
     query: { filter: Object.keys(args).length ? args : undefined },
     firstOnly: true,
   })
-  const found = (result: Node[], context: any) => {
+  // (the node is the field's value – unless another resolver wraps this one, see
+  // HandedOut.completion)
+  const direct = (info: GraphQLResolveInfo) => () =>
+    info.parentType.getFields()[info.fieldName]?.resolve === resolveFindOne
+  const found = (result: Node[], context: any, info: GraphQLResolveInfo) => {
     const node = result[0] ?? null
-    if (node) context.nodeModel?.trackInlineObjectsInRootNode?.(node)
+    if (node) handOutNode(context.nodeModel, node, direct(info))
     return node
   }
   const resolveFindOne = async function resolveFindOne(
@@ -68,7 +72,7 @@ export function findOneResolver(typeName: string) {
     context: any,
     info: GraphQLResolveInfo,
   ) {
-    return found(await runQuery(query(args, info), { schema: info.schema, context }), context)
+    return found(await runQuery(query(args, info), { schema: info.schema, context }), context, info)
   }
   // (a lookup by id answers without a promise)
   return withSyncVariant(
@@ -82,7 +86,9 @@ export function findOneResolver(typeName: string) {
       const q = query(args, info)
       const rc = { schema: info.schema, context }
       const byId = runIdQuery(q, rc)
-      return byId ? found(byId, context) : runQuery(q, rc).then((result) => found(result, context))
+      return byId
+        ? found(byId, context, info)
+        : runQuery(q, rc).then((result) => found(result, context, info))
     },
   )
 }
@@ -100,6 +106,8 @@ export function paginateIds(
   context: any,
   /** the top-level fields the query reads of the nodes (connectionReadFields), if known */
   reads?: ReadonlySet<string>,
+  /** the connection is a field's value, the query executor gets its nodes (HandedOut.completion) */
+  direct = false,
 ) {
   const totalCount = ids.length
   const pageIds =
@@ -118,8 +126,9 @@ export function paginateIds(
         : 1,
     totalCount,
   }
+  const result = () => direct
   const track = (node: Node) => {
-    context?.nodeModel?.trackInlineObjectsInRootNode?.(node)
+    handOutNode(context?.nodeModel, node, result)
     return node
   }
   if (pageIds.length <= LAZY_LIST_THRESHOLD) {
@@ -192,6 +201,7 @@ function resolveFindManyOf(typeName: string) {
         { skip: args.skip ?? 0, limit: args.limit },
         context,
         direct ? connectionReadFields(info, typeName) : undefined,
+        direct,
       )
     }
     const type = info.schema.getType(typeName)!
@@ -200,8 +210,8 @@ function resolveFindManyOf(typeName: string) {
       { schema: info.schema, context },
     )
     const result = paginate(all, { skip: args.skip ?? 0, limit: args.limit })
-    if (context.nodeModel?.trackInlineObjectsInRootNode)
-      for (const n of result.nodes) context.nodeModel.trackInlineObjectsInRootNode(n)
+    const direct = () => info.parentType.getFields()[info.fieldName]?.resolve === resolveFindMany
+    for (const n of result.nodes) if (!handOutNode(context.nodeModel, n, direct)) break
     return result
   }
 }

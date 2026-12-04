@@ -79,6 +79,8 @@ Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on
 - [Data from an API](docs/benchmarks.md#data-from-an-api): the same posts from a REST API build cold
   in 11.7 s, and in 28 s with 33 KB pages that reference each other
   ([large profile](docs/benchmarks.md#bigger-pages-the-large-profile)).
+- [Data from a GraphQL API](docs/benchmarks.md#data-from-a-graphql-api): 98,862 pages of nine node types,
+  sourced the way gatsby-graphql-source-toolkit does, build cold in 54 s on Node with 2.0 GB.
 - [Page queries](docs/benchmarks.md#page-queries) alone, with the compiled query execution.
 
 On large sites, query workers follow the memory that is free now (an adaptive pool;
@@ -898,7 +900,8 @@ again. More in [`docs/`](docs/README.md).
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
-  [`examples/benchmark`](examples/benchmark) and [`examples/benchmark-api`](examples/benchmark-api).
+  [`examples/benchmark`](examples/benchmark), [`examples/benchmark-api`](examples/benchmark-api)
+  and [`examples/benchmark-graphql`](examples/benchmark-graphql).
 
 ## Development
 

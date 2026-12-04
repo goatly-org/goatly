@@ -41,8 +41,14 @@ export interface RenderPageInput {
 }
 
 export interface RenderPageOutput {
+  /** the document */
   html: string
-  /** the page's markup, when `bodyPlaceholder` stands in for it in `html` */
+  /**
+   * The document in parts that follow each other: a build writes them one after the other (see
+   * writePageFile), without joining them into `html` first
+   */
+  parts: string[]
+  /** the page's markup, when `bodyPlaceholder` stands in for it in `html` (and `parts`) */
   body?: string
   staticQueryHashes: string[]
 }
@@ -51,6 +57,26 @@ const runner = createApiRunner(ssrPlugins)
 const PREAMBLE_PLACEHOLDER = "__goatly_head__"
 /** `"portal"` head mode: where the Head export's non-meta elements go (after stylesheets, like Gatsby 5) */
 const HEAD_REST_PLACEHOLDER = "__goatly_head_rest__"
+/**
+ * What stands for the page's markup while the default html.js renders the document around it
+ * (unique per process: nothing a page renders can contain it)
+ */
+const BODY_PLACEHOLDER = `__goatly_body_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}__`
+
+/** puts `content` in place of `marker` (first occurrence), or before `</head>` without one */
+function insert(parts: string[], marker: string, content: string) {
+  for (const [text, length] of [
+    [marker, marker.length],
+    ["</head>", 0],
+  ] as const)
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!
+      const at = part.indexOf(text)
+      if (at === -1) continue
+      parts.splice(i, 1, part.slice(0, at), content, part.slice(at + length))
+      return
+    }
+}
 
 const flatten = (components: unknown): ReactNode[] =>
   ([] as unknown[]).concat(components).flat(Infinity).filter(Boolean) as ReactNode[]
@@ -302,30 +328,51 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
   })
 
   const HtmlComponent = Html?.default ?? Html
-  const markup = renderDocument(
-    createElement(HtmlComponent, {
-      ...bodyProps,
-      headComponents: withKeys(headComponents, "head"),
-      htmlAttributes,
-      bodyAttributes,
-      preBodyComponents: withKeys(preBodyComponents, "pre"),
-      postBodyComponents: withKeys(postBodyComponents, "post"),
-      body: input.bodyPlaceholder ?? body,
-      path: pagePath,
-    }),
-  )
+  // The default html.js writes `body` into the document as it is, once: it renders the document
+  // around a short placeholder, and the page's markup becomes a part of its own between the two
+  // halves. With the markup inside, the document – the size of the page – is copied once when the
+  // head's placeholder is looked up in it (a string React concatenated is flattened by the search).
+  // A html.js of the site may do anything with `body`: it gets the markup.
+  const aroundBody = (HtmlComponent as { goatlyDefaultHtml?: boolean }).goatlyDefaultHtml === true
+  const document = (bodyMarkup: string) =>
+    renderDocument(
+      createElement(HtmlComponent, {
+        ...bodyProps,
+        headComponents: withKeys(headComponents, "head"),
+        htmlAttributes,
+        bodyAttributes,
+        preBodyComponents: withKeys(preBodyComponents, "pre"),
+        postBodyComponents: withKeys(postBodyComponents, "post"),
+        body: bodyMarkup,
+        path: pagePath,
+      }),
+    )
+  // The document in parts (slices of the markup, not copies): a build writes them as they are
+  let parts: string[] | undefined
+  // (develop: the document gets the placeholder in place of the markup, see `bodyPlaceholder`)
+  if (input.bodyPlaceholder !== undefined) parts = [document(input.bodyPlaceholder)]
+  else if (aroundBody) {
+    const around = document(BODY_PLACEHOLDER)
+    const at = around.indexOf(BODY_PLACEHOLDER)
+    if (at !== -1) parts = [around.slice(0, at), body, around.slice(at + BODY_PLACEHOLDER.length)]
+  }
+  parts ??= [document(body)]
   const placeholder = `<meta name="${PREAMBLE_PLACEHOLDER}"/>`
   const restPlaceholder = `<noscript id="${HEAD_REST_PLACEHOLDER}"></noscript>`
-  const insert = (html: string, marker: string, content: string) =>
-    html.includes(marker)
-      ? html.replace(marker, () => content)
-      : html.replace("</head>", () => `${content}</head>`)
-  let out = insert(markup, placeholder, preamble + head.meta + (input.headHtml ?? ""))
-  if (head.rest) out = insert(out, restPlaceholder, head.rest)
+  insert(parts, placeholder, preamble + head.meta + (input.headHtml ?? ""))
+  if (head.rest) insert(parts, restPlaceholder, head.rest)
   // (a renderer may write the doctype itself when it renders <html>)
-  const html = /^<!doctype /i.test(out) ? out : `<!DOCTYPE html>${out}`
+  let start = ""
+  for (let i = 0; i < parts.length && start.length < 10; i++)
+    start += parts[i]!.slice(0, 10 - start.length)
+  if (!/^<!doctype /i.test(start)) parts.unshift("<!DOCTYPE html>")
+  parts = parts.filter((part) => part.length > 0)
+  let html: string | undefined
   return {
-    html,
+    get html() {
+      return (html ??= parts.join(""))
+    },
+    parts,
     ...(input.bodyPlaceholder !== undefined && { body }),
     staticQueryHashes: [...ssr.staticQueryUsage].sort(),
   }
