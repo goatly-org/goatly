@@ -1,3 +1,7 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { extractFromSource } from "../src/node/query/extract"
 import {
@@ -283,6 +287,30 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     // a syntax error is left to Vite's transform, which reports it
     expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toBe(null)
   })
+  it("converts require() of an identifier that `define` sets to a string (gatsby-plugin-layout)", () => {
+    const code = `var Layout = require(GATSBY_LAYOUT_COMPONENT_PATH)\nmodule.exports = Layout`
+    const defines = { GATSBY_LAYOUT_COMPONENT_PATH: JSON.stringify("/site/src/layouts/index.js") }
+    const out = transformCommonJsApiFile(code, "/x/node_modules/p/wrap-page.js", defines)!
+    expect(out).toContain(`import * as __goatly_req_0__ns from "/site/src/layouts/index.js";`)
+    expect(out).toContain("var Layout = __goatly_req_0")
+    // Windows paths (require.resolve in gatsby-config) get forward slashes
+    const win = { GATSBY_LAYOUT_COMPONENT_PATH: JSON.stringify("C:\\site\\src\\layout.js") }
+    expect(transformCommonJsApiFile(code, "/x.js", win)).toContain(`from "C:/site/src/layout.js";`)
+    // undefined, or defined as something other than a string: left as it is
+    const others: (Record<string, string> | undefined)[] = [
+      undefined,
+      {},
+      { GATSBY_LAYOUT_COMPONENT_PATH: "1" },
+      { GATSBY_LAYOUT_COMPONENT_PATH: "window.layoutPath" },
+    ]
+    for (const d of others)
+      expect(transformCommonJsApiFile(code, "/x.js", d)).not.toContain("import ")
+    expect(
+      transformRequireInEsm(`export const L = require(LAYOUT)`, "/site/src/x.js", {
+        LAYOUT: JSON.stringify("./layout.js"),
+      })!.code,
+    ).toContain(`from "./layout.js"`)
+  })
   it("runs converted CommonJS code like Node.js does (top-level return, this === exports)", async () => {
     const out = transformCommonJsApiFile(
       [
@@ -297,6 +325,27 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     const mod = await import(/* @vite-ignore */ url)
     expect(mod.default).toEqual({ self: true, a: 1 })
     expect(mod.a).toBe(1)
+  })
+  it("require() of a CommonJS module that exports a function with __esModule returns the function", async () => {
+    // @babel/runtime/helpers/interopRequireDefault, which gatsby-plugin-manifest's gatsby-ssr
+    // requires: Node 24+ adds "module.exports" to the namespace of a CommonJS module
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-"))
+    try {
+      const helper = path.join(dir, "interopRequireDefault.cjs")
+      fs.writeFileSync(
+        helper,
+        `function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e } }\n` +
+          `module.exports = _interopRequireDefault, module.exports.__esModule = true, module.exports["default"] = module.exports`,
+      )
+      const out = transformCommonJsApiFile(
+        `var _interop = require(${JSON.stringify(pathToFileURL(helper).href)})\nexports.wrapped = _interop(1)`,
+        "/x/node_modules/p/common.js",
+      )!
+      const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out)}`)
+      expect(mod.default.wrapped).toEqual({ default: 1 })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
   it("rewrites <html>/<body> in Head exports", () => {
     const out = transformHtmlBodyJsx(

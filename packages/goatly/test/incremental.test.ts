@@ -9,7 +9,7 @@ import { freshState, actionsFor } from "./helpers"
 import { buildSchema, createGraphQLContext } from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { getNode } from "../src/node/datastore"
-import { inlineObjectRoots, trackInlineObjects } from "../src/node/schema/inline-objects"
+import { inlineObjectRoot, trackInlineObjects } from "../src/node/schema/inline-objects"
 import { buildObjectType, buildUnionType } from "../src/node/schema/type-builders"
 import { QueryDependencies } from "../src/node/query/dependencies"
 import {
@@ -233,7 +233,7 @@ describe("query dependency tracking", () => {
     const tracked = () => {
       const doc = node("Doc", "doc-x", { meta: { title: "X" } }) as any
       trackInlineObjects(doc)
-      return inlineObjectRoots.get(doc.meta)
+      return inlineObjectRoot(doc.meta)
     }
     freshState()
     // (until a schema is built)

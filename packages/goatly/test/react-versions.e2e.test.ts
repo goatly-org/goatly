@@ -335,6 +335,42 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         await page.close()
       })
 
+      it("lets the browser restore the scroll position on reload, before the first paint", async () => {
+        const { page, errors } = await load("/about/")
+        await page.evaluate(() => window.scrollTo(0, 1500))
+        await expect
+          .poll(() => page.evaluate(() => sessionStorage.getItem("@@scroll|/about/|initial")))
+          .toBe("[0,1500]")
+        // while the page is open, client-side navigation scrolls itself
+        expect(await page.evaluate(() => history.scrollRestoration)).toBe("manual")
+        // the scroll position of every frame from the start of the reloaded document
+        await page.addInitScript(() => {
+          const w = window as any
+          w.__restoration = history.scrollRestoration
+          w.__frames = []
+          const frame = () => {
+            w.__frames.push(Math.round(window.scrollY))
+            if (!w.__initialClientRender) requestAnimationFrame(frame)
+          }
+          requestAnimationFrame(frame)
+        })
+        await page.reload()
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        const { restoration, frames } = await page.evaluate(() => ({
+          restoration: (window as any).__restoration,
+          frames: (window as any).__frames as number[],
+        }))
+        // the setting went back to "auto" when the page was left …
+        expect(restoration).toBe("auto")
+        // … so no frame was painted at the top before hydration
+        expect(frames.length).toBeGreaterThan(0)
+        expect(new Set(frames)).toEqual(new Set([1500]))
+        expect(await page.evaluate(() => Math.round(window.scrollY))).toBe(1500)
+        expect(await page.evaluate(() => history.scrollRestoration)).toBe("manual")
+        expect(errors).toEqual([])
+        await page.close()
+      })
+
       it("updates the Head on client-side navigation (before onRouteUpdate)", async () => {
         const { page, errors } = await load("/")
         await page.evaluate(() => ((window as any).__noReload = true))

@@ -3,6 +3,7 @@ import { MagicString } from "magic-string"
 import { extractFromSource } from "../query/extract"
 import { getStaticExports } from "../plugins/static-exports"
 import { parseSync, walk } from "../utils/parser"
+import { slash } from "../utils/paths"
 
 /**
  * Transforms `graphql` documents (tags and `graphql()` calls): static queries become imports of
@@ -95,8 +96,13 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 
-/** What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules). */
-const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
+/**
+ * What `require(x)` returns, given `import * as ns from x` (CommonJS, ESM and asset modules).
+ * `"module.exports"` is not a named export: Node 24+ adds it to the namespace of every CommonJS
+ * module (the same value as `default`), so counting it made a `module.exports = function` with
+ * `__esModule` (Babel's `@babel/runtime` helpers) return the namespace instead of the function.
+ */
+const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule" && k !== "module.exports").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
 
 /**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
@@ -104,13 +110,17 @@ const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !=
  * found statically (`exports.a = `, `module.exports = { a, b }`) also become named exports, so
  * ESM modules can `import { a } from` it, as with bundlers.
  */
-export function transformCommonJsApiFile(code: string, file?: string): string | null {
+export function transformCommonJsApiFile(
+  code: string,
+  file?: string,
+  defines?: Record<string, string>,
+): string | null {
   const named = file
     ? getStaticExports(file, code).filter(
         (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" && name !== "__esModule",
       )
     : []
-  const calls = findStaticRequires(code, file ?? "module.cjs", "commonjs")
+  const calls = findStaticRequires(code, file ?? "module.cjs", "commonjs", defines)
   if (!calls) return null // a syntax error: left to Vite's transform, which reports it
   const imports: string[] = []
   const s = new MagicString(code)
@@ -141,10 +151,10 @@ ${named.length ? `export { ${named.map((name, i) => `__goatly_export_${i} as ${n
  * imports are hoisted, so the required modules are evaluated before the module, not at the call.
  * Scopes that bind `require` themselves are left alone.
  */
-export function transformRequireInEsm(code: string, id: string) {
+export function transformRequireInEsm(code: string, id: string, defines?: Record<string, string>) {
   if (!/\brequire\s*\(/.test(code)) return null
   const file = id.split("?")[0]!
-  const calls = findStaticRequires(code, file, "module")
+  const calls = findStaticRequires(code, file, "module", defines)
   if (!calls?.length) return null
   const s = new MagicString(code)
   const locals = new Map<string, string>()
@@ -262,11 +272,19 @@ const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
  * refer to the global `require`, not to one a surrounding scope binds (a parameter, or a declaration
  * in the function or file outside nested functions; block scoping is not distinguished). `null` if
  * the code does not parse, or (for `"module"`) has no import/export statements.
+ *
+ * `require(NAME)` counts as static too when `defines` (Vite's `define`, which includes the
+ * DefinePlugin definitions of `onCreateWebpackConfig`) replaces `NAME` with a string. That is what
+ * gatsby-plugin-layout does: `require(GATSBY_LAYOUT_COMPONENT_PATH)`, with the path of the site's
+ * layout component defined in its `onCreateWebpackConfig`. webpack substitutes definitions before
+ * it resolves requires, and so does Rolldown in production builds; in develop the call is
+ * converted here, before Vite's define replacement runs, so the name is looked up here.
  */
 function findStaticRequires(
   code: string,
   file: string,
   sourceType: "module" | "commonjs",
+  defines?: Record<string, string>,
 ): { start: number; end: number; spec: string }[] | null {
   let parsed: any
   try {
@@ -327,9 +345,30 @@ function findStaticRequires(
           ? arg.value
           : arg.type === "TemplateLiteral" && arg.expressions.length === 0
             ? arg.quasis[0].value.cooked
-            : null
+            : arg.type === "Identifier"
+              ? definedString(defines, arg.name)
+              : null
       if (spec != null) calls.push({ start: node.start, end: node.end, spec })
     },
   })
   return calls
+}
+
+/**
+ * The string that `defines` replaces `name` with (a definition's value is code, e.g.
+ * `"\"/site/src/layout.js\""`), or null when `name` is not defined or not as a string literal. A
+ * local binding of the same name is not looked for: Vite's and webpack's define replace by name
+ * too, so such a module gets the definition in its other uses of the name as well. An absolute
+ * Windows path (`require.resolve()` in gatsby-config gives one) gets forward slashes, which is what
+ * Vite resolves as a file system path in an import.
+ */
+function definedString(defines: Record<string, string> | undefined, name: string): string | null {
+  if (!defines || !Object.hasOwn(defines, name)) return null
+  try {
+    const value: unknown = JSON.parse(defines[name]!)
+    if (typeof value !== "string") return null
+    return /^[A-Za-z]:[\\/]/.test(value) ? slash(value) : value
+  } catch {
+    return null
+  }
 }

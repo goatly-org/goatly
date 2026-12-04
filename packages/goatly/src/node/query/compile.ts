@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -154,7 +155,9 @@ function collectSpreads(node: any, out: Set<string>) {
     if (node[key]) collectSpreads(node[key], out)
 }
 
-const preprocessed = new Map<string, { contents: string; results: Promise<unknown[]> }>()
+const preprocessed = new Map<string, { digest: string; results: Promise<unknown[]> }>()
+
+const digestOf = (contents: string) => crypto.createHash("sha1").update(contents).digest("hex")
 
 /**
  * Runs `preprocessSource` for a file, once per contents in this process (like Gatsby, which only
@@ -162,11 +165,28 @@ const preprocessed = new Map<string, { contents: string; results: Promise<unknow
  */
 export function runPreprocessSource(file: string, contents: string): Promise<unknown[]> {
   const key = slash(file)
+  const digest = digestOf(contents)
   const last = preprocessed.get(key)
-  if (last?.contents === contents) return last.results
+  if (last?.digest === digest) return last.results
   const results = apiRunnerNode("preprocessSource", { filename: file, contents })
-  preprocessed.set(key, { contents, results })
+  preprocessed.set(key, { digest, results })
   return results
+}
+
+/** the files preprocessSource ran for, with the digest of their contents */
+export function preprocessedSources(): Array<[string, string]> {
+  return [...preprocessed].map(([file, { digest }]) => [file, digest])
+}
+
+/**
+ * Files another process ran preprocessSource for (the bundler's child gets the main process's):
+ * not run again for the same contents – e.g. gatsby-plugin-image's would create its images'
+ * jobs again. (Their results aren't known here: only for the StaticImage transform, which doesn't
+ * read them.)
+ */
+export function markPreprocessed(sources: Array<[string, string]>) {
+  for (const [file, digest] of sources)
+    preprocessed.set(file, { digest, results: Promise.resolve([]) })
 }
 
 async function readSource(file: string): Promise<string | undefined> {
