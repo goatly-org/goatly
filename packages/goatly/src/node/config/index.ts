@@ -66,6 +66,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "parallelQueryRunning",
     "inlinePageData",
     "inlineCss",
+    "generatorMeta",
     "devSSR",
     "renderer",
     "gatsbyModuleAlias",

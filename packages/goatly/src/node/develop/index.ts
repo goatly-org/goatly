@@ -363,7 +363,7 @@ export async function develop(options: DevelopOptions) {
           headHtml: DEV_CSS_MARKER,
           inlinePageData: true,
           buildHash: "develop",
-          generator: "goatly (develop)",
+          generator: config.generatorMeta !== false && "goatly (develop)",
           bodyPlaceholder: BODY_PLACEHOLDER,
         })
         // the page's CSS, collected once the page has rendered: the render loads the page

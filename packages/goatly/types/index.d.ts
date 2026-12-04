@@ -660,6 +660,8 @@ export interface GatsbyConfig {
   inlinePageData?: boolean
   /** Inline CSS into `<style>` tags (Gatsby's default) instead of `<link rel="stylesheet">`. */
   inlineCss?: boolean
+  /** Add `<meta name="generator" content="goatly ...">` to the `<head>` of pages (default: true). */
+  generatorMeta?: boolean
   /** Server-render pages in `develop` (default: true). */
   devSSR?: boolean
   /**
