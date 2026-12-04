@@ -110,6 +110,8 @@ export interface TimingSegment {
   label: string
   /** milliseconds */
   ms: number
+  /** shown after the segment's bar (e.g. the CPU time of work in threads) */
+  note?: string
 }
 
 export interface TimingBreakdownFormatOptions {

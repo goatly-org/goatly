@@ -655,7 +655,7 @@ describe("LogFileDataStore (the default datastore)", () => {
         loaded, count: ds.countNodes(), node: ds.getNode("n999"), late: ds.getNode("late") ?? null,
         writeError, ids: ds.getNodeIdsByType("T").slice(0, 2), parent: ds.getNodeParent("n999"),
         digest: ds.getNodeDigest("n999"), scanned: [...ds.iterateNodesByType("T")].length,
-        cacheSize: ds.cache.half * 2, digests: ds.digests.size, readonly: ds.inspect().readonly,
+        cacheSize: ds.cache.max, digests: ds.digests.size, readonly: ds.inspect().readonly,
       })`,
       { dir },
     )
@@ -844,7 +844,7 @@ describe("LogFileDataStore (the default datastore)", () => {
 
   it("defaults to the main thread's cache size when read-only", () => {
     const ro = new LogFileDataStore({ dir: tmpDir(), readonly: true })
-    expect((ro as any).cache.half * 2).toBe(10_000)
+    expect((ro as any).cache.max).toBe(10_000)
     ro.close()
   })
 
