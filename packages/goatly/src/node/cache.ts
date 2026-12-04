@@ -1391,6 +1391,14 @@ function warnOpenFailure(error: string) {
   )
 }
 
+/**
+ * A child process of the build (the bundler): when the plugin cache can't be opened, the main
+ * process warned already – the child keeps its entries in memory without saying so again
+ */
+export function quietPluginCacheOpenFailure() {
+  warnedOpenFailure = true
+}
+
 /** the backend of each cache root (also a memory backend: opening is not retried on every call) */
 const backends = new Map<string, CacheBackend>()
 

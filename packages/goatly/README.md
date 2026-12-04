@@ -65,6 +65,8 @@ Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on
 - [Data from an API](../../docs/benchmarks.md#data-from-an-api): the same posts from a REST API build cold
   in 11.7 s, and in 28 s with 33 KB pages that reference each other
   ([large profile](../../docs/benchmarks.md#bigger-pages-the-large-profile)).
+- [Data from a GraphQL API](../../docs/benchmarks.md#data-from-a-graphql-api): 98,862 pages of nine node types,
+  sourced the way gatsby-graphql-source-toolkit does, build cold in 54 s on Node with 2.0 GB.
 - [Page queries](../../docs/benchmarks.md#page-queries) alone, with the compiled query execution.
 
 On large sites, query workers follow the memory that is free now (an adaptive pool;
@@ -75,9 +77,9 @@ On large sites, query workers follow the memory that is free now (an adaptive po
 ### Why it is faster
 
 Rolldown builds the bundles **while** page queries run, parallel query workers render the pages
-they queried, a compiled query engine (and **page queries in WebAssembly**) replaces graphql-js'
-`execute`, and incremental query running and incremental HTML skip what didn't change. How each of
-them works: [Architecture: the build pipeline](../../docs/architecture-build-pipeline.md#why-it-is-faster).
+they queried, a compiled query engine replaces graphql-js' `execute`, and incremental query
+running and incremental HTML skip what didn't change. How each of them works:
+[Architecture: the build pipeline](../../docs/architecture-build-pipeline.md#why-it-is-faster).
 
 ## Setup
 
@@ -179,6 +181,7 @@ const config: GatsbyConfig = {
   parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
   inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
+  generatorMeta: true, // <meta name="generator" content="goatly ..."> in each page's <head>; false leaves it out
   devSSR: true, // server-render in develop
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from @goatly/redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
@@ -190,7 +193,12 @@ export default config
 ```
 
 Plugins can extend the Vite config with the `onCreateViteConfig({ stage, getConfig })` Node API. It
-returns a partial config that gets merged.
+returns a partial config that gets merged. Production builds bundle in a child process, which gives
+Vite's and Rolldown's memory back once the bundles exist. There, `onCreateViteConfig` runs after the
+plugins' `onPluginInit`, like in Gatsby's workers, but without `onPreInit` and without the nodes.
+State it needs should come from `onPluginInit` or the plugin options. The plugin options arrive as
+bootstrap left them, already for `onPluginInit`. `onCreateWebpackConfig` and `onCreateBabelConfig`
+run in the main process.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
@@ -704,7 +712,10 @@ are ignored with a warning.
 
 - **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
   definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
-  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
+  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
+  `require(NAME)` of a defined name that is a string becomes an import of that string in develop
+  too, as webpack resolves it after the substitution (gatsby-plugin-layout's
+  `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
@@ -772,6 +783,24 @@ are ignored with a warning.
   instead, as under Gatsby: its data stays in `.cache/data/gatsby-core-utils`, which goatly keeps
   when it deletes the cache, and switching downloads remote files again.
 
+### Tested plugins
+
+Besides the plugins in the examples, these npm plugins are built unchanged in a test site
+([`test/utility-plugins.e2e.test.ts`](test/utility-plugins.e2e.test.ts), with the browser behaviour of
+their gatsby-browser files checked in Playwright) and work as in Gatsby:
+
+- `gatsby-plugin-layout`: the layout wraps every page and stays mounted on client-side
+  navigation. Pass the `component` as an absolute path (`require.resolve("./src/layouts/index.js")`
+  or `fileURLToPath(new URL(…, import.meta.url))`), as in Gatsby, where a relative path is resolved
+  from the plugin's directory.
+- `gatsby-plugin-nprogress`, `gatsby-plugin-google-gtag` (page views on route changes),
+  `gatsby-plugin-google-tagmanager` (its `<head>` script, the `<noscript>` iframe and
+  `gatsby-route-change` events), `gatsby-plugin-canonical-urls`, `gatsby-plugin-robots-txt`,
+  `gatsby-plugin-remove-serviceworker`, `gatsby-transformer-yaml` and `gatsby-transformer-json`.
+- `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
+  peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
+  peer dependency warning).
+
 ### Not supported
 
 - Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
@@ -828,8 +857,6 @@ again. More in [`docs/`](../../docs/README.md).
 - Packages: [`packages/goatly`](.) (CLI, Node core, Vite integration, React
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](../goatly-datastore-sqlite),
-  [`@goatly/wasm`](../goatly-wasm) (`goatly-data.wasm`, the Rust side of the page
-  queries, and its loader),
   [`@goatly/redact`](../goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/no-lmdb`](../goatly-no-lmdb) (stands in for gatsby-core-utils' `lmdb`),
   [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
@@ -838,24 +865,20 @@ again. More in [`docs/`](../../docs/README.md).
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](../../examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
-  [`examples/benchmark`](../../examples/benchmark) and [`examples/benchmark-api`](../../examples/benchmark-api).
+  [`examples/benchmark`](../../examples/benchmark), [`examples/benchmark-api`](../../examples/benchmark-api)
+  and [`examples/benchmark-graphql`](../../examples/benchmark-graphql).
 
 ## Development
 
 ```bash
 pnpm install
-pnpm build          # build the packages (tsdown; goatly-data.wasm with Rust, see below)
+pnpm build          # build the packages (tsdown)
 pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt
 cd examples/blog && pnpm develop
 ```
-
-`pnpm build` compiles `goatly-data.wasm` with `cargo` when Rust and its `wasm32-wasip1-threads` target
-are installed (`rustup target add wasm32-wasip1-threads`). Without them it warns, and builds run
-every page query in JS (CI requires them). The published `@goatly/wasm` package contains the
-compiled module.
 
 ## License
 

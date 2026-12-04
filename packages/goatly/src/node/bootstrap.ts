@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
+import { performance } from "node:perf_hooks"
 import { isMainThread } from "node:worker_threads"
 import { compatEnv } from "./utils/env"
 import { apiRunnerNode, waitForCascade } from "./api-runner"
@@ -10,6 +11,7 @@ import {
   getCache,
   mergeCacheRuns,
   openPluginCache,
+  quietPluginCacheOpenFailure,
   setCacheRoot,
   setCacheRun,
   startCacheRun,
@@ -46,6 +48,7 @@ import {
 import { getCoreUtilsStorage, registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
+import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
@@ -64,9 +67,35 @@ export interface BootstrapOptions {
 export interface BootstrapResult {
   queries: CompiledQueries
   cacheRestored: boolean
+  /**
+   * when the phases of the bootstrap ran ([start, end] in `performance.now()` ms; missing when a
+   * phase did not run): for the build's timing breakdown. They follow one another without gaps,
+   * from the start of `bootstrap()` to its end.
+   */
+  phases: Partial<Record<BootstrapPhase, [number, number]>>
 }
 
-const GOATLY_VERSION = "0.1.1"
+/** the phases of the bootstrap, in order (see `BootstrapResult.phases`) */
+export const BOOTSTRAP_PHASES = [
+  /** .env files, gatsby-config, the plugins and onPreInit */
+  "config",
+  /** cache invalidation, restoring the datastore */
+  "cache",
+  /** onPluginInit and onPreBootstrap */
+  "preBootstrap",
+  "schemaCustomization",
+  /** sourceNodes with the nodes it creates, and the stale node GC */
+  "sourcing",
+  "schema",
+  /** createPages and createPagesStatefully */
+  "createPages",
+  "extractQueries",
+  "postBootstrap",
+] as const
+
+export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
+
+const GOATLY_VERSION = "0.2.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
@@ -333,7 +362,8 @@ async function loadSiteAndPlugins(
     reporter.panic((e as Error).message, e as Error)
   }
   // custom reporter transports (worker threads forward their output to the main thread instead)
-  if (config.reporter && isMainThread && reporter.transportSource !== "api")
+  // (also not in the bundler's child process: its output goes to the main process's transports)
+  if (config.reporter && isMainThread && !reporter.bridged && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")
   reportIgnoredConfig(config)
   const sitePackageJson = readSitePackageJson(directory)
@@ -398,6 +428,14 @@ async function loadSiteAndPlugins(
  * createPages → createPagesStatefully → query extraction → onPostBootstrap.
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
+  // (each phase runs from the end of the previous one)
+  const phases: BootstrapResult["phases"] = {}
+  let phaseStart = performance.now()
+  const phaseDone = (phase: BootstrapPhase) => {
+    const end = performance.now()
+    phases[phase] = [phaseStart, end]
+    phaseStart = end
+  }
   const directory = path.resolve(options.directory)
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
@@ -462,6 +500,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     .getState()
     .flattenedPlugins.map((p) => `${p.name}@${p.version}:${safeJson(p.pluginOptions)}`)
   await apiRunnerNode("onPreInit", {})
+  phaseDone("config")
 
   // cache invalidation when plugins / config / gatsby-node changed or public/ is missing or empty
   activity = reporter.activityTimer("initialize cache")
@@ -536,11 +575,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const prunedJobs = await pruneCompletedJobs()
   if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
   activity.end()
+  phaseDone("cache")
 
   // Like Gatsby: once the cache is initialized. Before the invalidation above, plugins would read
   // values about to be deleted, and what they write would be deleted with them.
   await apiRunnerNode("onPluginInit", {})
   await apiRunnerNode("onPreBootstrap", {})
+  phaseDone("preBootstrap")
 
   // Like Gatsby: before sourcing, so plugins define their types (createTypes, field extensions,
   // third-party schemas) before any node is created – e.g. a source plugin reading them in
@@ -552,6 +593,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   activity.start()
   await apiRunnerNode("createSchemaCustomization", { traceId: "initial-createSchemaCustomization" })
   activity.end()
+  phaseDone("schemaCustomization")
 
   activity = reporter.activityTimer("source and transform nodes")
   activity.start()
@@ -564,11 +606,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   deleteStaleNodes()
   activity.setStatus(`${ds.countNodes()} nodes`)
   activity.end()
+  phaseDone("sourcing")
 
   activity = reporter.activityTimer("building schema")
   activity.start()
   await buildSchema()
   activity.end()
+  phaseDone("schema")
 
   let queries: CompiledQueries = {
     pageQueries: new Map(),
@@ -601,18 +645,21 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     deleteOrphanSitePages()
     activity.setStatus(`${store.getState().pages.size} pages`)
     activity.end()
+    phaseDone("createPages")
     reportNotFoundPages()
 
     activity = reporter.activityTimer("extract queries from components")
     activity.start()
     queries = await extractAndCompileQueries()
     activity.end()
+    phaseDone("extractQueries")
   }
 
   await apiRunnerNode("onPostBootstrap", {})
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
-  return { queries, cacheRestored }
+  phaseDone("postBootstrap")
+  return { queries, cacheRestored, phases }
 }
 
 /**
@@ -677,6 +724,63 @@ export async function bootstrapWorker(options: {
     } finally {
       setInferenceSnapshot(undefined)
     }
+  } finally {
+    reporter.silent = quiet
+  }
+}
+
+/**
+ * The bundler's child process (see build/bundle-process.ts): loads the config and the plugins and
+ * runs onPluginInit, like a query worker – without the nodes (bundling doesn't read them). The main
+ * process ran onCreateWebpackConfig and onCreateBabelConfig and sends their results, the pages and
+ * components and the plugin options as bootstrap left them.
+ */
+export async function bootstrapBundler(options: {
+  directory: string
+  prefixPaths?: boolean
+  verbose?: boolean
+  /** the main process's resolved renderer (`null`: the built-in one) */
+  renderer?: RendererDescriptor | null
+  /** the main process's plugin cache run: the child's writes become permanent with it */
+  cacheRun?: number
+  /** the plain data of the main process's plugin options, by place (see pluginOptionsData) */
+  pluginOptions: Array<{ name: string; options: unknown }>
+}) {
+  const directory = path.resolve(options.directory)
+  reporter.isBuild = true
+  if (options.verbose) reporter.setVerbose(true)
+  registerGatsbyModuleHooks({ build: true })
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  setCacheRoot(cacheDir)
+  // (when it can't be opened, the main process keeps its entries in memory and warned: the child
+  // starts with an empty cache, as after a clean – plugins handle a cold cache anyway)
+  quietPluginCacheOpenFailure()
+  if (openPluginCache().shared) setCacheRun(options.cacheRun)
+  const quiet = reporter.silent
+  reporter.silent = true
+  try {
+    await loadSiteAndPlugins(
+      directory,
+      { command: "build", prefixPaths: options.prefixPaths },
+      { cacheDir, publicDir },
+      options.renderer,
+    )
+    // the main process's plugin options as bootstrap left them (e.g. gatsby-plugin-manifest's icon
+    // digest) over the child's own, in place – their code stays (see overlayPlainDataInto): before
+    // onPluginInit, which may read them, and after it, which may have changed them differently here
+    const plugins = store.getState().flattenedPlugins
+    const applyMainOptions = () => {
+      if (plugins.length !== options.pluginOptions.length) return
+      plugins.forEach((plugin, i) => {
+        const sent = options.pluginOptions[i]!
+        if (sent.name === plugin.name) overlayPlainDataInto(plugin.pluginOptions, sent.options)
+      })
+    }
+    applyMainOptions()
+    // (like Gatsby's workers: e.g. gatsby-plugin-sharp sets itself up here)
+    await apiRunnerNode("onPluginInit", {})
+    applyMainOptions()
   } finally {
     reporter.silent = quiet
   }

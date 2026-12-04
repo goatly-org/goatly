@@ -1,4 +1,4 @@
-import MagicString, { type SourceMap } from "magic-string"
+import { MagicString, type SourceMap } from "magic-string"
 import type { Plugin, PluginOption } from "vite"
 import { REQUIRED_REDACT_FEATURES, type RedactOptions } from "./options"
 import { parseSync } from "./parser"

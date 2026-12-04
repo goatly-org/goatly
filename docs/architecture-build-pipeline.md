@@ -1,8 +1,7 @@
 # Architecture: the build pipeline
 
 How `gatsby build` and `gatsby develop` run a site: the lifecycle of the Node APIs, how page
-queries, bundles and HTML overlap in a build, and what makes builds fast. How page queries run in
-WebAssembly is in [Architecture: page queries in WebAssembly](architecture-wasm-data.md).
+queries, bundles and HTML overlap in a build, and what makes builds fast.
 
 ## Contents
 
@@ -64,7 +63,7 @@ sequenceDiagram
   M->>R: build the client + SSR bundles
   M->>W: batches of dirty pages
   loop each batch
-    W->>W: run page queries (WASM, or JS as the fallback)
+    W->>W: run page queries
   end
   R-->>M: bundles built (under a second)
   M-->>W: the renderer can be loaded
@@ -111,16 +110,6 @@ flowchart TD
   calls and recorded dependencies are graphql-js'. A query with an error runs again on graphql-js,
   which reports it, and so do documents the plan doesn't cover (introspection, `@skip`/`@include`
   with variables).
-- **Page queries in WebAssembly**: the page queries of a build run in `goatly-data.wasm` (Rust, in
-  [`@goatly/wasm`](../packages/goatly-wasm)), in the query workers and in the main thread. The main
-  thread builds a sealed store of the fields the queries read, from the logfile datastore's
-  segment files, in one shared WebAssembly memory; each thread hands it a batch of 64 pages per call and gets
-  back each page's result JSON and dependencies, byte for byte what the JS path writes. Queries it
-  can't run (custom resolvers, `SitePage`, filters and sorts on nested fields, …) and other
-  datastores run in JS. With 400k posts a cold build peaked at 1.81–1.83 GB instead of 2.7–3.1 GB
-  and took 161–163 s instead of 184–189 s. `GOATLY_WASM_DATA=0` runs every page query in JS,
-  `=verify` runs both and compares them (debugging aids, see
-  [the architecture notes](architecture-wasm-data.md)).
 - `@dateformat` compiles English format strings once (dayjs' tokens, including its
   `localizedFormat` and `advancedFormat` ones) and formats the date's UTC fields without dayjs.
   Other locales, `fromNow`, `difference` and years outside 1000–9999 still use dayjs.
