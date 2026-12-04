@@ -8,6 +8,9 @@ import { goatlyVitePlugin, VIRTUAL, type GoatlyPluginContext } from "./plugin"
 import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
+import { emotionPlugin, findEmotionBabelOptions, siteJsxOptions } from "./emotion"
+import { jsxPragmaPlugin } from "./jsx-pragma"
+import { pluginShadowingPlugin } from "./plugin-shadowing"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
@@ -187,6 +190,9 @@ export async function createViteConfig({
   if (!hooks?.babelConfigured) await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
   const staticImageBabel = findStaticImageBabelPlugin(stage)
+  const emotionBabel = findEmotionBabelOptions(stage)
+  const jsx = siteJsxOptions(config, emotionBabel)
+  const shadowing = pluginShadowingPlugin(directory)
 
   const renderer = getRenderer()
   const rendererConfig = (await renderer.vite?.({ stage, isBuild, root: directory })) ?? {}
@@ -226,8 +232,8 @@ export async function createViteConfig({
   const pluginDeps = isBuild ? undefined : pluginCommonJsDeps(nodeModulesPlugins(), directory)
 
   const reactPlugin = react({
-    jsxRuntime: config.jsxRuntime,
-    jsxImportSource: config.jsxImportSource,
+    jsxRuntime: jsx.jsxRuntime,
+    jsxImportSource: jsx.jsxImportSource,
     include: /\.(mdx|[jt]sx?|mjs)$/,
     exclude: [/\/node_modules\//, runtimeRe, ...rendererRuntimeRes],
   }) as PluginOption
@@ -254,22 +260,26 @@ export async function createViteConfig({
       include: /\.(m?ts|[jt]sx)$/,
       exclude: [nonSourceNodeModulesRe(), runtimeRe],
       jsx: {
-        runtime: config.jsxRuntime === "classic" ? "classic" : "automatic",
-        importSource: config.jsxImportSource,
+        runtime: jsx.jsxRuntime === "classic" ? "classic" : "automatic",
+        importSource: jsx.jsxImportSource,
       },
     } as any,
     plugins: [
+      ...(shadowing ? [shadowing] : []),
+      // before every JSX transform
+      ...(jsx.jsxRuntime === "automatic" ? [jsxPragmaPlugin()] : []),
       // before the goatly plugin, which compiles the JSX of .js files
       ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       goatlyVitePlugin({
         ...ctx,
-        jsxRuntime: config.jsxRuntime,
-        jsxImportSource: config.jsxImportSource,
+        jsxRuntime: jsx.jsxRuntime,
+        jsxImportSource: jsx.jsxImportSource,
         reactCompiler,
         // goatly's own runtime and the renderer's are never compiled again
         precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
+      ...(emotionBabel ? [emotionPlugin(emotionBabel, isBuild)] : []),
       reactPlugin,
       ...(rendererConfig.plugins ?? []),
     ],

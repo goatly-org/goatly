@@ -134,6 +134,10 @@ export function scanJsxInJsPlugin(
             jsx: {
               runtime: jsx.jsxRuntime === "classic" ? "classic" : "automatic",
               importSource: jsx.jsxImportSource,
+              // the dev server compiles with the development runtime: the scan must find the
+              // `jsx-dev-runtime` that files import (e.g. "theme-ui/jsx-dev-runtime" of a file with
+              // `@jsxImportSource theme-ui`), or Vite optimizes it late and reloads the page
+              development: true,
             },
           } as any)
           return { code: out.code }
