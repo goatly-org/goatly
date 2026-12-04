@@ -129,11 +129,11 @@ describe("pluginOptionsSchema", () => {
     freshState()
     const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
     const { plugin, load } = site()
-    // e.g. `import { Joi } from "gatsby-plugin-utils"` (Joi 17) instead of the `Joi` argument
-    const joi17 = createRequire(import.meta.url).resolve("joi-17")
+    // e.g. a plugin that depends on Joi 18 itself instead of using the `Joi` argument (Joi 17)
+    const joi18 = createRequire(import.meta.url).resolve("joi-18")
     plugin(
       "own-joi",
-      `const Joi = require(${JSON.stringify(joi17)})
+      `const Joi = require(${JSON.stringify(joi18)})
       exports.pluginOptionsSchema = () => Joi.object({ count: Joi.number().default(1), label: Joi.string() })`,
     )
 
@@ -158,12 +158,12 @@ describe("pluginOptionsSchema", () => {
   })
 
   it("warns and skips validation for a schema that isn't a Joi object schema", async () => {
-    const joi17 = createRequire(import.meta.url).resolve("joi-17")
+    const joi18 = createRequire(import.meta.url).resolve("joi-18")
     const cases = {
       "returns-nothing": "() => undefined",
       "returns-plain-object": "() => ({ type: 'object', $_root: {} })",
       "returns-string-schema": "({ Joi }) => Joi.string()",
-      "returns-own-joi-string": `() => require(${JSON.stringify(joi17)}).string()`,
+      "returns-own-joi-string": `() => require(${JSON.stringify(joi18)}).string()`,
     }
     for (const [name, schema] of Object.entries(cases)) {
       freshState()

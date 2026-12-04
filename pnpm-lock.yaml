@@ -176,8 +176,8 @@ importers:
         specifier: ^9.3.1
         version: 9.3.1(graphql@16.15.0)
       joi:
-        specifier: ^18.3.1
-        version: 18.3.2
+        specifier: ^17.13.9
+        version: 17.13.9
       magic-string:
         specifier: ^1.4.5
         version: 1.4.5
@@ -221,9 +221,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.3)
-      joi-17:
-        specifier: npm:joi@^17.13.9
-        version: joi@17.13.9
+      joi-18:
+        specifier: npm:joi@^18.3.1
+        version: joi@18.3.2
       oxc-transform-react:
         specifier: 0.158.0
         version: 0.158.0

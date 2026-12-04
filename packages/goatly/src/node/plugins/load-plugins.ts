@@ -4,6 +4,8 @@ import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/
 import { reporter } from "../reporter"
 import type { FlattenedPlugin, PluginRef } from "../types"
 import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
+// Joi 17, the version Gatsby passes to pluginOptionsSchema (gatsby-plugin-utils depends on it): a site
+// whose plugins use gatsby-plugin-utils installs one Joi, and its schemas don't mix two versions
 import Joi from "joi"
 import {
   createPluginId,
