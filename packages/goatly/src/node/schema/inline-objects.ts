@@ -254,7 +254,9 @@ export class HandedOut {
    * completes them: the ones with a resolver in the query's selection that may look up a root –
    * a list of 100,000 nodes of which the query reads the ids is neither walked nor remembered.
    * Resolvers that return nodes to it (`allX`, `x`, `@link`) need not hand them out then; without
-   * it (graphql-js executes the query) they do.
+   * it (graphql-js executes the query) they do. Where the query engine calls such a resolver
+   * itself, for a field of a path (a filter, a sort, `distinct`, `group`: `materialize`), it hands
+   * out the nodes whose fields it goes on to resolve.
    */
   completion = false
   private few: Node[] | undefined

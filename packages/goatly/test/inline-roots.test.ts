@@ -31,6 +31,7 @@ const file = (id: string, absolutePath: string) =>
     absolutePath,
     dir: path.dirname(absolutePath),
     name: path.basename(absolutePath, path.extname(absolutePath)),
+    size: absolutePath.length,
   })
 
 type Run = (query: string) => Promise<any>
@@ -80,6 +81,7 @@ describe("inline object roots: goatly's own resolvers only", () => {
       type DocFrontmatter { image: File @fileByRelativePath, caption: String }
       type Author implements Node @dontInfer { name: String, address: AuthorAddress }
       type AuthorAddress { city: String }
+      type Post implements Node @dontInfer { doc: Doc @link, docs: [Doc] @link }
     `)
     const { createNode } = actionsFor("site") as any
     await createNode(file("file-md", "/content/doc.md"))
@@ -94,6 +96,8 @@ describe("inline object roots: goatly's own resolvers only", () => {
         }),
         parent: "file-md",
       })
+    for (let i = 0; i < docs; i++)
+      await createNode(node("Post", `post-${i}`, { doc: `doc-${i}`, docs: [`doc-${i}`] }))
     await buildSchema()
   }
 
@@ -117,6 +121,33 @@ describe("inline object roots: goatly's own resolvers only", () => {
         `{ allDoc(filter: { frontmatter: { image: { name: { eq: "a" } } } }, sort: { frontmatter: { image: { name: ASC } } }) { totalCount } }`,
       )
       expect(data.allDoc.totalCount).toBe(3)
+    })
+  }
+
+  // (the query engine resolves the path itself, node by node: no executor completes the docs)
+  for (const [name, run] of executors) {
+    it(`finds it behind a link for distinct, group and max (${name})`, async () => {
+      await site()
+      for (const link of ["doc", "docs"]) {
+        const image = (field: string) =>
+          `{ ${link}: { frontmatter: { image: { ${field}: SELECT } } } }`
+        const data = await run(
+          `{ allPost { distinct(field: ${image("name")}) max(field: ${image("size")}) group(field: ${image("name")}) { fieldValue totalCount } } }`,
+        )
+        expect(data.allPost).toEqual({
+          distinct: ["a"],
+          max: "/content/a.png".length,
+          group: [{ fieldValue: "a", totalCount: 3 }],
+        })
+      }
+    })
+
+    it(`finds it behind a link for a filter and a sort (${name})`, async () => {
+      await site()
+      const data = await run(
+        `{ allPost(filter: { doc: { frontmatter: { image: { name: { eq: "a" } } } } }, sort: { docs: { frontmatter: { image: { name: ASC } } } }) { totalCount } }`,
+      )
+      expect(data.allPost.totalCount).toBe(3)
     })
   }
 
@@ -190,6 +221,23 @@ describe("inline object roots: resolvers of plugins", () => {
               context.nodeModel.getNodesByIds({ ids: source.related ?? [], type: "Article" }),
           },
           meta: "ArticleMeta",
+          ...(options.fileByRelativePath
+            ? {
+                doc: { type: "Doc", extensions: { link: {} } },
+                // (a path through the link, resolved by the node model)
+                docImage: {
+                  type: "String",
+                  resolve: (source: any, _args: any, context: any) =>
+                    context.nodeModel.getFieldValue(source, "doc.frontmatter.image.name"),
+                },
+                // (and one whose last resolver is the site's: it looks up its source's root)
+                authorRoot: {
+                  type: "String",
+                  resolve: (source: any, _args: any, context: any) =>
+                    context.nodeModel.getFieldValue(source, "memoized.address.root"),
+                },
+              }
+            : {}),
           // an object of a node kept from an earlier query, without the node: the plugin tells
           // the node model about the node (Gatsby's API)
           keptAddress: {
@@ -258,7 +306,8 @@ describe("inline object roots: resolvers of plugins", () => {
       ...(options.fileByRelativePath
         ? [
             `type Doc implements Node @dontInfer { frontmatter: DocFrontmatter }
-             type DocFrontmatter { image: File @fileByRelativePath }`,
+             type DocFrontmatter { image: File @fileByRelativePath }
+             type Note implements Node @dontInfer { writer: Author @link }`,
           ]
         : []),
     ] as any)
@@ -271,6 +320,7 @@ describe("inline object roots: resolvers of plugins", () => {
           author: { remoteTypeName: "Author", remoteId: "ada" },
           related: i ? [`a${i - 1}`] : [],
           meta: { kind: i % 2 ? "odd" : "even" },
+          ...(options.fileByRelativePath ? { doc: "doc-1" } : {}),
         }),
       )
     if (options.fileByRelativePath) {
@@ -280,6 +330,7 @@ describe("inline object roots: resolvers of plugins", () => {
         ...node("Doc", "doc-1", { frontmatter: { image: "./a.png" } }),
         parent: "file-md",
       })
+      await createNode(node("Note", "note-1", { writer: "ada" }))
     }
     await buildSchema()
   }
@@ -367,6 +418,33 @@ describe("inline object roots: resolvers of plugins", () => {
       expect(data.allArticle.nodes.map((article: any) => article.meta.rootLater)).toEqual(
         Array.from({ length: 700 }, (_, i) => `a${i}`),
       )
+    })
+  }
+
+  for (const [name, run] of executors) {
+    it(`finds the roots behind a link and a resolver in a path the node model resolves (${name})`, async () => {
+      await site({ fileByRelativePath: true })
+      // (the author is memoized by a query that looks up nothing)
+      expect(await run(`{ article(id: { eq: "a0" }) { memoized { name } } }`)).toEqual({
+        article: { memoized: { name: "Ada" } },
+      })
+      expect(await run(`{ article(id: { eq: "a1" }) { docImage authorRoot } }`)).toEqual({
+        article: { docImage: "a", authorRoot: "ada" },
+      })
+      const field = `{ doc: { frontmatter: { image: { name: SELECT } } } }`
+      expect(
+        await run(
+          `{ allArticle { distinct(field: ${field}) group(field: ${field}) { totalCount } } }`,
+        ),
+      ).toEqual({ allArticle: { distinct: ["a"], group: [{ totalCount: 3 }] } })
+    })
+
+    it(`finds the root a resolver of the site looks up behind a link (${name})`, async () => {
+      await site({ fileByRelativePath: true })
+      // (the first lookup of the process: the author is a node no executor completes)
+      expect(
+        await run(`{ allNote { distinct(field: { writer: { address: { root: SELECT } } }) } }`),
+      ).toEqual({ allNote: { distinct: ["ada"] } })
     })
   }
 
