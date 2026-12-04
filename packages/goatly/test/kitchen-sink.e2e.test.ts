@@ -52,6 +52,10 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
     })
   })
 
+  it("leaves the generator meta tag out with generatorMeta: false", () => {
+    expect(read("index.html")).not.toContain('<meta name="generator"')
+  })
+
   it("sources nodes from a local TypeScript plugin with validated options and type builders", () => {
     const html = read("index.html")
     expect(html).toContain("Product 3")
@@ -281,10 +285,11 @@ describe("e2e: kitchen sink incremental builds", () => {
         "m",
       ),
     )
-    // the page-data.json files, written between the pages: over the same time as the HTML
+    // the page-data.json files, written between the pages: over the same time as the HTML (some
+    // in the background while a thread renders on, depending on the timing)
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, workers busy [\\d.]+s in total${where}$`,
+        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, (?:\\d+ in the background, )?workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )
@@ -571,6 +576,13 @@ describe("e2e: kitchen sink in develop", () => {
       await fetch(`http://localhost:${port}/page-data/products/product-1/page-data.json`)
     ).json()
     expect(pageData.result.data.product.priceLabel).toBe("$10")
+  })
+
+  it("server-renders the CSS of a page on its first request (no flash of unstyled content)", async () => {
+    // (the first request of /scripts in develop: the browser test below loads it later)
+    const html = await (await fetch(`http://localhost:${port}/scripts`)).text()
+    const head = html.slice(0, html.indexOf("</head>"))
+    expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*scripts\.css">[^<]*rgb\(7, 8, 9\)/)
   })
 
   it("serves files in public/, also ones written while it runs (not HTML or page-data)", async () => {

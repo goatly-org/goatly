@@ -1,6 +1,6 @@
 {
   "name": "@goatly/redact",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Render a goatly site with TanStack Redact instead of react-dom: smaller browser bundles and faster hydration (opt-in, experimental)",
   "keywords": [
     "goatly",
@@ -36,16 +36,16 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "magic-string": "^0.30.21"
+    "magic-string": "^1.4.5"
   },
   "devDependencies": {
     "@tanstack/redact": "0.3.1",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "goatly": "workspace:*",
-    "rolldown": "^1.3.2",
-    "tsdown": "^0.23.7",
-    "vite": "^8.3.8"
+    "rolldown": "^1.4.0",
+    "tsdown": "^0.23.8",
+    "vite": "^8.4.1"
   },
   "peerDependencies": {
     "@tanstack/redact": "0.3.1",

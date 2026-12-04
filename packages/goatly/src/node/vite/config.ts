@@ -48,12 +48,27 @@ export function getDefines(stage: ViteStage): Record<string, string> {
   return defines
 }
 
+/** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
+let webpackCompatQueue: Promise<unknown> = Promise.resolve()
+
 /**
  * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
  * DefinePlugin definitions) are translated. Everything else is ignored.
+ *
+ * One stage at a time: plugins write to the store's single webpack config, which a run resets and
+ * reads back – two stages at once (the build creates the client and SSR configs together) could
+ * reset or read each other's aliases and definitions.
  */
-async function runWebpackCompat(
+export function runWebpackCompat(
+  stage: ViteStage,
+): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+  const run = webpackCompatQueue.then(() => runWebpackCompatNow(stage))
+  webpackCompatQueue = run.catch(() => {})
+  return run
+}
+
+async function runWebpackCompatNow(
   stage: ViteStage,
 ): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
   const plugins = store
@@ -134,22 +149,45 @@ function webpackAliases(
     .map(([find, replacement]) => ({ find, replacement }))
 }
 
+/** what a stage's config hooks gave (see runViteStageHooks) */
+export interface ViteStageHooks {
+  /** the aliases and definitions of onCreateWebpackConfig */
+  webpackCompat: { alias: Record<string, string>; define: Record<string, string> }
+  /** onCreateBabelConfig ran: its settings are in the store (`babelrc.stages[stage]`) */
+  babelConfigured: boolean
+}
+
+/**
+ * Runs a stage's config hooks: onCreateWebpackConfig (translated, see runWebpackCompat) and
+ * onCreateBabelConfig (its settings go to the store). The bundler's child process gets their
+ * results from the main process, where plugins have the state of bootstrap (e.g. what they set up
+ * in onPreInit).
+ */
+export async function runViteStageHooks(stage: ViteStage): Promise<ViteStageHooks> {
+  const webpackCompat = await runWebpackCompat(stage)
+  await apiRunnerNode("onCreateBabelConfig", { stage })
+  return { webpackCompat, babelConfigured: true }
+}
+
 export interface CreateViteConfigOptions {
   stage: ViteStage
   ctx: GoatlyPluginContext
+  /** the stage's config hooks ran already (else they run now, see runViteStageHooks) */
+  hooks?: ViteStageHooks
 }
 
 export async function createViteConfig({
   stage,
   ctx,
+  hooks,
 }: CreateViteConfigOptions): Promise<InlineConfig> {
   const { config, program } = store.getState()
   const directory = program.directory
   const isBuild = stage.startsWith("build")
   const isSSR = stage === "build-html" || stage === "develop-html"
   const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
-  const webpackCompat = await runWebpackCompat(stage)
-  await apiRunnerNode("onCreateBabelConfig", { stage })
+  const webpackCompat = hooks ? hooks.webpackCompat : await runWebpackCompat(stage)
+  if (!hooks?.babelConfigured) await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
   const staticImageBabel = findStaticImageBabelPlugin(stage)
   const emotionBabel = findEmotionBabelOptions(stage)

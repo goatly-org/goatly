@@ -2,8 +2,9 @@
 
 The benchmarks behind the numbers in the [README](../README.md#performance): the Markdown site of
 [`examples/benchmark`](../examples/benchmark) at 20k and 100k+ posts, the same posts sourced from an
-API ([`examples/benchmark-api`](../examples/benchmark-api)), the page queries alone, and the size
-of an install. Which datastore fits a site is in [Choosing a node datastore](datastores.md).
+API ([`examples/benchmark-api`](../examples/benchmark-api)), a site sourced from a GraphQL API
+([`examples/benchmark-graphql`](../examples/benchmark-graphql)), the page queries alone, and the
+size of an install. Which datastore fits a site is in [Choosing a node datastore](datastores.md).
 
 ## Contents
 
@@ -11,6 +12,7 @@ of an install. Which datastore fits a site is in [Choosing a node datastore](dat
 - [Large sites (100k+ pages)](#large-sites-100k-pages)
 - [Data from an API](#data-from-an-api)
   - [Bigger pages: the large profile](#bigger-pages-the-large-profile)
+- [Data from a GraphQL API](#data-from-a-graphql-api)
 - [Page queries](#page-queries)
 - [Install size](#install-size)
 
@@ -247,6 +249,84 @@ logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.ca
   Markdown site with the same bodies (the references, images and author/category pages are API-only,
   so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
   sourcing time and the number of page queries per scenario.
+
+## Data from a GraphQL API
+
+A site sourced the way a source plugin built with
+[gatsby-graphql-source-toolkit](https://github.com/gatsbyjs/gatsby-graphql-toolkit) does it:
+[`examples/benchmark-graphql`](../examples/benchmark-graphql). A local GraphQL API
+(`remote/server.mjs`) plays a headless CMS with nine node types: articles, products, reviews,
+landing pages built from blocks, and the authors, categories, tags, brands and assets they
+reference. `gatsby-node.mjs` reads the API's schema, pages through a list query per type (10
+requests at a time) and creates the nodes; the Gatsby types are built from the API's schema, not
+inferred, and a reference is stored as `{ remoteTypeName, remoteId }` and resolved when a query
+reads it – by a resolver that calls `nodeModel.getNodeById` or `getNodesByIds`, not by `@link`.
+The pages: articles (60%), products with their reviews (30%), landing pages (5%), and author,
+category, tag, brand and paginated list pages.
+
+This is the site the changes in [The cost of garbage collection](architecture-memory.md#the-cost-of-garbage-collection)
+were measured on. Cold builds on Node 22.23 with 3 query workers on a 4-core / 16 GB machine,
+`.cache` and `public` on a tmpfs, the API in its own process; before and after in turn, the median
+of 3 builds each:
+
+| Cold build, Node                        | 30,000 pages, before |            after | 98,862 pages, before |             after |
+| --------------------------------------- | -------------------: | ---------------: | -------------------: | ----------------: |
+| Whole build                             |               22.6 s |    17.8 s (−21%) |               78.3 s |     54.4 s (−30%) |
+| Source nodes                            |                6.6 s |            6.7 s |               23.7 s |            23.8 s |
+| Page queries + page-data/HTML           |               14.2 s | **9.6 s** (−32%) |               46.6 s | **27.3 s** (−41%) |
+| Pages per second                        |                2,090 |            3,090 |                2,120 |             3,620 |
+| CPU time, all threads                   |               56.3 s |    39.4 s (−30%) |              186.4 s |    109.3 s (−41%) |
+| …of V8's collector and compiler threads |               17.6 s |     9.7 s (−45%) |               55.3 s |     19.9 s (−64%) |
+| Peak RSS                                |             1,534 MB |   1,400 MB (−9%) |             2,672 MB |   1,985 MB (−26%) |
+
+On Bun 1.4.4, where the settings of V8's heaps don't apply (the 30,000 pages: median of 3; the
+98,862: of 2):
+
+| Cold build, Bun               | 30,000 pages, before |         after | 98,862 pages, before |          after |
+| ----------------------------- | -------------------: | ------------: | -------------------: | -------------: |
+| Whole build                   |               20.9 s | 18.8 s (−10%) |               71.8 s |  62.7 s (−13%) |
+| Page queries + page-data/HTML |               12.6 s | 10.7 s (−15%) |               39.8 s |  33.0 s (−17%) |
+| CPU time, all threads         |               49.7 s | 44.3 s (−11%) |              154.7 s | 132.5 s (−14%) |
+| Peak RSS                      |             1,498 MB |      1,463 MB |             2,487 MB |       2,403 MB |
+
+The REST site with the large profile above (21,252 pages), the same way: the step took 9.6 s
+instead of 11.7 s on Node (−18%, CPU time −16%) and 9.4 s instead of 10.1 s on Bun (−7%). Its
+queries resolve references with `@link`, which never tracked inline objects; what it gains on Node
+are the larger young generation and the heap growth, for more memory while there is plenty: 1.5 GB
+of peak RSS instead of 1.2 GB with 13 GB free.
+
+With fewer CPUs than the machine has, or other processes on them (the whole build of the 30,000
+pages; median of 2 or 3 builds each, Bun under load: one build each). With 2 CPUs a build this
+large now starts two workers instead of building in the main thread alone (see
+[Node](architecture-memory.md#node)):
+
+| 30,000 pages, whole build                    | Node, before |         after | Bun, before |         after |
+| -------------------------------------------- | -----------: | ------------: | ----------: | ------------: |
+| 4 other processes spin on the 4 CPUs         |       37.3 s | 29.1 s (−22%) |      35.3 s | 30.0 s (−15%) |
+| 2 CPUs (CPU affinity)                        |       35.0 s | 23.4 s (−33%) |      30.7 s | 25.0 s (−19%) |
+| 2 CPUs (CPU quota of the cgroup)             |       33.3 s | 23.5 s (−29%) |             |               |
+| 2 CPUs, the REST site (21,252 pages)         |       31.7 s | 23.3 s (−27%) |             |               |
+| 2 CPUs, 1,496 pages (main thread, as before) |       2.52 s |        2.47 s |             |               |
+
+With little memory: the build in a memory cgroup with a limit, `.cache` and `public` on disk (their
+page cache counts, too). Every build finished, and the kernel killed none (`oom_kill` of the
+cgroup stayed 0); the adaptive pool ran 1–3 workers. One build each, where not said otherwise:
+
+| Whole build                                                           | Node, before |          after | Bun, before |         after |
+| --------------------------------------------------------------------- | -----------: | -------------: | ----------: | ------------: |
+| 98,862 pages, 3 GB                                                    |       89.1 s |  77.8 s (−13%) |     100.4 s | 87.0 s (−13%) |
+| 98,862 pages, 2 GB                                                    |      134.8 s | 104.0 s (−23%) |             |               |
+| 98,862 pages, 6 GB of which another process holds 3.5 GB              |      132.3 s | 109.4 s (−17%) |     127.1 s |       129.4 s |
+| 98,862 pages, 6 GB; another process takes 3.5 GB after 35 s, for 40 s |      107.4 s |  89.7 s (−16%) |     102.0 s |       100.1 s |
+| 30,000 pages, 1 GB (median of 3)                                      |       44.3 s |   41.5 s (−6%) |             |               |
+| 30,000 pages, 2 GB and 2 CPUs (median of 2)                           |       37.1 s |   34.3 s (−7%) |             |               |
+
+Under a limit the workers get V8's default young generation and heap growth – what is left is
+what a build no longer allocates. The 1,496 pages of the smallest profile build as fast as before
+(2.3 s on Node and Bun, with 3 workers).
+
+- Reproduce: `cd examples/benchmark-graphql && PAGES=100000 node remote/server.mjs &` and
+  `pnpm build` (`GRAPHQL_URL` names another API, `API_LATENCY_MS` delays its answers).
 
 ## Page queries
 

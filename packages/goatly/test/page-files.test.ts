@@ -78,6 +78,36 @@ describe("writePageFile", () => {
     )
   })
 
+  it("writes content that comes in parts like their joined text", () => {
+    const file = path.join(caseDir(), "posts", "parts", "index.html")
+    const parts = ["<html>", "", "ü€😀 multi-byte ", "<p>a</p>", "</html>"]
+    writePageFile(file, parts, false)
+    expect(fs.readFileSync(file, "utf8")).toBe(parts.join(""))
+    // in place: shorter, and no parts at all
+    writePageFile(file, ["a", "b"], true)
+    expect(fs.readFileSync(file, "utf8")).toBe("ab")
+    writePageFile(file, [], true)
+    expect(fs.readFileSync(file, "utf8")).toBe("")
+    // more than the buffer a thread keeps at first (64 KB) and at most (8 MB): one byte per
+    // character, three, and surrogate pairs – and small content again after each
+    for (const large of [
+      ["x".repeat(100_000), "y"],
+      ["€".repeat(50_000), "😀".repeat(30_000), "z"],
+      ["€".repeat(3_000_000), "end"],
+      "ü".repeat(5_000_000),
+    ]) {
+      const text = typeof large === "string" ? large : large.join("")
+      writePageFile(file, large, true)
+      expect(fs.readFileSync(file, "utf8") === text).toBe(true)
+      writePageFile(file, ["sm", "all €"], true)
+      expect(fs.readFileSync(file, "utf8")).toBe("small €")
+    }
+    // (a part is encoded on its own – a lone surrogate as U+FFFD, like a string's: the parts of a
+    // file are split between tags and JSON syntax, never inside a surrogate pair)
+    writePageFile(file, ["a\ud83d", "\ude00b"], true)
+    expect(fs.readFileSync(file, "utf8")).toBe("a\ufffd\ufffdb")
+  })
+
   it("fails like a write when the path can't be written", () => {
     const dir = caseDir()
     fs.mkdirSync(path.join(dir, "a-directory"), { recursive: true })
@@ -189,6 +219,21 @@ describe("writePageFileAsync", () => {
     const gone = path.join(caseDir(), "posts", "b", "index.html")
     await writePageFileAsync(gone, "created", true)
     expect(fs.readFileSync(gone, "utf8")).toBe("created")
+  })
+
+  it("writes content that comes in parts like their joined text", async () => {
+    const file = path.join(caseDir(), "posts", "parts", "index.html")
+    const parts = ["<html>", "", "ü€😀 multi-byte ", "<p>a</p>", "</html>"]
+    // (several at once: each has bytes of its own)
+    const other = path.join(path.dirname(file), "other.html")
+    await Promise.all([
+      writePageFileAsync(file, parts, false),
+      writePageFileAsync(other, ["€".repeat(100_000), "x"], false),
+    ])
+    expect(fs.readFileSync(file, "utf8")).toBe(parts.join(""))
+    expect(fs.readFileSync(other, "utf8")).toBe("€".repeat(100_000) + "x")
+    await writePageFileAsync(file, ["a", "b"], true)
+    expect(fs.readFileSync(file, "utf8")).toBe("ab")
   })
 
   it("rejects when the file can't be written", async () => {

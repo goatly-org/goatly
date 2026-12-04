@@ -10,7 +10,7 @@ export interface HtmlProps {
 }
 
 /** Same markup as Gatsby's default `html.js` */
-export default function HTML(props: HtmlProps) {
+function HTML(props: HtmlProps) {
   return (
     <html {...(props.htmlAttributes as any)}>
       <head>
@@ -27,3 +27,11 @@ export default function HTML(props: HtmlProps) {
     </html>
   )
 }
+
+/**
+ * Tells the server renderer (ssr.tsx) that `body` is written into the document as it is, exactly
+ * once: it renders the document around a placeholder instead of the page's markup
+ */
+HTML.goatlyDefaultHtml = true
+
+export default HTML

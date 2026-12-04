@@ -70,11 +70,17 @@ function serializeOptions(options: unknown): string {
   })
 }
 
+/**
+ * The page components by chunk name, sorted by chunk name: the bundles' entries come in this order,
+ * whatever order the components were added to the store in (e.g. while page queries run beside the
+ * bundling) – the bundles must be deterministic.
+ */
 export function getPageComponents(): Map<string, string> {
-  const map = new Map<string, string>()
+  const entries: Array<[string, string]> = []
   for (const component of store.getState().components.values())
-    map.set(component.componentChunkName, component.componentPath)
-  return map
+    entries.push([component.componentChunkName, component.componentPath])
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return new Map(entries)
 }
 
 /**

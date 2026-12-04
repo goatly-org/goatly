@@ -578,10 +578,10 @@ describe("result cache keys", () => {
 })
 
 describe.each<LazyStore>(["logfile", "sqlite"])("parents of many children (%s)", (kind) => {
-  const storeIn = (name: string): Store =>
+  const storeIn = (name: string, cacheSize = 50): Store =>
     kind === "logfile"
-      ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize: 50 })
-      : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize: 50 })
+      ? new LogFileDataStore({ dir: path.join(dir, name), cacheSize })
+      : new SqliteDataStore({ file: path.join(dir, `${name}.sqlite`), cacheSize })
   /** the store without working copies: every link writes a changed copy of the parent */
   const copyPerLink = (target: Store): Store =>
     new Proxy(target, {
@@ -687,9 +687,9 @@ describe.each<LazyStore>(["logfile", "sqlite"])("parents of many children (%s)",
   })
 
   /** a store whose working copies are counted, with a File node "p" to link rows to */
-  async function linking(name: string) {
+  async function linking(name: string, cacheSize?: number) {
     freshState()
-    const raw = storeIn(`${name}-${Math.random()}`)
+    const raw = storeIn(`${name}-${Math.random()}`, cacheSize)
     await raw.load()
     const counted = { updates: 0 }
     const forUpdate = (raw as any).getNodeForUpdate.bind(raw)
@@ -731,6 +731,37 @@ describe.each<LazyStore>(["logfile", "sqlite"])("parents of many children (%s)",
     expect(JSON.parse(JSON.stringify(last)).children).toHaveLength(ids.length + 1)
     const stored = raw.getNode("p")! as any
     expect([stored.children, stored.internal.type, stored.extra]).toEqual([ids, "File", undefined])
+    await raw.close()
+  })
+
+  it("keeps what a plugin changed in a parent it read, however many nodes it read since", async () => {
+    // (the cache of a build's main thread: the nodes read stay in it)
+    const { raw, counted, link, createParentChildLink } = await linking("read", 10_000)
+    const { createNode } = actionsFor("transformer")
+    await link("c0")
+    await link("c1")
+    for (let i = 0; i < 100; i++) await createNode(node("Other", `o${i}`, { i }))
+    await raw.ready()
+    // a plugin reads the parent and changes the object it got ...
+    const read = readNode("p")! as any
+    read.extra = 1
+    // ... reads other nodes (more than a few: they must not push the parent's object out) ...
+    for (let i = 0; i < 100; i++) expect(readNode(`o${i}`)).toMatchObject({ i })
+    // ... and links a child: the parent is written as a copy of the object read, not from the
+    // store's own copy
+    const updates = counted.updates
+    const child = { ...node("Row", "c2", {}), parent: "p" }
+    await createNode(child)
+    createParentChildLink({ parent: read, child })
+    expect(counted.updates).toBe(updates)
+    const stored = raw.getNode("p")! as any
+    expect([stored.children, stored.extra]).toEqual([["c0", "c1", "c2"], 1])
+    // (also after the writes are stored, and for the links that follow)
+    await raw.ready()
+    await link("c3")
+    await raw.ready()
+    const later = raw.getNode("p")! as any
+    expect([later.children, later.extra]).toEqual([["c0", "c1", "c2", "c3"], 1])
     await raw.close()
   })
 

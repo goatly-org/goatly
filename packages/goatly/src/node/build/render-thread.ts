@@ -38,6 +38,8 @@ export function startRenderThread(
   o: {
     /** the heap limit of the thread (MB): what the query worker's heap leaves of its own */
     limitMb?: number
+    /** its young generation (MB, see workerYoungGenerationMb), with a limit */
+    youngMb?: number
     onDeath(error: Error, oom: boolean): void
   },
 ): Promise<RenderThread> {
@@ -45,7 +47,14 @@ export function startRenderThread(
     const worker = new Worker(workerFile, {
       workerData: { __goatlyRenderWorker: true, options },
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
-      ...(o.limitMb ? { resourceLimits: { maxOldGenerationSizeMb: o.limitMb } } : {}),
+      ...(o.limitMb
+        ? {
+            resourceLimits: {
+              maxOldGenerationSizeMb: o.limitMb,
+              ...(o.youngMb ? { maxYoungGenerationSizeMb: o.youngMb } : {}),
+            },
+          }
+        : {}),
     })
     let ready = false
     let closed = false
