@@ -178,6 +178,7 @@ const config: GatsbyConfig = {
   parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
   inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
+  generatorMeta: true, // <meta name="generator" content="goatly ..."> in each page's <head>; false leaves it out
   devSSR: true, // server-render in develop
   renderer: undefined, // react-dom 18/19 (default); e.g. redact() from @goatly/redact (experimental)
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
