@@ -6,7 +6,9 @@ goatly implements Gatsby 5's **Node, SSR and Browser APIs with the same method s
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
 Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
-on it.
+on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
+with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
+-smartypants, gatsby-plugin-feed, gatsby-plugin-google-gtag and gatsby-plugin-catch-links.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -750,6 +752,10 @@ are ignored with a warning.
   plugins).
 - **`/static/` URLs in develop** (files plugins write to `public/static`, e.g. processed images) are
   served before Vite, without its warning about its `publicDir` (the site's `static/`).
+- **Server-rendered pages in develop** go through Vite's `transformIndexHtml` (its client, the
+  plugins' tags) without the page's markup, which is put back afterwards: Vite would reformat its
+  `srcset`s (gatsby-remark-images), turn its inline module scripts into requests (gatsby-plugin-image)
+  and transform its inline styles, and React doesn't repair such differences when it hydrates.
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
   the site and their gatsby-browser files share one copy) and doesn't discover what files in
   node_modules import. So the CommonJS packages that a plugin's browser entry imports (its

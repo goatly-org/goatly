@@ -30,6 +30,14 @@ export interface RenderPageInput {
   buildHash?: string
   /** content of `<meta name="generator">` (default: "goatly"); `false` leaves the tag out */
   generator?: string | false
+  /**
+   * develop: the document gets this string where the page's markup (the `body` prop of html.js)
+   * goes, and the markup is returned on its own as `body`. The dev server passes the document
+   * through Vite's `transformIndexHtml` and puts the markup back afterwards, so that Vite's
+   * rewriting of asset URLs, `srcset`s, inline styles and inline module scripts doesn't change the
+   * markup React hydrates.
+   */
+  bodyPlaceholder?: string
 }
 
 export interface RenderPageOutput {
@@ -40,6 +48,8 @@ export interface RenderPageOutput {
    * writePageFile), without joining them into `html` first
    */
   parts: string[]
+  /** the page's markup, when `bodyPlaceholder` stands in for it in `html` (and `parts`) */
+  body?: string
   staticQueryHashes: string[]
 }
 
@@ -339,7 +349,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     )
   // The document in parts (slices of the markup, not copies): a build writes them as they are
   let parts: string[] | undefined
-  if (aroundBody) {
+  // (develop: the document gets the placeholder in place of the markup, see `bodyPlaceholder`)
+  if (input.bodyPlaceholder !== undefined) parts = [document(input.bodyPlaceholder)]
+  else if (aroundBody) {
     const around = document(BODY_PLACEHOLDER)
     const at = around.indexOf(BODY_PLACEHOLDER)
     if (at !== -1) parts = [around.slice(0, at), body, around.slice(at + BODY_PLACEHOLDER.length)]
@@ -361,6 +373,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       return (html ??= parts.join(""))
     },
     parts,
+    ...(input.bodyPlaceholder !== undefined && { body }),
     staticQueryHashes: [...ssr.staticQueryUsage].sort(),
   }
 }

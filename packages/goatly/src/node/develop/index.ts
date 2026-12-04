@@ -77,6 +77,9 @@ function fsUrl(file: string): string {
   return `/@fs/${slash(file).replace(/^\//, "")}`
 }
 
+/** where the page's markup goes while Vite transforms the document in develop (see renderHtml) */
+const BODY_PLACEHOLDER = "<!--goatly:page-markup-->"
+
 const isWindows = process.platform === "win32"
 /** Windows paths are case-insensitive (NTFS), and their spelling can differ between sources */
 const comparablePath = (p: string) => (isWindows ? p.toLowerCase() : p)
@@ -344,6 +347,8 @@ export async function develop(options: DevelopOptions) {
     const pageData = await getPageData(page)
     const clientScript = fsUrl(clientEntry)
     let html: string
+    // the page's markup, put back into the document after Vite's transformIndexHtml (see below)
+    let body: string | undefined
     if (devSSR) {
       try {
         const mod = await ssrRunner.import(ssrEntry)
@@ -359,14 +364,16 @@ export async function develop(options: DevelopOptions) {
           inlinePageData: true,
           buildHash: "develop",
           generator: config.generatorMeta !== false && "goatly (develop)",
+          bodyPlaceholder: BODY_PLACEHOLDER,
         })
         // the page's CSS, collected once the page has rendered: the render loads the page
         // component and the components it imports lazily, and only then are their CSS imports in
         // the module graph (collected before, the first render of a page had none of its CSS and
         // showed unstyled until the client bundle had loaded). The marker is in <head>, before
-        // the body: the first occurrence is it.
+        // the page's markup (which is in `body`).
         const css = await collectCss(page.componentPath)
         html = rendered.html.replace(DEV_CSS_MARKER, () => css)
+        body = rendered.body
       } catch (e) {
         if (e instanceof Error) {
           // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
@@ -383,7 +390,20 @@ export async function develop(options: DevelopOptions) {
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
-    return { status, html: await vite.transformIndexHtml(url, html) }
+    // Vite's transformIndexHtml adds its client and the plugins' tags, and rewrites the URLs in the
+    // document: it reformats `srcset`s (gatsby-remark-images puts a line break after each
+    // comma), turns inline module scripts into requests (gatsby-plugin-image) and runs inline
+    // styles through its CSS pipeline. In the page's markup, that would make the server HTML differ
+    // from what React renders in the browser (a hydration mismatch that React doesn't repair), and
+    // the URLs in it are the browser's anyway (as in a build). So it only gets the document around
+    // the markup. (Should a plugin's transformIndexHtml drop the placeholder, e.g. by removing
+    // comments, the whole document is transformed as before, rather than serving no markup.)
+    if (body === undefined) return { status, html: await vite.transformIndexHtml(url, html) }
+    const transformed = await vite.transformIndexHtml(url, html)
+    if (transformed.includes(BODY_PLACEHOLDER))
+      return { status, html: transformed.replace(BODY_PLACEHOLDER, () => body) }
+    const full = html.replace(BODY_PLACEHOLDER, () => body)
+    return { status, html: await vite.transformIndexHtml(url, full) }
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
