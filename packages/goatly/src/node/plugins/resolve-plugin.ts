@@ -16,16 +16,22 @@ function readJson(file: string): any {
   return JSON.parse(fs.readFileSync(file, "utf8"))
 }
 
-/** Looks a package up in node_modules folders walking up from `fromDir` (ignores `exports` restrictions). */
-export function findPackageDir(name: string, fromDir: string): string | undefined {
+/** Looks a package up in the node_modules folders from `fromDir` up, and only there. */
+export function findInstalledPackageDir(name: string, fromDir: string): string | undefined {
   let dir = path.resolve(fromDir)
   while (true) {
     const candidate = path.join(dir, "node_modules", name)
     if (fs.existsSync(path.join(candidate, "package.json"))) return fs.realpathSync(candidate)
     const parent = path.dirname(dir)
-    if (parent === dir) break
+    if (parent === dir) return undefined
     dir = parent
   }
+}
+
+/** Looks a package up in node_modules folders walking up from `fromDir` (ignores `exports` restrictions). */
+export function findPackageDir(name: string, fromDir: string): string | undefined {
+  const installed = findInstalledPackageDir(name, fromDir)
+  if (installed) return installed
   // last resort: Node resolution (handles global paths, pnp-ish setups)
   try {
     const req = createRequire(path.join(fromDir, "noop.js"))

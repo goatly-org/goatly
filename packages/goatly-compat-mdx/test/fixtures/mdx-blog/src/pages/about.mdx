@@ -1,0 +1,19 @@
+---
+title: About this blog
+---
+
+import { graphql } from "gatsby"
+
+export const query = graphql`
+  {
+    site {
+      siteMetadata {
+        title
+      }
+    }
+  }
+`
+
+# {props.pageContext.frontmatter.title}
+
+An MDX file in src/pages is a page of its own, of <span className="site-title">{props.data.site.siteMetadata.title}</span>.

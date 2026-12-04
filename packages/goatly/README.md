@@ -6,7 +6,8 @@ goatly implements Gatsby 5's **Node, SSR and Browser APIs with the same method s
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
 Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
-on it.
+on it. `gatsby-plugin-mdx` needs [`@goatly/compat-mdx`](../goatly-compat-mdx) installed next to
+it, which goatly then loads in its place.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -715,6 +716,10 @@ are ignored with a warning.
   `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
   `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+- **`gatsby-plugin-mdx`** compiles MDX with webpack loaders. When [`@goatly/compat-mdx`](../goatly-compat-mdx)
+  is installed, goatly loads it wherever `gatsby-plugin-mdx` is listed (also in a theme's gatsby-config),
+  with the same options: gatsby-plugin-mdx's own Node APIs, plus a Vite plugin that compiles `.mdx` files
+  and the `template?__contentFilePath=file.mdx` page components. Without it, goatly warns.
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
@@ -852,6 +857,7 @@ again. More in [`docs/`](../../docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](../goatly-datastore-sqlite),
   [`@goatly/redact`](../goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/compat-mdx`](../goatly-compat-mdx) (gatsby-plugin-mdx with Vite),
   [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](../../docs/devtools.md)),
