@@ -1,11 +1,19 @@
-import os from "node:os"
 import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
-import { outOfMemoryHint, planWorkerHeap, workerLimitMb, type WorkerHeap } from "../utils/memory"
+import { cpuCount } from "../utils/cpus"
 import {
+  outOfMemoryHint,
+  planWorkerHeap,
+  workerLimitMb,
+  workerResourceLimits,
+  type WorkerHeap,
+} from "../utils/memory"
+import {
+  addPageDataStats,
   createRenderer,
+  emptyPageDataStats,
   type RenderBatchResult,
   type RendererOptions,
   type RenderTask,
@@ -19,12 +27,35 @@ export interface RenderPool {
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "render-worker.js")
 
-export function defaultWorkerCount(configured?: number): number {
-  if (configured && configured > 0) return configured
+/**
+ * 2 CPUs: the fewest pages of a build that gets a worker on each of them (see defaultWorkers).
+ * Two query workers built 4,954 pages 5% slower than the main thread alone, 9,905 pages 10%
+ * faster.
+ */
+export const TWO_CPU_MIN_PAGES = 8000
+
+/**
+ * The most worker threads of a build of so many pages: `renderWorkers` in gatsby-config,
+ * GOATLY_RENDER_WORKERS, else one less than the CPUs it may use (see cpuCount: GOATLY_CPU_COUNT or
+ * Gatsby's GATSBY_CPU_COUNT, else the CPUs the process may run on, within its cgroups' CPU quota),
+ * at most 16 – like Gatsby, whose worker pool has one process less than its CPU count. The CPU left
+ * over is for the main thread and the collector's threads: with 4 CPUs a fourth worker built
+ * 30,000 pages no faster than three, with a third more memory.
+ *
+ * With 2 CPUs that is one worker, which is no worker thread at all: the main thread builds the
+ * pages alone, and the second CPU has little to do. A build of TWO_CPU_MIN_PAGES pages and more
+ * gets two workers there: the main thread then only hands out the pages, and both CPUs build them
+ * – 30,000 pages 18% faster (the whole build; 31% for another site) with a third less memory.
+ * Smaller builds don't make up for what two workers cost to start (each loads the data), and
+ * neither does a single worker next to the main thread: both, or none (see runBuild).
+ */
+export function defaultWorkers(configured?: number): (pages: number) => number {
+  if (configured && configured > 0) return () => configured
   const env = Number(process.env.GOATLY_RENDER_WORKERS)
-  if (env > 0) return env
-  const cpus = os.availableParallelism?.() ?? os.cpus().length
-  return Math.max(1, Math.min(cpus - 1, 16))
+  if (env > 0) return () => env
+  const cpus = cpuCount({ warn: (message) => reporter.warn(message) })
+  const count = Math.max(1, Math.min(cpus - 1, 16))
+  return (pages) => (cpus === 2 && pages >= TWO_CPU_MIN_PAGES ? 2 : count)
 }
 
 /** GOATLY_WORKERS=<n>: a fixed number of workers instead of the adaptive pool */
@@ -115,6 +146,7 @@ export function createWorkerPool(
     group.result.rendered += result.rendered
     group.result.errors.push(...result.errors)
     group.result.missing.push(...result.missing)
+    addPageDataStats(group.result.pageData, result.pageData)
     Object.assign(group.result.staticQueryHashes, result.staticQueryHashes)
     if (--group.pending === 0) {
       group.settled = true
@@ -163,7 +195,7 @@ export function createWorkerPool(
       workerData: { __goatlyRenderWorker: true, options },
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
-      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      ...workerResourceLimits(heap, limitMb),
     })
     const slot: Slot = { rung, limitMb, worker, ready: false, dead: false }
     worker.on(
@@ -273,7 +305,13 @@ export function createWorkerPool(
           settled: false,
           resolve,
           reject,
-          result: { rendered: 0, errors: [], staticQueryHashes: {}, missing: [] },
+          result: {
+            rendered: 0,
+            errors: [],
+            staticQueryHashes: {},
+            missing: [],
+            pageData: emptyPageDataStats(),
+          },
         }
         queue.push({ tasks, attempt: 0, group, tried: [] })
         dispatch()

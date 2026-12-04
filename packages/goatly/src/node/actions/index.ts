@@ -297,7 +297,9 @@ export function createNodeField(
  * (`DataStore.getNodeForUpdate`) instead of writing a changed copy of it: for parents linked again
  * recently (e.g. a JSON or CSV file getting a child per record: each link copied and encoded the
  * whole parent, quadratic in its children) and not read since (a node read since its last write is
- * written as a copy of the object read, with any changes made to it, as before).
+ * written as a copy of the object read, with any changes made to it, as before). "Read since" is
+ * what the store's cache says: a store that writes nodes has to keep the nodes it reads (the
+ * logfile store's cache admits a node at its second read only where it is read-only).
  */
 function wantsWorkingCopy(node: { id: string }): boolean {
   const ds = getDataStore()

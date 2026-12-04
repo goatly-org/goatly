@@ -26,7 +26,9 @@ flowchart LR
   that filters on a linked field (each author and category page merged the dependencies of all
   20,000 posts);
 - inline objects are only tracked when a resolver may look up root nodes (custom resolvers,
-  `@fileByRelativePath`, `fromNode`), instead of walking every node read;
+  `@fileByRelativePath`, `fromNode`), instead of walking every node read (later narrowed to the
+  nodes a lookup can concern, see
+  [The cost of garbage collection](architecture-memory.md#the-cost-of-garbage-collection));
 - stale-node checks skip the nodes of stateful source plugins without reading them (the
   logfile store keeps each node's owner in its index);
 - one scan per node type: the first scan keeps slim copies of the nodes (without their

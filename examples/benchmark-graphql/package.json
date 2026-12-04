@@ -1,0 +1,17 @@
+{
+  "name": "example-benchmark-graphql",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "api": "node remote/server.mjs",
+    "build": "gatsby build",
+    "develop": "gatsby develop",
+    "serve": "gatsby serve"
+  },
+  "dependencies": {
+    "gatsby": "workspace:goatly@*",
+    "graphql": "^16.15.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

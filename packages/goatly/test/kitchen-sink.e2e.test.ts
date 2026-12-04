@@ -52,6 +52,10 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
     })
   })
 
+  it("leaves the generator meta tag out with generatorMeta: false", () => {
+    expect(read("index.html")).not.toContain('<meta name="generator"')
+  })
+
   it("sources nodes from a local TypeScript plugin with validated options and type builders", () => {
     const html = read("index.html")
     expect(html).toContain("Product 3")
@@ -261,6 +265,8 @@ describe("e2e: kitchen sink incremental builds", () => {
     // eslint-disable-next-line no-control-regex -- ANSI color codes
     const plain = out.replace(/\x1b\[[0-9;]*m/g, "")
     const bar = "[█-]{20} "
+    // (where the workers' time went, when it was not the work: a slow or busy machine)
+    const where = "(?:, [\\d.]+s of it (?:collecting garbage|on a CPU))*"
     expect(plain).toMatch(
       new RegExp(`^ {8}├─ ${bar}persist data for the query workers - [\\d.]+s \\(\\d+%\\)$`, "m"),
     )
@@ -269,16 +275,29 @@ describe("e2e: kitchen sink incremental builds", () => {
     )
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total$`,
+        `^ {8}[├└]─ ${bar}run page queries - [\\d.]+s \\(\\d+%\\) - 2 queries, (?:[\\d.]+/s, )?workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )
     expect(plain).toMatch(
       new RegExp(
-        `^ {8}└─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total$`,
+        `^ {8}├─ ${bar}build static HTML for pages - [\\d.]+s \\(\\d+%\\) - 2 pages, (?:[\\d.]+/s, )?4 unchanged.*, workers busy [\\d.]+s in total${where}$`,
         "m",
       ),
     )
+    // the page-data.json files, written between the pages: over the same time as the HTML (some
+    // in the background while a thread renders on, depending on the timing)
+    expect(plain).toMatch(
+      new RegExp(
+        `^ {8}└─ ${bar}write page-data\\.json files - [\\d.]+s \\(\\d+%\\) - 2 files, (?:\\d+ in the background, )?workers busy [\\d.]+s in total${where}$`,
+        "m",
+      ),
+    )
+    // …and in the build's breakdown: one row, with the threads' CPU time of each
+    expect(plain).toMatch(
+      /^ {8}├─ run page queries and build static HTML +[\d.]+s .*[█-]{40} {2}(?:CPU|busy): queries [\d.]+s, HTML [\d.]+s, page-data\.json [\d.]+s$/m,
+    )
+    expect(plain).not.toMatch(/^ {8}├─ build static HTML /m)
     // no part takes longer than the step
     const step = Number(/run page queries and build static HTML - ([\d.]+)s/.exec(plain)![1])
     const parts = [...plain.matchAll(/^ {8}[├└]─ [█-]+ [^-\n]* - ([\d.]+)s/gm)].map((m) =>
@@ -557,6 +576,13 @@ describe("e2e: kitchen sink in develop", () => {
       await fetch(`http://localhost:${port}/page-data/products/product-1/page-data.json`)
     ).json()
     expect(pageData.result.data.product.priceLabel).toBe("$10")
+  })
+
+  it("server-renders the CSS of a page on its first request (no flash of unstyled content)", async () => {
+    // (the first request of /scripts in develop: the browser test below loads it later)
+    const html = await (await fetch(`http://localhost:${port}/scripts`)).text()
+    const head = html.slice(0, html.indexOf("</head>"))
+    expect(head).toMatch(/<style[^>]* data-vite-dev-id="[^"]*scripts\.css">[^<]*rgb\(7, 8, 9\)/)
   })
 
   it("serves files in public/, also ones written while it runs (not HTML or page-data)", async () => {

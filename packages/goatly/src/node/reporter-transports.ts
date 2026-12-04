@@ -84,6 +84,8 @@ export interface TimingSegment {
    * follow one another.
    */
   spans?: Array<[number, number]>
+  /** shown after the segment's bar (e.g. the CPU time of work in threads) */
+  note?: string
 }
 
 export interface ReporterTransport {
@@ -317,7 +319,8 @@ export function formatTimingBreakdown(
     const timeline = drawBar(bars[i]!, width, colors, SEGMENT_COLORS[i % SEGMENT_COLORS.length]!)
     const text = `${s.label.padEnd(labelWidth)}  ${times[i]!.padStart(timeWidth)}  ${shares[i]!.padStart(shareWidth)}`
     const branch = colors.gray(i === segments.length - 1 ? PART_LAST : PART_BRANCH)
-    return `${branch}${s.ms > 0 ? text : colors.dim(text)}  ${timeline}`
+    const note = s.note ? `  ${colors.dim(s.note)}` : ""
+    return `${branch}${s.ms > 0 ? text : colors.dim(text)}  ${timeline}${note}`
   })
   return [options.title ?? "timing breakdown", ...rows].join(`\n${PART_INDENT}`)
 }

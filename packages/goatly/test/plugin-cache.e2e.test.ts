@@ -173,7 +173,24 @@ describe("e2e: plugin cache lifecycle", () => {
       "onPluginInit",
       "sourceNodes",
       "createPages",
+      // the bundler's process (see below)
+      "onPluginInit",
     ])
+  })
+
+  it("runs onPluginInit in the bundler's process with what this build wrote to the cache", () => {
+    build("2b")
+    expect(trace("2b").map((e) => e.api)).toEqual([
+      "onPreInit",
+      "onPluginInit",
+      "sourceNodes",
+      "createPages",
+      // the bundler's process (it has no nodes: no sourceNodes, no createPages)
+      "onPluginInit",
+    ])
+    // the main process's onPluginInit reads the previous build's token, the child's this build's
+    const inits = trace("2b").filter((e) => e.api === "onPluginInit")
+    expect(inits.map((e) => e.token)).toEqual(["2", "2b"])
   })
 
   it("deletes the plugin caches when no nodes were restored", async () => {

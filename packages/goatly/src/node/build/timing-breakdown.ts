@@ -2,6 +2,8 @@ import { performance } from "node:perf_hooks"
 import type { ActivityPart } from "../reporter"
 import { formatRate, type TimingSegment } from "../reporter-transports"
 import type { QueryWorkersTimings } from "./query-workers"
+import type { GuardStats, WorkSpan } from "./query-worker"
+import type { PageDataStats } from "./render-worker"
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
 const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 ? word : words}`
@@ -13,7 +15,16 @@ const plural = (n: number, word: string, words = `${word}s`) => `${n} ${n === 1 
  * (bundling while the page queries run) only counts where the build waits for it.
  */
 export const BUILD_SEGMENTS = [
-  { key: "bootstrap", label: "bootstrap" },
+  // the bootstrap (its phases: BOOTSTRAP_PHASES)
+  { key: "config", label: "load config and plugins" },
+  { key: "cache", label: "initialize cache" },
+  { key: "preBootstrap", label: "onPluginInit, onPreBootstrap" },
+  { key: "schemaCustomization", label: "createSchemaCustomization" },
+  { key: "sourcing", label: "source and transform nodes" },
+  { key: "schema", label: "build schema" },
+  { key: "createPages", label: "createPages" },
+  { key: "extractQueries", label: "extract queries" },
+  { key: "postBootstrap", label: "onPostBootstrap" },
   { key: "staticQueries", label: "run static queries" },
   { key: "queryWorkers", label: "start query workers" },
   { key: "pageQueries", label: "run page queries" },
@@ -26,9 +37,26 @@ export const BUILD_SEGMENTS = [
 export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]
 
 /**
+ * Segments shown as one row of the breakdown (in the place of the first one): the page queries and
+ * the HTML – with the page-data.json files, written between the pages – run together in the query
+ * workers, so their times are not apart on the timeline. The row's time is the time either of them
+ * ran.
+ */
+export const COMBINED_SEGMENTS = [
+  {
+    key: "queriesAndRender",
+    label: "run page queries and build static HTML",
+    of: ["pageQueries", "render"] as BuildSegment[],
+  },
+] as const
+
+export type CombinedSegment = (typeof COMBINED_SEGMENTS)[number]["key"]
+
+/**
  * Splits the build's wall-clock time into the predefined segments: each `until()` attributes the
  * time since the previous checkpoint to a segment, so the segments cover the whole build. A
- * segment that began earlier, alongside the previous ones, passes `from`.
+ * segment that began earlier, alongside the previous ones, passes `from`. `note()` adds a note to
+ * a row of the breakdown (e.g. CPU times).
  */
 export class SegmentClock {
   private last: number
@@ -37,6 +65,7 @@ export class SegmentClock {
   private readonly spans = Object.fromEntries(
     BUILD_SEGMENTS.map((s) => [s.key, []]),
   ) as unknown as Record<BuildSegment, Array<[number, number]>>
+  private readonly notes: Partial<Record<BuildSegment | CombinedSegment, string>> = {}
 
   constructor(start = performance.now()) {
     this.start = this.last = start
@@ -59,23 +88,91 @@ export class SegmentClock {
     else spans.push(span)
   }
 
+  /** a note shown after the row's bar (replaces an earlier one) */
+  note(row: BuildSegment | CombinedSegment, text: string) {
+    this.notes[row] = text
+  }
+
   /** milliseconds per segment (segments that ran at the same time both count that time) */
   totals(): Record<BuildSegment, number> {
     return Object.fromEntries(
-      BUILD_SEGMENTS.map((s) => [s.key, this.spans[s.key].reduce((ms, [a, b]) => ms + b - a, 0)]),
+      BUILD_SEGMENTS.map((s) => [s.key, spanMs(this.spans[s.key])]),
     ) as Record<BuildSegment, number>
   }
 
-  /** all predefined segments (also the empty ones), in order, with when they ran */
+  /**
+   * the rows of the breakdown: all predefined segments (also the empty ones), in order, with when
+   * they ran – those of COMBINED_SEGMENTS as one row
+   */
   segments(): TimingSegment[] {
-    const totals = this.totals()
-    return BUILD_SEGMENTS.map((s) => ({
-      key: s.key,
-      label: s.label,
-      ms: totals[s.key],
-      spans: this.spans[s.key].map(([a, b]): [number, number] => [a, b]),
-    }))
+    const rows: TimingSegment[] = []
+    const note = (key: BuildSegment | CombinedSegment) =>
+      this.notes[key] ? { note: this.notes[key] } : {}
+    for (const s of BUILD_SEGMENTS) {
+      const combined = COMBINED_SEGMENTS.find((c) => c.of.includes(s.key))
+      if (combined && combined.of[0] !== s.key) continue
+      const spans = combined
+        ? union(combined.of.flatMap((key) => this.spans[key]))
+        : this.spans[s.key].map(([a, b]): [number, number] => [a, b])
+      rows.push({
+        key: combined?.key ?? s.key,
+        label: combined?.label ?? s.label,
+        ms: spanMs(spans),
+        spans,
+        ...note(combined?.key ?? s.key),
+      })
+    }
+    return rows
   }
+}
+
+const spanMs = (spans: Array<[number, number]>) => spans.reduce((ms, [a, b]) => ms + b - a, 0)
+
+/** the time covered by any of the spans, as spans that don't overlap (in order) */
+function union(spans: Array<[number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const previous = out.at(-1)
+    if (previous && previous[1] >= a) previous[1] = Math.max(previous[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+
+/** garbage collection shows in a part's status from this share of the workers' busy time (and 1 s) */
+const NOTABLE_GC_SHARE = 0.1
+const NOTABLE_MS = 1000
+
+/**
+ * "workers busy 481.633s in total, 190.214s of it on a CPU", and where else that time went when
+ * it was not the work itself: V8's garbage collections (a large heap makes each one slow). The CPU
+ * time (where it is measured per thread) is much less than the busy time when the threads wait:
+ * for a CPU (more workers than CPUs, a CPU quota), for the disk, or for work done elsewhere (jobs
+ * in the main thread, a plugin's native code or requests).
+ */
+export function busyText(span: WorkSpan): string {
+  const parts = [`workers busy ${seconds(span.ms)} in total`]
+  const { gcMs = 0, cpuMs } = span
+  if (gcMs >= NOTABLE_MS && gcMs >= NOTABLE_GC_SHARE * span.ms)
+    parts.push(`${seconds(gcMs)} of it collecting garbage`)
+  if (cpuMs !== undefined && span.ms > 0) parts.push(`${seconds(cpuMs)} of it on a CPU`)
+  return parts.join(", ")
+}
+
+/**
+ * What the query workers' heap guards did, for the step's status: "caches dropped 38 times for
+ * memory, 29.702s of forced garbage collection" – the time of all the collections they forced
+ * (also those after which the caches stayed; between batches: not part of the workers' busy
+ * times), from a second. Empty when they did nothing worth a mention.
+ */
+export function guardText(guard: GuardStats | undefined): string {
+  if (!guard) return ""
+  return [
+    guard.releases > 0 && `caches dropped ${plural(guard.releases, "time")} for memory`,
+    guard.ms >= NOTABLE_MS && `${seconds(guard.ms)} of forced garbage collection`,
+  ]
+    .filter(Boolean)
+    .join(", ")
 }
 
 /**
@@ -94,7 +191,10 @@ export function pipelinedRenderStart(t: QueryWorkersTimings): number | undefined
  * queries, waiting for the bundles (when the queries were done first) and building the HTML.
  * The first parts follow one another; HTML rendering starts as soon as the bundles exist, often
  * while queries still run, so its part (with its `offset`) overlaps the queries: its time is the
- * whole time it ran, and its status says how much of it was alongside the queries.
+ * whole time it ran, and its status says how much of it was alongside the queries. The page-data.json
+ * files are written between the pages, by the threads that render them: their part covers the same
+ * time as the HTML's, and the HTML's busy and CPU time are without them. Every part with work says
+ * the workers' busy time and their CPU time for it.
  */
 export function pipelineParts(o: {
   /** start of the step (ms since the epoch) */
@@ -134,7 +234,7 @@ export function pipelineParts(o: {
       plural(o.queries, "query", "queries"),
       // (the average speed while the workers ran queries)
       queried && o.queries > 0 && formatRate(o.queries, (query.end - query.start) / 1000),
-      queried && query.ms > 0 && `workers busy ${seconds(query.ms)} in total`,
+      queried && query.ms > 0 && busyText(query),
     ]
       .filter(Boolean)
       .join(", "),
@@ -157,10 +257,71 @@ export function pipelineParts(o: {
       rendering && o.rendered > 0 && formatRate(o.rendered, (render.end - render.start) / 1000),
       o.skipped && `${o.skipped} unchanged`,
       alongside > 0 && `${seconds(alongside)} alongside the queries, ${seconds(after)} after them`,
-      rendering && `workers busy ${seconds(render.ms)} in total`,
+      rendering && busyText(htmlSpan(render, o.timings.pageData)),
     ]
       .filter(Boolean)
       .join(", "),
   })
+  const pageData = o.timings.pageData
+  if (pageData?.files) {
+    // (written between the pages, by the threads that render them: in the same time)
+    parts.push({
+      text: "write page-data.json files",
+      elapsed: (o.end - renderStart) / 1000,
+      offset: (renderStart - o.start) / 1000,
+      status: [
+        plural(pageData.files, "file"),
+        pageData.background > 0 && `${pageData.background} in the background`,
+        busyText({ ms: pageData.ms, start: render.start, end: render.end, cpuMs: pageData.cpuMs }),
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })
+  }
   return parts
+}
+
+/** the HTML rendering's own time: the render span without writing the page-data.json files */
+export function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
+  if (!pageData) return render
+  return {
+    ...render,
+    ms: Math.max(0, render.ms - pageData.ms),
+    cpuMs:
+      render.cpuMs === undefined ? undefined : Math.max(0, render.cpuMs - (pageData.cpuMs ?? 0)),
+  }
+}
+
+/**
+ * "page-data.json 3.210s (1.020s on a CPU)" for the status of the main thread's render step, empty
+ * when no file was written
+ */
+export function pageDataText(stats: PageDataStats): string {
+  if (!stats.files) return ""
+  const cpu = stats.cpuMs === undefined ? "" : ` (${seconds(stats.cpuMs)} on a CPU)`
+  return `page-data.json ${seconds(stats.ms)}${cpu}`
+}
+
+/**
+ * "CPU: queries 16.822s, HTML 2.443s, page-data.json 0.066s" – the threads' CPU time for each kind
+ * of work of the combined row of the build's breakdown (without CPU times per thread, e.g. on Bun:
+ * their busy times, "busy: …"). Empty when there was none.
+ */
+export function workNote(work: {
+  query?: WorkSpan
+  render?: WorkSpan
+  /** the page-data.json files of `render` (its HTML's own time is without them) */
+  renderPageData?: PageDataStats
+  /** all page-data.json files */
+  pageData?: PageDataStats
+}): string {
+  const html = work.render && htmlSpan(work.render, work.renderPageData)
+  const parts: Array<[string, { ms: number; cpuMs?: number }]> = []
+  if (work.query?.ms) parts.push(["queries", work.query])
+  if (html?.ms) parts.push(["HTML", html])
+  if (work.pageData?.files) parts.push(["page-data.json", work.pageData])
+  if (!parts.length) return ""
+  const cpu = parts.every(([, p]) => p.cpuMs !== undefined)
+  const text = parts.map(([name, p]) => `${name} ${seconds(cpu ? p.cpuMs! : p.ms)}`).join(", ")
+  return `${cpu ? "CPU" : "busy"}: ${text}`
 }
