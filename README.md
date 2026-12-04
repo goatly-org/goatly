@@ -137,7 +137,8 @@ peerDependencyRules:
 ```
 
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
-about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
+about the peer dependency, and Bun runs the install scripts of lmdb, msgpackr-extract and sharp,
+which it trusts by default.
 
 Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true` in `allowBuilds`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
@@ -171,7 +172,8 @@ gatsby --version
 `gatsby info` prints the goatly, runtime and OS versions, memory and the heap limit (and where
 it comes from), the site's gatsby-* files, the size of `.cache` and `public`,
 the installed versions of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in
-`package.json`, and the `GOATLY_*`, `NODE_ENV`, `CI`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*`
+`package.json`, where gatsby-core-utils keeps its data and which lmdb each of its copies gets,
+and the `GOATLY_*`, `NODE_ENV`, `CI`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*`
 settings, as well as the [Gatsby options goatly reads](#environment-variables) under either name. It
 doesn't load gatsby-config, prints the home directory as `~` and leaves out the other `GATSBY_*`
 variables (they often hold API keys), so the report can be
@@ -811,7 +813,12 @@ are ignored with a warning.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
-  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun.
+  of the `lmdb` 2.5.3 it pins, which doesn't load on Bun. Sites can leave lmdb out:
+  [`@goatly/no-lmdb`](packages/goatly-no-lmdb) stands in for it and also hands the database to goatly
+  where its hooks don't reach (worker threads a plugin starts, scripts).
+  `GOATLY_CORE_UTILS_STORAGE=lmdb` (Node.js only, lmdb installed) makes gatsby-core-utils use lmdb
+  instead, as under Gatsby: its data stays in `.cache/data/gatsby-core-utils`, which goatly keeps
+  when it deletes the cache, and switching downloads remote files again.
 
 ### Tested plugins
 
@@ -888,6 +895,7 @@ again. More in [`docs/`](docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/no-lmdb`](packages/goatly-no-lmdb) (stands in for gatsby-core-utils' `lmdb`),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),

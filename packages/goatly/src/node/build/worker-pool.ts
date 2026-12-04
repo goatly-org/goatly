@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
+import { coreUtilsStorageEnv } from "../compat/module-hooks"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import { cpuCount } from "../utils/cpus"
@@ -193,7 +194,12 @@ export function createWorkerPool(
     const limitMb = workerLimitMb(heap, rung)
     const worker = new Worker(workerFile, {
       workerData: { __goatlyRenderWorker: true, options },
-      env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
+      env: {
+        ...process.env,
+        ...REPORTER_BRIDGE_ENV,
+        ...coreUtilsStorageEnv(),
+        NODE_ENV: "production",
+      },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
       ...workerResourceLimits(heap, limitMb),
     })

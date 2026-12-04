@@ -206,6 +206,12 @@ jobs:
           packages/goatly-devtools/test/offline-cli.test.ts
           packages/goatly-devtools/test/offline-serve.e2e.test.ts
           -t Bun
-      # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
+      # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there),
+      # with and without lmdb
       - name: gatsby-core-utils tests with Bun
-        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun"
+        run: >-
+          pnpm vitest run
+          packages/goatly/test/core-utils-lmdb.test.ts
+          packages/goatly/test/core-utils-ssr.test.ts
+          packages/goatly-no-lmdb/test/no-lmdb.test.ts
+          -t "on bun"

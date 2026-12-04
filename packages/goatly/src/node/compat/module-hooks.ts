@@ -6,6 +6,11 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { isBun } from "../utils/runtime"
 import { slash } from "../utils/paths"
 import { parseSync } from "../utils/parser"
+import {
+  coreUtilsStorage,
+  parseCoreUtilsStorage,
+  type CoreUtilsStorage,
+} from "./core-utils-storage"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -29,25 +34,59 @@ const MAP: Record<string, string> = {
   "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
 }
 
+/** where gatsby-core-utils keeps its data in this process (fixed at the first registration) */
+let coreUtilsMode: CoreUtilsStorage = "sqlite"
+let registered = false
 /**
- * Internal modules of Gatsby packages replaced by goatly (see compat/md5-file and
- * compat/core-utils-lmdb)
+ * Where gatsby-core-utils keeps its data in this process: the mode goatly's hooks were registered
+ * with, else `GOATLY_CORE_UTILS_STORAGE` (a thread or process started by the main thread gets the
+ * main thread's mode in it, see coreUtilsStorageEnv). An invalid value never gets that far (the
+ * main thread stops first): it counts as the default.
  */
-export function mapInternalSpecifier(
-  specifier: string,
-  parent: string | undefined,
-): string | undefined {
-  if (!parent || !/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
-  if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
-    return distFile("compat/md5-file.js")
-  // required by utils/get-storage (fetchRemoteFile, createMutex): no lmdb 2.5.3
-  if (
+export const getCoreUtilsStorage = (): CoreUtilsStorage =>
+  registered
+    ? coreUtilsMode
+    : (parseCoreUtilsStorage(process.env.GOATLY_CORE_UTILS_STORAGE) ?? "sqlite")
+/**
+ * `GOATLY_CORE_UTILS_STORAGE` for the environment of a thread or process this one starts (query
+ * and render workers, the bundler's process): this process's mode, not the variable's value now –
+ * gatsby-config or a plugin may have set it after the hooks were registered, and that thread would
+ * use another store
+ */
+export const coreUtilsStorageEnv = (): { GOATLY_CORE_UTILS_STORAGE: CoreUtilsStorage } => ({
+  GOATLY_CORE_UTILS_STORAGE: getCoreUtilsStorage(),
+})
+/** goatly's SQLite store that replaces gatsby-core-utils' `utils/get-lmdb` */
+export const coreUtilsShimFile = (): string => distFile("node/compat/core-utils-lmdb.js")
+const GET_LMDB_MJS = /[\\/]gatsby-core-utils[\\/]dist[\\/]utils[\\/]get-lmdb\.mjs$/
+
+/** gatsby-core-utils' `utils/get-storage` requiring `./get-lmdb` (fetchRemoteFile, createMutex) */
+export function isCoreUtilsGetLmdb(specifier: string, parent: string | undefined): boolean {
+  return (
+    !!parent &&
+    /[\\/]gatsby-core-utils[\\/]/.test(parent) &&
     (specifier === "./get-lmdb" ||
       specifier === "./get-lmdb.js" ||
       specifier === "./get-lmdb.mjs") &&
     /[\\/]utils[\\/][^\\/]+$/.test(parent)
   )
-    return distFile("node/compat/core-utils-lmdb.js")
+}
+
+/**
+ * Internal modules of Gatsby packages replaced by goatly (see compat/md5-file and
+ * compat/core-utils-lmdb). md5-file in both modes; get-lmdb only in `sqlite` mode: with
+ * `GOATLY_CORE_UTILS_STORAGE=lmdb`, gatsby-core-utils' own get-lmdb loads the lmdb package.
+ */
+export function mapInternalSpecifier(
+  specifier: string,
+  parent: string | undefined,
+  mode: CoreUtilsStorage = getCoreUtilsStorage(),
+): string | undefined {
+  if (!parent || !/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
+  if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
+    return distFile("compat/md5-file.js")
+  // no lmdb 2.5.3 (see compat/core-utils-lmdb)
+  if (mode === "sqlite" && isCoreUtilsGetLmdb(specifier, parent)) return coreUtilsShimFile()
   return undefined
 }
 
@@ -73,8 +112,6 @@ export function mapGatsbySpecifier(specifier: string): string | undefined {
   return target ? distFile(target) : undefined
 }
 
-let registered = false
-
 /**
  * Redirects `require("gatsby/...")` / `import "gatsby/..."` coming from Gatsby plugins
  * to goatly equivalents, so unmodified npm plugins work even when the real
@@ -83,12 +120,47 @@ let registered = false
  * - Node.js: `module.registerHooks` (sync resolve hook, covers import and require)
  * - Bun: patches `Module._resolveFilename` (covers require, which all npm Gatsby
  *   plugins use). For ESM `import "gatsby/..."` under Bun, alias the package:
- *   `"gatsby": "npm:goatly"`.
+ *   `"gatsby": "npm:goatly"`. gatsby-core-utils' `get-lmdb.mjs` is replaced with a `Bun.plugin`.
+ *
+ * `GOATLY_CORE_UTILS_STORAGE` (see compat/core-utils-storage) is read at the first registration
+ * in a process: an invalid value, or another value at a later registration, throws.
  */
 export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
   if (options.build && process.env.GOATLY_BUILD_FILE_WATCHERS !== "true") replaceChokidar = true
-  if (registered) return
+  const mode = coreUtilsStorage()
+  if (registered) {
+    if (mode !== coreUtilsMode)
+      throw new Error(
+        `GOATLY_CORE_UTILS_STORAGE changed from "${coreUtilsMode}" to "${mode}" in this process, after goatly's module hooks were set up for "${coreUtilsMode}": run a build with another value in a new process.`,
+      )
+    return
+  }
   registered = true
+  coreUtilsMode = mode
+  installResolveHooks()
+  if (mode === "sqlite" && isBun) registerBunCoreUtilsPlugin()
+}
+
+/**
+ * Bun: ESM imports of gatsby-core-utils (a site's gatsby-node.ts, a plugin's .mjs) do not go
+ * through `Module._resolveFilename`: its `utils/get-lmdb.mjs` re-exports the store instead.
+ */
+function registerBunCoreUtilsPlugin() {
+  const Bun = (globalThis as any).Bun
+  if (!Bun?.plugin) return
+  const url = pathToFileURL(coreUtilsShimFile()).href
+  Bun.plugin({
+    name: "goatly:core-utils-lmdb",
+    setup(build: any) {
+      build.onLoad({ filter: GET_LMDB_MJS }, () => ({
+        contents: `export { getLmdb } from ${JSON.stringify(url)}\n`,
+        loader: "js",
+      }))
+    },
+  })
+}
+
+function installResolveHooks() {
   const registerHooks = (nodeModule as any).registerHooks as
     | typeof import("node:module").registerHooks
     | undefined

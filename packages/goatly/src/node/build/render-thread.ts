@@ -2,6 +2,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Worker } from "node:worker_threads"
 import { REPORTER_BRIDGE_ENV } from "../reporter"
+import { coreUtilsStorageEnv } from "../compat/module-hooks"
 import type {
   RenderBatchResult,
   RendererOptions,
@@ -46,7 +47,12 @@ export function startRenderThread(
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerFile, {
       workerData: { __goatlyRenderWorker: true, options },
-      env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
+      env: {
+        ...process.env,
+        ...REPORTER_BRIDGE_ENV,
+        ...coreUtilsStorageEnv(),
+        NODE_ENV: "production",
+      },
       ...(o.limitMb
         ? {
             resourceLimits: {

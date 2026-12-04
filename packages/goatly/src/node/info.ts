@@ -9,6 +9,7 @@ import os from "node:os"
 import path from "node:path"
 import v8 from "node:v8"
 import { fileURLToPath } from "node:url"
+import { findCoreUtils, MAX_PACKAGE_DIRS, parseCoreUtilsStorage } from "./compat/core-utils-storage"
 import { resolveApiFile } from "./loader/import-module"
 import { GATSBY_ENV_ALIASES } from "./utils/env"
 import { availableMemoryMb, totalMemoryMb, userHeapLimit } from "./utils/memory"
@@ -52,7 +53,33 @@ export interface EnvironmentInfo {
     public: DirectoryInfo
   }
   packages: PackageInfo[]
+  /**
+   * where gatsby-core-utils keeps its data (`GOATLY_CORE_UTILS_STORAGE`) and what lmdb each of its
+   * copies gets; undefined when the site has none and the variable is not set
+   */
+  coreUtils?: CoreUtilsInfo
   env: Record<string, string>
+}
+
+export interface CoreUtilsInfo {
+  storage: "sqlite" | "lmdb" | "invalid"
+  /** the value of GOATLY_CORE_UTILS_STORAGE, when it is set */
+  value?: string
+  /** whether there is a node_modules directory (Yarn PnP is not inspected) */
+  nodeModules: boolean
+  /** the walk stopped after MAX_PACKAGE_DIRS packages */
+  truncated: boolean
+  /** the copies of gatsby-core-utils, those with the same version and lmdb grouped */
+  copies: Array<{
+    version?: string
+    /** of the first copy, relative to the site, with `/` */
+    path: string
+    count: number
+    /** it has `utils/get-lmdb` (3.8 and later) */
+    usesLmdb: boolean
+    /** what its `require("lmdb")` finds */
+    lmdb?: { name: string; version?: string }
+  }>
 }
 
 const MB = 1048576
@@ -206,6 +233,8 @@ export function collectInfo(
     })
   }
 
+  const coreUtils = collectCoreUtilsInfo(directory, env)
+
   const bun = (process.versions as Record<string, string | undefined>).bun
   const cpus = os.cpus()
   const reported: Record<string, string> = {}
@@ -251,8 +280,87 @@ export function collectInfo(
       public: directorySize(path.join(directory, "public")),
     },
     packages,
+    ...(coreUtils ? { coreUtils } : {}),
     env: reported,
   }
+}
+
+function collectCoreUtilsInfo(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+): CoreUtilsInfo | undefined {
+  const value = env.GOATLY_CORE_UTILS_STORAGE
+  const found = findCoreUtils(directory)
+  if (!found.copies.length && value === undefined) return undefined
+  let siteDir = path.resolve(directory)
+  try {
+    siteDir = fs.realpathSync(siteDir)
+  } catch {}
+  const copies: CoreUtilsInfo["copies"] = []
+  const groups = new Map<string, CoreUtilsInfo["copies"][number]>()
+  for (const copy of found.copies) {
+    const lmdb = copy.lmdb && {
+      name: copy.lmdb.name,
+      ...(copy.lmdb.version ? { version: copy.lmdb.version } : {}),
+    }
+    const key = JSON.stringify([copy.version, copy.usesLmdb, lmdb?.name, lmdb?.version])
+    const group = groups.get(key)
+    if (group) {
+      group.count++
+      continue
+    }
+    const entry = {
+      ...(copy.version ? { version: copy.version } : {}),
+      path: path.relative(siteDir, copy.dir).replaceAll("\\", "/") || ".",
+      count: 1,
+      usesLmdb: copy.usesLmdb,
+      ...(lmdb ? { lmdb } : {}),
+    }
+    groups.set(key, entry)
+    copies.push(entry)
+  }
+  return {
+    storage: parseCoreUtilsStorage(value) ?? "invalid",
+    ...(value !== undefined ? { value } : {}),
+    nodeModules: found.nodeModules,
+    truncated: found.truncated,
+    copies,
+  }
+}
+
+function coreUtilsRows(info: CoreUtilsInfo): Array<[string, string]> {
+  const { storage, value } = info
+  const sqlite = "SQLite, .cache/data/gatsby-core-utils.sqlite"
+  const rows: Array<[string, string]> = [
+    [
+      "Storage",
+      storage === "invalid"
+        ? `invalid: GOATLY_CORE_UTILS_STORAGE=${JSON.stringify(value)} stops build and develop`
+        : storage === "lmdb"
+          ? "lmdb, .cache/data/gatsby-core-utils (GOATLY_CORE_UTILS_STORAGE=lmdb; Node.js only)"
+          : value?.trim()
+            ? `${sqlite} (GOATLY_CORE_UTILS_STORAGE=sqlite)`
+            : `${sqlite} (default)`,
+    ],
+  ]
+  if (!info.nodeModules)
+    rows.push(["Copies", "none found (no node_modules; Yarn PnP is not inspected)"])
+  else if (!info.copies.length) rows.push(["Copies", "none found"])
+  for (const copy of info.copies) {
+    const lmdb = !copy.usesLmdb
+      ? "no lmdb (gatsby-core-utils before 3.8 does not use it)"
+      : copy.lmdb
+        ? `lmdb is ${copy.lmdb.name}${copy.lmdb.version ? ` ${copy.lmdb.version}` : ""}`
+        : "no lmdb installed"
+    rows.push([
+      `gatsby-core-utils ${copy.version ?? "(no version)"}`,
+      `${lmdb} – ${copy.path}${copy.count > 1 ? ` (+${copy.count - 1} more)` : ""}`,
+    ])
+  }
+  if (info.truncated)
+    rows[rows.length - 1]![1] +=
+      ` (stopped after ${MAX_PACKAGE_DIRS.toLocaleString("en-US")} packages)`
+  return rows
 }
 
 export function formatBytes(bytes: number): string {
@@ -331,6 +439,7 @@ export function formatInfo(info: EnvironmentInfo): string {
       return [pkg.name, pkg.wanted ? `${installed} (wanted ${pkg.wanted})` : installed]
     }),
   )
+  if (info.coreUtils) section("gatsby-core-utils storage", coreUtilsRows(info.coreUtils))
   section(
     "Environment",
     Object.entries(info.env).sort(([a], [b]) => a.localeCompare(b)),

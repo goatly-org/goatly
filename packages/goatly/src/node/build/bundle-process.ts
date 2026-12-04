@@ -2,6 +2,7 @@ import { fork, type ChildProcess } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { PanicError, REPORTER_PROCESS_BRIDGE_ENV, reporter } from "../reporter"
+import { coreUtilsStorageEnv } from "../compat/module-hooks"
 import { store } from "../redux"
 import type { RendererDescriptor } from "../renderer"
 import type { ComponentState, Page, Redirect } from "../types"
@@ -210,6 +211,7 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
     env: {
       ...process.env,
       ...REPORTER_PROCESS_BRIDGE_ENV,
+      ...coreUtilsStorageEnv(),
       GOATLY_BUNDLE_CHILD: "1",
       NODE_ENV: "production",
     },

@@ -14,6 +14,7 @@ import {
   packageManagerFromUserAgent,
 } from "../src/node/info"
 import { suggestCommand, unknownOptions } from "../src/cli/index"
+import { blogDir, makeNoLmdbSite, noLmdbVersion } from "./no-lmdb-fixture"
 
 const dirs: string[] = []
 function tempSite(files: Record<string, string>) {
@@ -109,6 +110,99 @@ describe("info", () => {
     fs.mkdirSync(nested)
     expect(findInstalledPackage(nested, "vite")?.version).toBe("7.0.0")
     expect(findInstalledPackage(nested, "nope")).toBeUndefined()
+  })
+
+  it("reports what lmdb each gatsby-core-utils gets", () => {
+    const dir = makeNoLmdbSite(tempSite({}), { lmdb: "link-stub" })
+    const info = collectInfo(dir, {})
+    expect(info.coreUtils).toEqual({
+      storage: "sqlite",
+      nodeModules: true,
+      truncated: false,
+      copies: [
+        {
+          version: "4.16.0",
+          path: "node_modules/gatsby-core-utils",
+          count: 1,
+          usesLmdb: true,
+          lmdb: { name: "@goatly/no-lmdb", version: noLmdbVersion },
+        },
+      ],
+    })
+    const text = formatInfo(info)
+    expect(text).toContain("  gatsby-core-utils storage:\n")
+    expect(text).toContain(
+      "Storage:                  SQLite, .cache/data/gatsby-core-utils.sqlite (default)",
+    )
+    expect(text).toContain(
+      `gatsby-core-utils 4.16.0: lmdb is @goatly/no-lmdb ${noLmdbVersion} – node_modules/gatsby-core-utils\n`,
+    )
+    // (after Packages)
+    expect(text.indexOf("gatsby-core-utils storage:")).toBeGreaterThan(text.indexOf("Packages:"))
+
+    expect(formatInfo(collectInfo(blogDir, {}))).toMatch(
+      /gatsby-core-utils 4\.16\.0: +lmdb is lmdb 2\.5\.3 – /,
+    )
+  })
+
+  it("reports GOATLY_CORE_UTILS_STORAGE, also when it is invalid", () => {
+    const lmdb = collectInfo(blogDir, { GOATLY_CORE_UTILS_STORAGE: "lmdb" })
+    expect(lmdb.coreUtils).toMatchObject({ storage: "lmdb", value: "lmdb" })
+    expect(formatInfo(lmdb)).toContain(
+      "lmdb, .cache/data/gatsby-core-utils (GOATLY_CORE_UTILS_STORAGE=lmdb; Node.js only)",
+    )
+    const sqlite = collectInfo(blogDir, { GOATLY_CORE_UTILS_STORAGE: "SQLite" })
+    expect(formatInfo(sqlite)).toContain(
+      "SQLite, .cache/data/gatsby-core-utils.sqlite (GOATLY_CORE_UTILS_STORAGE=sqlite)",
+    )
+    // (a site without node_modules)
+    const invalid = collectInfo(tempSite({}), { GOATLY_CORE_UTILS_STORAGE: "true" })
+    expect(invalid.coreUtils).toEqual({
+      storage: "invalid",
+      value: "true",
+      nodeModules: false,
+      truncated: false,
+      copies: [],
+    })
+    const text = formatInfo(invalid)
+    expect(text).toContain('invalid: GOATLY_CORE_UTILS_STORAGE="true" stops build and develop')
+    expect(text).toContain("Copies:  none found (no node_modules; Yarn PnP is not inspected)")
+  })
+
+  it("groups copies of gatsby-core-utils, and has no section without them", () => {
+    const pkg = (name: string, version: string, extra = {}) =>
+      JSON.stringify({ name, version, ...extra })
+    const dir = tempSite({
+      "node_modules/gatsby-core-utils/package.json": pkg("gatsby-core-utils", "3.25.0"),
+      "node_modules/gatsby-core-utils/dist/utils/get-lmdb.js": "",
+      "node_modules/lmdb/package.json": pkg("lmdb", "2.5.3"),
+      "node_modules/a/node_modules/gatsby-core-utils/package.json": pkg(
+        "gatsby-core-utils",
+        "3.25.0",
+      ),
+      "node_modules/a/node_modules/gatsby-core-utils/dist/utils/get-lmdb.js": "",
+      "node_modules/b/node_modules/gatsby-core-utils/package.json": pkg(
+        "gatsby-core-utils",
+        "1.0.0",
+      ),
+      "node_modules/c/node_modules/gatsby-core-utils/package.json": pkg(
+        "gatsby-core-utils",
+        "4.0.0",
+      ),
+      "node_modules/c/node_modules/gatsby-core-utils/dist/utils/get-lmdb.js": "",
+    })
+    const text = formatInfo(collectInfo(dir, {}))
+    expect(text).toContain(
+      "lmdb is lmdb 2.5.3 – node_modules/a/node_modules/gatsby-core-utils (+1 more)",
+    )
+    expect(text).toContain(
+      "gatsby-core-utils 1.0.0:  no lmdb (gatsby-core-utils before 3.8 does not use it) – node_modules/b/node_modules/gatsby-core-utils",
+    )
+    expect(text).toContain("gatsby-core-utils 4.0.0:  lmdb is lmdb 2.5.3")
+
+    const empty = tempSite({ "node_modules/react/package.json": pkg("react", "19.0.0") })
+    expect(collectInfo(empty, {}).coreUtils).toBeUndefined()
+    expect(formatInfo(collectInfo(empty, {}))).not.toContain("gatsby-core-utils")
   })
 
   it("has small helpers", () => {

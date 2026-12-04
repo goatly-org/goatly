@@ -1,0 +1,31 @@
+{
+  "name": "@goatly/no-lmdb",
+  "version": "0.2.0",
+  "description": "A stand-in for gatsby-core-utils' lmdb in goatly sites: hands its database to goatly's SQLite store – no lmdb 2.5.3, native binaries or install script",
+  "keywords": [
+    "gatsby",
+    "gatsby-core-utils",
+    "goatly",
+    "lmdb"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-no-lmdb"
+  },
+  "files": [
+    "index.cjs"
+  ],
+  "main": "./index.cjs",
+  "exports": {
+    ".": "./index.cjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}

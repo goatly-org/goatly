@@ -16,8 +16,8 @@ import {
   setCacheRun,
   startCacheRun,
 } from "./cache"
-import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
-import { PLUGIN_CACHE_DIR, writeFileIfChanged } from "./cache-layout"
+import { prepareCoreUtilsStorage } from "./compat/core-utils-prepare"
+import { deleteCacheData, PLUGIN_CACHE_DIR, writeFileIfChanged } from "./cache-layout"
 import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
@@ -45,7 +45,7 @@ import {
   withoutSitePageReads,
   writeSitePageRecord,
 } from "./site-page-nodes"
-import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { getCoreUtilsStorage, registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { overlayPlainDataInto } from "./utils/plain-data"
@@ -303,11 +303,15 @@ function deleteOrphanSitePages() {
 }
 
 /** Deletes the plugin caches (`cache`, `getCache`) and the given other entries of `.cache`. */
-function deleteCaches(cacheDir: string, other: string[] = []) {
+export function deleteCaches(cacheDir: string, other: string[] = []) {
   // (the plugin cache database is open: close it before deleting it)
   closeCaches()
-  for (const sub of [...other, "caches", PLUGIN_CACHE_DIR])
-    fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
+  for (const sub of [...other, "caches", PLUGIN_CACHE_DIR]) {
+    // (lmdb mode: gatsby-core-utils' LMDB database stays, as in Gatsby; it may be open)
+    if (sub === "data")
+      deleteCacheData(cacheDir, getCoreUtilsStorage() === "lmdb" ? ["gatsby-core-utils"] : [])
+    else fs.rmSync(path.join(cacheDir, sub), { recursive: true, force: true })
+  }
   setCacheRoot(cacheDir)
   // (the run's file was deleted with the cache: the run starts again in a new one)
   startCacheRun()
@@ -453,12 +457,29 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
   await loadEnvFiles(directory, options.command)
-  registerGatsbyModuleHooks({ build: options.command === "build" })
+  // (GOATLY_CORE_UTILS_STORAGE can be set in the .env files)
+  try {
+    registerGatsbyModuleHooks({ build: options.command === "build" })
+  } catch (e) {
+    // (configuration errors that say how to fix them: no stack)
+    reporter.panic((e as Error).message)
+  }
 
   fs.mkdirSync(cacheDir, { recursive: true })
   setCacheRoot(cacheDir)
-  // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
-  releaseCoreUtilsMutexes(cacheDir)
+  // gatsby-core-utils mutexes left by an interrupted run, and in lmdb mode a check of its lmdb
+  // (before gatsby-config and any plugin are loaded)
+  try {
+    await prepareCoreUtilsStorage({
+      siteDir: directory,
+      cacheDir,
+      mode: getCoreUtilsStorage(),
+      warn: (message) => reporter.warn(message),
+      info: (message) => reporter.info(message),
+    })
+  } catch (e) {
+    reporter.panic((e as Error).message)
+  }
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState).
