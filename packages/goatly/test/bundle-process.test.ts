@@ -167,6 +167,23 @@ describe("bundleInput", () => {
     state.babelrc.stages.develop.plugins.push({ name: "q", options: { test: () => true } })
     expect(bundleInput(hooks, new Map()).babel).toBeUndefined()
   })
+
+  it("sends the null-loader rules, unless they hold code (the child runs the hooks again for them)", () => {
+    const rules = [{ test: /browser-only/, exclude: ["/site/src/keep"] }]
+    const withRules = (nullRules: unknown[]) => ({
+      "build-javascript": { webpackCompat: { alias: {}, define: {}, nullRules: [] } },
+      "build-html": { webpackCompat: { alias: { a: "/b" }, define: {}, nullRules } },
+    })
+    const sent = bundleInput(withRules(rules) as any, new Map()).hooks
+    expect(sent["build-html"].webpackCompat.nullRules).toEqual(rules)
+    expect(sent["build-javascript"].webpackCompat.nullRules).toEqual([])
+    const withCode = bundleInput(
+      withRules([...rules, { test: (p: string) => p.endsWith(".js") }]) as any,
+      new Map(),
+    ).hooks
+    expect(withCode["build-html"].webpackCompat).toEqual({ alias: { a: "/b" }, define: {} })
+    expect(withCode["build-javascript"].webpackCompat.nullRules).toEqual([])
+  })
 })
 
 describe("serializeError", () => {

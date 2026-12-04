@@ -15,6 +15,13 @@ import { getRenderer } from "../renderer"
 import { SSR_BUILD_DIR } from "../cache-layout"
 import { nodeModulesPluginNames, nodeModulesPlugins, nonSourceNodeModulesRe } from "./source-files"
 import { pluginCommonJsDeps } from "./plugin-deps"
+import {
+  isSsrStage,
+  nullLoaderPlugin,
+  nullLoaderRules,
+  webpackRules,
+  type NullRule,
+} from "./null-loader"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -45,33 +52,36 @@ export function getDefines(stage: ViteStage): Record<string, string> {
   return defines
 }
 
+export interface WebpackCompat {
+  alias: Record<string, string>
+  define: Record<string, string>
+  /** module.rules that use the null loader (see null-loader.ts) */
+  nullRules: NullRule[]
+}
+
 /** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
 let webpackCompatQueue: Promise<unknown> = Promise.resolve()
 
 /**
  * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
- * DefinePlugin definitions) are translated. Everything else is ignored.
- *
- * One stage at a time: plugins write to the store's single webpack config, which a run resets and
- * reads back – two stages at once (the build creates the client and SSR configs together) could
- * reset or read each other's aliases and definitions.
+ * DefinePlugin definitions, module.rules with the null loader) are translated. Everything else
+ * is ignored.
  */
-export function runWebpackCompat(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
-  const run = webpackCompatQueue.then(() => runWebpackCompatNow(stage))
+export function runWebpackCompat(stage: ViteStage | "develop-html"): Promise<WebpackCompat> {
+  // One stage at a time: the stages share the webpack config in the store, and the build creates
+  // the configs of build-javascript and build-html concurrently (one stage's rules would end up
+  // in the other's config)
+  const run = webpackCompatQueue.then(() => runWebpackCompatStage(stage))
   webpackCompatQueue = run.catch(() => {})
   return run
 }
 
-async function runWebpackCompatNow(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+async function runWebpackCompatStage(stage: ViteStage | "develop-html"): Promise<WebpackCompat> {
   const plugins = store
     .getState()
     .flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
-  if (plugins.length === 0) return { alias: {}, define: {} }
+  if (plugins.length === 0) return { alias: {}, define: {}, nullRules: [] }
   store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
   const marker =
     (kind: string) =>
@@ -113,12 +123,30 @@ async function runWebpackCompatNow(
     if (p?.__goatlyWebpackPlugin === "define" && p.args?.[0]) Object.assign(define, p.args[0])
     else if (p?.definitions) Object.assign(define, p.definitions)
   }
-  const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
+  const nullRules = nullLoaderRules(webpack)
+  // (module is only translated when it has nothing but null-loader rules)
+  const moduleTranslated =
+    Object.keys(webpack?.module ?? {}).every((k) => k === "rules") &&
+    webpackRules(webpack).length === nullRules.length
+  const ignored = Object.keys(webpack ?? {}).filter(
+    (k) => !["resolve", "plugins"].includes(k) && !(k === "module" && moduleTranslated),
+  )
   if (ignored.length)
     reporter.verbose(
       `onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`,
     )
-  return { alias, define }
+  return { alias, define, nullRules }
+}
+
+/**
+ * The null-loader rules for the environments of a Vite config. A build config is for one stage;
+ * the develop server has both environments, so onCreateWebpackConfig also runs for "develop-html"
+ * there (like Gatsby, which runs it for every stage), for the rules of the SSR environment.
+ */
+async function nullRulesFor(stage: ViteStage, rules: NullRule[]) {
+  if (stage === "develop")
+    return { client: rules, server: (await runWebpackCompat("develop-html")).nullRules }
+  return isSsrStage(stage) ? { client: [], server: rules } : { client: rules, server: [] }
 }
 
 async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
@@ -148,8 +176,12 @@ function webpackAliases(
 
 /** what a stage's config hooks gave (see runViteStageHooks) */
 export interface ViteStageHooks {
-  /** the aliases and definitions of onCreateWebpackConfig */
-  webpackCompat: { alias: Record<string, string>; define: Record<string, string> }
+  /**
+   * the aliases, definitions and null-loader rules of onCreateWebpackConfig (no `nullRules`: the
+   * main process couldn't send them to the bundler's child – a condition is a function – and the
+   * stage's onCreateWebpackConfig runs again for them)
+   */
+  webpackCompat: Omit<WebpackCompat, "nullRules"> & { nullRules?: NullRule[] }
   /** onCreateBabelConfig ran: its settings are in the store (`babelrc.stages[stage]`) */
   babelConfigured: boolean
 }
@@ -184,6 +216,9 @@ export async function createViteConfig({
   const isSSR = stage === "build-html" || stage === "develop-html"
   const prefix = program.prefixPaths ? `${config.assetPrefix || ""}${config.pathPrefix || ""}` : ""
   const webpackCompat = hooks ? hooks.webpackCompat : await runWebpackCompat(stage)
+  // (rules the main process couldn't send to the bundler's child: the hooks run again for them)
+  const nullRules = webpackCompat.nullRules ?? (await runWebpackCompat(stage)).nullRules
+  const nullLoader = nullLoaderPlugin(await nullRulesFor(stage, nullRules))
   if (!hooks?.babelConfigured) await apiRunnerNode("onCreateBabelConfig", { stage })
   const styledComponentsBabel = findStyledComponentsBabelOptions(stage)
   const staticImageBabel = findStaticImageBabelPlugin(stage)
@@ -259,6 +294,8 @@ export async function createViteConfig({
       },
     } as any,
     plugins: [
+      // onCreateWebpackConfig's null-loader rules: before anything resolves or loads the modules
+      ...(nullLoader ? [nullLoader] : []),
       // before the goatly plugin, which compiles the JSX of .js files
       ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
       goatlyVitePlugin({

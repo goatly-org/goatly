@@ -7,7 +7,7 @@ import type { RendererDescriptor } from "../renderer"
 import type { ComponentState, Page, Redirect } from "../types"
 import { preprocessedSources } from "../query/compile"
 import { plainData } from "../utils/plain-data"
-import type { ViteStage } from "../vite/config"
+import type { ViteStage, ViteStageHooks } from "../vite/config"
 
 /**
  * Bundling in a child process. Vite and Rolldown allocate their native memory with mimalloc,
@@ -61,11 +61,8 @@ export type BabelStage = { plugins: any[]; presets: any[]; options: Record<strin
 
 /** what the child bundles with: the main process's state after its config hooks */
 export interface BundleInput {
-  /** each stage's aliases and definitions of onCreateWebpackConfig */
-  hooks: Record<
-    BuildStage,
-    { webpackCompat: { alias: Record<string, string>; define: Record<string, string> } }
-  >
+  /** each stage's aliases, definitions and null-loader rules of onCreateWebpackConfig */
+  hooks: Record<BuildStage, { webpackCompat: ViteStageHooks["webpackCompat"] }>
   /**
    * the settings of onCreateBabelConfig, by stage (also "develop": a setting without a stage
    * goes there, and is read for every stage); unset when they hold code (e.g. a function option):
@@ -116,11 +113,33 @@ function deserializeError(e: SerializedError): Error {
 }
 
 /**
+ * A stage's onCreateWebpackConfig results as the child gets them: null-loader rules whose conditions
+ * hold code (a function) can't be sent – without them, the child runs the stage's
+ * onCreateWebpackConfig again for its rules
+ */
+function sendableWebpackCompat({
+  webpackCompat,
+}: {
+  webpackCompat: ViteStageHooks["webpackCompat"]
+}): ViteStageHooks["webpackCompat"] {
+  try {
+    structuredClone(webpackCompat.nullRules)
+    return webpackCompat
+  } catch {
+    reporter.verbose(
+      "onCreateWebpackConfig: a null-loader rule holds code – the bundler's process runs it again",
+    )
+    const { nullRules: _nullRules, ...rest } = webpackCompat
+    return rest
+  }
+}
+
+/**
  * The main process's state the child bundles with (after the config hooks, whose results are in
  * `hooks`) and the static query results
  */
 export function bundleInput(
-  hooks: Record<BuildStage, { webpackCompat: BundleInput["hooks"][BuildStage]["webpackCompat"] }>,
+  hooks: Record<BuildStage, { webpackCompat: ViteStageHooks["webpackCompat"] }>,
   staticQueryResults: Map<string, unknown>,
 ): BundleInput {
   const state = store.getState()
@@ -131,8 +150,8 @@ export function bundleInput(
     )
   return {
     hooks: {
-      "build-javascript": { webpackCompat: hooks["build-javascript"].webpackCompat },
-      "build-html": { webpackCompat: hooks["build-html"].webpackCompat },
+      "build-javascript": { webpackCompat: sendableWebpackCompat(hooks["build-javascript"]) },
+      "build-html": { webpackCompat: sendableWebpackCompat(hooks["build-html"]) },
     },
     ...(babel.lossy ? {} : { babel: babel.value as Record<string, BabelStage> }),
     pages: [...state.pages.values()].map(({ context: _context, ...page }) => page as Page),
