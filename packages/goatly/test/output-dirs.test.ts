@@ -237,3 +237,109 @@ describe("output directories", () => {
     expect(files).toEqual(filesUnder(without))
   })
 })
+
+describe("output directories of a thread that renders the pages itself", () => {
+  const tasksOf = (publicDir: string) => pagePaths.map((p) => taskFor(publicDir, p))
+  const pages = (publicDir: string, from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => taskFor(publicDir, `/p/${from + i}/`))
+
+  /** a disk on which a synchronous mkdir takes `ms.sync` (or what `ms.of` says for the nth one) */
+  const disk = (ms: { sync: number; of?: (n: number) => number }) => {
+    let t = 0
+    const made: Array<[string, unknown]> = []
+    return {
+      ms,
+      made,
+      /** the plain mkdirs (a recursive one follows a plain one that found no parent) */
+      plain: () => made.filter(([, options]) => options === undefined).map(([dir]) => dir),
+      now: () => t,
+      mkdirSync: (dir: string, options?: { recursive: true }) => {
+        t += ms.of?.(made.length) ?? ms.sync
+        made.push([dir, options])
+        return fs.mkdirSync(dir, options)
+      },
+    }
+  }
+
+  it("creates them synchronously while that is fast: each once, parents as needed", () => {
+    const publicDir = freshDir()
+    const fast = disk({ sync: 0.01 })
+    const mkdir = vi.spyOn(fs.promises, "mkdir")
+    const dirs = createDirectoryMaker(publicDir, { sync: true, ...fast })
+    // (nothing to wait for)
+    expect(dirs.ensure(outputDirs(tasksOf(publicDir)))).toBeUndefined()
+    expect(dirsUnder(publicDir)).toEqual(expectedDirs)
+    expect(mkdir).not.toHaveBeenCalled()
+    // a plain mkdir each, a recursive one only after it found no parent
+    const plain = fast.plain()
+    expect(new Set(plain).size).toBe(plain.length)
+    for (const [dir, options] of fast.made) if (options) expect(plain).toContain(dir)
+    // (known: nothing to do for them again; more directories are still made synchronously)
+    fast.made.length = 0
+    expect(dirs.ensure(outputDirs(tasksOf(publicDir)))).toBeUndefined()
+    expect(fast.made).toEqual([])
+    expect(dirs.ensure(outputDirs(pages(publicDir, 0, 200)))).toBeUndefined()
+    expect(fs.existsSync(path.join(publicDir, "p", "199"))).toBe(true)
+    expect(fs.existsSync(path.join(publicDir, "page-data", "p", "199"))).toBe(true)
+    expect(mkdir).not.toHaveBeenCalled()
+  })
+
+  it("tolerates directories that exist, and leaves one it can't create to the renderer", () => {
+    const publicDir = freshDir()
+    fs.mkdirSync(path.join(publicDir, "blog", "2024"), { recursive: true })
+    // (a file where a directory would go)
+    fs.writeFileSync(path.join(publicDir, "docs"), "")
+    const dirs = createDirectoryMaker(publicDir, { sync: true, ...disk({ sync: 0.01 }) })
+    expect(dirs.ensure(outputDirs(tasksOf(publicDir)))).toBeUndefined()
+    expect(dirsUnder(publicDir)).toEqual(
+      expectedDirs.filter((dir) => dir !== "docs" && !dir.startsWith(`docs${path.sep}`)),
+    )
+    // (asked again, it tries again: the directory was not remembered as made)
+    fs.rmSync(path.join(publicDir, "docs"))
+    expect(dirs.ensure(outputDirs(tasksOf(publicDir)))).toBeUndefined()
+    expect(dirsUnder(publicDir)).toEqual(expectedDirs)
+  })
+
+  it("takes a slow mkdir now and then for what it is", () => {
+    const publicDir = freshDir()
+    // (the thread lost its CPU for 5 ms during every 10th mkdir)
+    const fast = disk({ sync: 0.01, of: (n) => (n % 10 === 9 ? 5 : 0.01) })
+    const dirs = createDirectoryMaker(publicDir, { sync: true, ...fast })
+    expect(dirs.ensure(outputDirs(pages(publicDir, 0, 300)))).toBeUndefined()
+    expect(fast.plain().length).toBeGreaterThanOrEqual(600)
+  })
+
+  it("goes through the thread pool while the disk is slow, and tries it again", async () => {
+    const publicDir = freshDir()
+    const slow = disk({ sync: 2 })
+    const mkdir = vi.spyOn(fs.promises, "mkdir")
+    const dirs = createDirectoryMaker(publicDir, { sync: true, ...slow })
+    // 8 slow mkdirs tell: the others of the batch go through the pool already
+    const first = dirs.ensure(outputDirs(pages(publicDir, 0, 50)))
+    expect(first).toBeInstanceOf(Promise)
+    await first
+    expect(slow.plain()).toHaveLength(8)
+    expect(mkdir).toHaveBeenCalled()
+    for (let i = 0; i < 50; i++) {
+      expect(fs.existsSync(path.join(publicDir, "p", String(i)))).toBe(true)
+      expect(fs.existsSync(path.join(publicDir, "page-data", "p", String(i)))).toBe(true)
+    }
+    // (made through the pool, they are known as well)
+    mkdir.mockClear()
+    expect(dirs.ensure(outputDirs(pages(publicDir, 0, 50)))).toBeUndefined()
+    expect(mkdir).not.toHaveBeenCalled()
+    // the 1,024th directory after that tries the disk: two slow mkdirs tell that it still is
+    slow.made.length = 0
+    await dirs.ensure(outputDirs(pages(publicDir, 50, 600)))
+    expect(slow.plain()).toHaveLength(2)
+    // …the next try comes after twice as many, and finds a fast disk: synchronous again after 32
+    slow.made.length = 0
+    slow.ms.sync = 0.01
+    await dirs.ensure(outputDirs(pages(publicDir, 600, 1700)))
+    expect(slow.plain().length).toBeGreaterThanOrEqual(32)
+    mkdir.mockClear()
+    expect(dirs.ensure(outputDirs(pages(publicDir, 1700, 1750)))).toBeUndefined()
+    expect(mkdir).not.toHaveBeenCalled()
+    expect(fs.existsSync(path.join(publicDir, "page-data", "p", "1749"))).toBe(true)
+  })
+})
