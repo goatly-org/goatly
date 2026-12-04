@@ -11,6 +11,7 @@ import {
   getCache,
   mergeCacheRuns,
   openPluginCache,
+  quietPluginCacheOpenFailure,
   setCacheRoot,
   setCacheRun,
   startCacheRun,
@@ -47,6 +48,7 @@ import {
 import { registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
+import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
@@ -93,7 +95,7 @@ export const BOOTSTRAP_PHASES = [
 
 export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
-const GOATLY_VERSION = "0.1.2"
+const GOATLY_VERSION = "0.2.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
@@ -356,7 +358,8 @@ async function loadSiteAndPlugins(
     reporter.panic((e as Error).message, e as Error)
   }
   // custom reporter transports (worker threads forward their output to the main thread instead)
-  if (config.reporter && isMainThread && reporter.transportSource !== "api")
+  // (also not in the bundler's child process: its output goes to the main process's transports)
+  if (config.reporter && isMainThread && !reporter.bridged && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")
   reportIgnoredConfig(config)
   const sitePackageJson = readSitePackageJson(directory)
@@ -700,6 +703,63 @@ export async function bootstrapWorker(options: {
     } finally {
       setInferenceSnapshot(undefined)
     }
+  } finally {
+    reporter.silent = quiet
+  }
+}
+
+/**
+ * The bundler's child process (see build/bundle-process.ts): loads the config and the plugins and
+ * runs onPluginInit, like a query worker – without the nodes (bundling doesn't read them). The main
+ * process ran onCreateWebpackConfig and onCreateBabelConfig and sends their results, the pages and
+ * components and the plugin options as bootstrap left them.
+ */
+export async function bootstrapBundler(options: {
+  directory: string
+  prefixPaths?: boolean
+  verbose?: boolean
+  /** the main process's resolved renderer (`null`: the built-in one) */
+  renderer?: RendererDescriptor | null
+  /** the main process's plugin cache run: the child's writes become permanent with it */
+  cacheRun?: number
+  /** the plain data of the main process's plugin options, by place (see pluginOptionsData) */
+  pluginOptions: Array<{ name: string; options: unknown }>
+}) {
+  const directory = path.resolve(options.directory)
+  reporter.isBuild = true
+  if (options.verbose) reporter.setVerbose(true)
+  registerGatsbyModuleHooks({ build: true })
+  const cacheDir = path.join(directory, ".cache")
+  const publicDir = path.join(directory, "public")
+  setCacheRoot(cacheDir)
+  // (when it can't be opened, the main process keeps its entries in memory and warned: the child
+  // starts with an empty cache, as after a clean – plugins handle a cold cache anyway)
+  quietPluginCacheOpenFailure()
+  if (openPluginCache().shared) setCacheRun(options.cacheRun)
+  const quiet = reporter.silent
+  reporter.silent = true
+  try {
+    await loadSiteAndPlugins(
+      directory,
+      { command: "build", prefixPaths: options.prefixPaths },
+      { cacheDir, publicDir },
+      options.renderer,
+    )
+    // the main process's plugin options as bootstrap left them (e.g. gatsby-plugin-manifest's icon
+    // digest) over the child's own, in place – their code stays (see overlayPlainDataInto): before
+    // onPluginInit, which may read them, and after it, which may have changed them differently here
+    const plugins = store.getState().flattenedPlugins
+    const applyMainOptions = () => {
+      if (plugins.length !== options.pluginOptions.length) return
+      plugins.forEach((plugin, i) => {
+        const sent = options.pluginOptions[i]!
+        if (sent.name === plugin.name) overlayPlainDataInto(plugin.pluginOptions, sent.options)
+      })
+    }
+    applyMainOptions()
+    // (like Gatsby's workers: e.g. gatsby-plugin-sharp sets itself up here)
+    await apiRunnerNode("onPluginInit", {})
+    applyMainOptions()
   } finally {
     reporter.silent = quiet
   }

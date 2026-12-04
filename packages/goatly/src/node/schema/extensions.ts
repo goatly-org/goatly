@@ -7,9 +7,11 @@ import { slash } from "../utils/paths"
 import { reporter } from "../reporter"
 import {
   isRootFree,
+  looksUpSourceRoot,
   ownField,
   rootFree,
   sharedArgsIf,
+  sourceRoot,
   syncVariantOf,
   withSyncVariant,
 } from "./inline-objects"
@@ -64,22 +66,32 @@ export function linkResolver(
     if (fieldValue == null) return null
     const returnType = getNullableType(options.type || info.returnType)
     const type = typeof returnType === "string" ? returnType : getNamedType(returnType as any)
+    // (the nodes are the field's value – unless another resolver wraps this one, see
+    // HandedOut.completion)
+    const result = () => info.parentType.getFields()[info.fieldName]?.resolve === resolveLink
     if (by === "id") {
       if (Array.isArray(fieldValue))
-        return context.nodeModel.getNodesByIds({ ids: fieldValue, type })
-      return context.nodeModel.getNodeById({ id: fieldValue, type })
+        return context.nodeModel.getNodesByIds({ ids: fieldValue, type }, undefined, result)
+      return context.nodeModel.getNodeById({ id: fieldValue, type }, undefined, result)
     }
-    return linkedBy(fieldValue, returnType, type, context)
+    return linkedBy(fieldValue, returnType, type, context, result)
   }
-  const linkedBy = async (fieldValue: any, returnType: any, type: any, context: any) => {
+  const linkedBy = async (
+    fieldValue: any,
+    returnType: any,
+    type: any,
+    context: any,
+    result: () => boolean,
+  ) => {
     if (Array.isArray(fieldValue) && fieldValue.length === 0) return fieldValue
     const isList = typeof returnType !== "string" && isListType(returnType)
     if (isList || Array.isArray(fieldValue)) {
       const values = ([] as unknown[]).concat(fieldValue)
-      const { entries } = await context.nodeModel.findAll({
-        type,
-        query: { filter: createSelector(by, { in: values }) },
-      })
+      const { entries } = await context.nodeModel.findAll(
+        { type, query: { filter: createSelector(by, { in: values }) } },
+        undefined,
+        result,
+      )
       // preserve the order of the linked values: the nodes with each value, in result order
       const byValue = new Map<unknown, any[]>()
       for (const n of entries as any[]) {
@@ -94,10 +106,11 @@ export function linkResolver(
       }
       return values.flatMap((v) => byValue.get(v) ?? [])
     }
-    return context.nodeModel.findOne({
-      type,
-      query: { filter: createSelector(by, { eq: fieldValue }) },
-    })
+    return context.nodeModel.findOne(
+      { type, query: { filter: createSelector(by, { eq: fieldValue }) } },
+      undefined,
+      result,
+    )
   }
   // (as Gatsby's: a promise, read with the field value's withFrom info)
   const resolveLink = async function resolveLink(source: any, args: any, context: any, info: any) {
@@ -125,19 +138,31 @@ export function linkResolver(
   sharedArgsIf(resolveLink, fieldConfig.resolve)
   // (a root node lookup only with `fromNode`, or in the field's own resolver)
   if (!options.from && !fieldConfig.resolve) ownField(resolveLink)
-  return options.from && options.fromNode ? resolveLink : rootFreeIf(resolveLink, fieldConfig)
+  return builtInIf(resolveLink, fieldConfig, !!(options.from && options.fromNode))
 }
 
-/** marks a wrapping resolver root free when the resolver it calls is */
-function rootFreeIf<F extends Function>(resolve: F, fieldConfig: any): F {
-  return isRootFree(fieldConfig.resolve) ? rootFree(resolve) : resolve
+/**
+ * Marks a wrapping resolver by what it (`looksUp`: the root node of its source, e.g. with
+ * `fromNode`) and the resolver it calls (none: the default one) look up: nothing (`rootFree`), or
+ * the root of their source and nothing else (`sourceRoot`). Not marked: it calls a resolver of a
+ * plugin, which may look up anything.
+ */
+function builtInIf<F extends Function>(resolve: F, fieldConfig: any, looksUp = false): F {
+  const inner = fieldConfig.resolve
+  if (isRootFree(inner)) return looksUp ? sourceRoot(resolve) : rootFree(resolve)
+  return looksUpSourceRoot(inner) ? sourceRoot(resolve) : resolve
 }
 
 export function fileByPathResolver(
   options: { from?: string; fromNode?: boolean },
   fieldConfig: any,
 ) {
-  return async function resolveFileByPath(source: any, args: any, context: any, info: any) {
+  const resolveFileByPath = async function resolveFileByPath(
+    source: any,
+    args: any,
+    context: any,
+    info: any,
+  ) {
     const resolver = fieldConfig.resolve || defaultFieldResolver
     const fieldValue = await resolver(source, args, context, withFrom(info, options))
     if (fieldValue == null) return null
@@ -158,6 +183,8 @@ export function fileByPathResolver(
       Array.isArray(value) ? Promise.all(value.map(resolve)) : findLinkedFileNode(value)
     return resolve(fieldValue)
   }
+  // (the root node of its source: the file the field's node comes from)
+  return builtInIf(resolveFileByPath, fieldConfig, true)
 }
 
 function dateResolver(options: any, prevFieldConfig: any) {
@@ -190,7 +217,7 @@ function dateResolver(options: any, prevFieldConfig: any) {
   // Without formatting arguments the resolver returns the raw value -> no need to resolve for filter/sort
   if (!prevFieldConfig.resolve && !formatString && !fromNow && !difference && !options.from)
     resolve.__goatlyPassthrough = true
-  if (!(options.from && options.fromNode)) rootFreeIf(resolve, prevFieldConfig)
+  builtInIf(resolve, prevFieldConfig, !!(options.from && options.fromNode))
   if (!options.from && !prevFieldConfig.resolve) ownField(resolve)
   return {
     args: {
@@ -267,7 +294,7 @@ export const builtInFieldExtensions: Record<string, FieldExtension> = {
         })
       }
       sharedArgsIf(resolve, fieldConfig.resolve)
-      return { resolve: options.fromNode ? resolve : rootFreeIf(resolve, fieldConfig) }
+      return { resolve: builtInIf(resolve, fieldConfig, !!options.fromNode) }
     },
   },
 }

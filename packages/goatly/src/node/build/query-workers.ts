@@ -7,6 +7,7 @@ import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
   createMemoryGovernor,
+  MIN_BUDGET,
   WorkerControl,
   type GovernorInput,
   type GovernorSample,
@@ -20,10 +21,13 @@ import {
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
+  setHeapGrowing,
   workerBudgetMb,
   workerLimitMb,
+  workerResourceLimits,
   type WorkerHeap,
 } from "../utils/memory"
+import { writeFileIfChanged } from "../cache-layout"
 import type {
   FromWorker,
   GuardStats,
@@ -274,19 +278,51 @@ function addGuard(sum: GuardStats, guard: GuardStats | undefined) {
   sum.releases += guard.releases
 }
 
-const formatMb = (n: number) =>
+export const formatMb = (n: number) =>
   n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.max(0, Math.round(n))} MB`
+
+/** the file in `cacheDir` with what the site's query workers needed in the last build */
+export const WORKER_NEED_FILE = "worker-need.json"
+/** a learned need above this (MB) is not trusted as a prior: the reports raise it in the run */
+const MAX_LEARNED_NEED_MB = 4096
+
+/**
+ * What the site's query workers needed in the last build (MB, see the governor's learnedNeedMb):
+ * the prior of this build's planning. Undefined when there is no (valid) measurement.
+ */
+export function readWorkerNeed(cacheDir: string): number | undefined {
+  try {
+    const { needMb } = JSON.parse(fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"))
+    if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
+    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(MIN_BUDGET, needMb)))
+  } catch {
+    return undefined
+  }
+}
+
+/** keeps what the site's query workers needed for the next build (see readWorkerNeed) */
+export function writeWorkerNeed(cacheDir: string, needMb: number) {
+  try {
+    writeFileIfChanged(
+      path.join(cacheDir, WORKER_NEED_FILE),
+      JSON.stringify({ needMb: Math.round(needMb) }) + "\n",
+      { atomic: true },
+    )
+  } catch {}
+}
 
 /**
  * The adaptive pool of a build (see AdaptivePool): `maxWorkers` is the most query workers, the
  * plan's heap limits stay their hard limits (budgets are kept below them).
  * GOATLY_MEMORY_RESERVE_MB: the memory always left free; internal (tests):
  * GOATLY_GOVERNOR_TIME_SCALE, GOATLY_GOVERNOR_TRACE=<file>, GOATLY_TEST_MEMORY.
+ * `cacheDir`: where what the workers needed is kept for the next build's plan (on close).
  */
 export function createAdaptivePool(
   maxWorkers: number,
   plan: QueryWorkerPlan,
   env: NodeJS.ProcessEnv = process.env,
+  cacheDir?: string,
 ) {
   const sampler = createMemorySampler({ env })
   const reserve = Number(env.GOATLY_MEMORY_RESERVE_MB)
@@ -329,7 +365,12 @@ export function createAdaptivePool(
     countNow: () =>
       Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
-    close: () => sampler.close(),
+    close: () => {
+      sampler.close()
+      // (what the workers needed: the next build's prior – only when they reported)
+      const learned = governor.learnedNeedMb
+      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned)
+    },
   }
 }
 
@@ -435,7 +476,7 @@ export function createQueryWorkers(
       } satisfies QueryWorkerData,
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
-      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      ...workerResourceLimits(heap, limitMb),
     })
     const slot: Slot = {
       id,
@@ -859,6 +900,12 @@ export function createQueryWorkers(
           const input = governorInput(now, sample)
           const before = input.workers.filter((w) => !w.retiring).length
           const d = adaptive.governor.step(input)
+          // (V8's heap growth follows the free memory, too: see heapGrowingPercent)
+          const growing = setHeapGrowing(sample, d.zone !== "green")
+          if (growing !== undefined)
+            reporter.verbose(
+              `heap growth ${growing}% (${mb(sample.availMb)} free, the build uses ${mb(sample.ownMb)})`,
+            )
           const byId = new Map(live().map((s) => [s.id, s]))
           for (const [id, budget] of d.budgets) {
             const s = byId.get(id)

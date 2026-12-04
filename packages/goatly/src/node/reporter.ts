@@ -96,13 +96,46 @@ export class PanicError extends Error {
 
 /** worker threads send their output to the main thread (one channel per process) */
 const BRIDGE_CHANNEL = "goatly:reporter"
-/** set for goatly's own worker threads (query/render workers) */
-const BRIDGED = !isMainThread && process.env.GOATLY_REPORTER_BRIDGE === "1"
+/**
+ * goatly's child processes (the bundler, see build/bundle-process.ts): their output goes to the
+ * parent process over the IPC channel
+ */
+const PROCESS_BRIDGED =
+  process.env.GOATLY_REPORTER_BRIDGE === "process" && typeof process.send === "function"
+/** set for goatly's own worker threads (query/render workers) and child processes */
+const BRIDGED = (!isMainThread && process.env.GOATLY_REPORTER_BRIDGE === "1") || PROCESS_BRIDGED
 /** env for worker threads whose output should go to the main thread's transports */
 export const REPORTER_BRIDGE_ENV = { GOATLY_REPORTER_BRIDGE: "1" }
-type BridgeMessage =
+/** env for child processes whose output should go to the parent's transports */
+export const REPORTER_PROCESS_BRIDGE_ENV = { GOATLY_REPORTER_BRIDGE: "process" }
+export type BridgeMessage =
   | { kind: "log"; entry: LogEntry }
   | { kind: "activityStart" | "activityUpdate" | "activityEnd"; activity: ActivityInfo }
+/** a child process's output, as it sends it to its parent (see receiveChildOutput) */
+export interface ReporterProcessMessage {
+  type: "goatly:reporter"
+  message: BridgeMessage
+}
+
+/** transport used in child processes: forwards everything to the parent process */
+function processBridgeTransport(): ReporterTransport {
+  const post = (message: BridgeMessage) => {
+    // (the parent may be gone: the child stops on the disconnect)
+    if (process.connected)
+      process.send!(
+        { type: "goatly:reporter", message } satisfies ReporterProcessMessage,
+        undefined,
+        undefined,
+        () => {},
+      )
+  }
+  return {
+    log: (entry) => post({ kind: "log", entry }),
+    activityStart: (activity) => post({ kind: "activityStart", activity }),
+    activityUpdate: (activity) => post({ kind: "activityUpdate", activity }),
+    activityEnd: (activity) => post({ kind: "activityEnd", activity }),
+  }
+}
 
 /** transport used in worker threads: forwards everything to the main thread */
 function workerBridgeTransport(): ReporterTransport {
@@ -159,9 +192,11 @@ class Reporter {
   stripIndent = stripIndent
   format: ReturnType<typeof pc.createColors> = pc
   private startTime = performance.now()
-  private transports: ReporterTransport[] = BRIDGED
-    ? [workerBridgeTransport()]
-    : [consoleTransport()]
+  private transports: ReporterTransport[] = PROCESS_BRIDGED
+    ? [processBridgeTransport()]
+    : BRIDGED
+      ? [workerBridgeTransport()]
+      : [consoleTransport()]
   private activityCounter = 0
   /** the activities behind trackers (parents of `activityParts()`, `endActivity()`) */
   private activities = new WeakMap<
@@ -219,6 +254,22 @@ class Reporter {
       this.dispatchFromWorker(event.data as BridgeMessage),
     )
     this.bridge = channel
+  }
+
+  /** whether this thread's output goes to the main thread or the parent process */
+  get bridged(): boolean {
+    return BRIDGED
+  }
+
+  /**
+   * Main thread: a message of a child process started with `REPORTER_PROCESS_BRIDGE_ENV` (its
+   * output); false when it is none
+   */
+  receiveChildOutput(message: unknown): boolean {
+    const m = message as ReporterProcessMessage | undefined
+    if (!m || typeof m !== "object" || m.type !== "goatly:reporter") return false
+    this.dispatchFromWorker(m.message)
+    return true
   }
 
   private dispatchFromWorker(message: BridgeMessage) {

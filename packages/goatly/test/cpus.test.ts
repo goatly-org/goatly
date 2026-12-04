@@ -11,6 +11,7 @@ import {
   physicalCpus,
 } from "../src/node/utils/cpus"
 import { findCgroupLevels } from "../src/node/utils/memory-signals"
+import { defaultWorkers, TWO_CPU_MIN_PAGES } from "../src/node/build/worker-pool"
 
 const dirs: string[] = []
 /** a directory with these files (path → content) */
@@ -189,5 +190,53 @@ describe("cpuCount", () => {
     expect(warnings[0]).toContain("GOATLY_CPU_COUNT=many")
     // (the name that was set)
     expect(warnings[2]).toContain("GATSBY_CPU_COUNT=all")
+  })
+})
+
+describe("the default number of workers", () => {
+  const saved = { ...process.env }
+  afterEach(() => {
+    for (const name of ["GOATLY_CPU_COUNT", "GATSBY_CPU_COUNT", "GOATLY_RENDER_WORKERS"]) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+  })
+  /** the most workers of a build of `pages` pages on `cpus` CPUs */
+  const workers = (cpus: number, pages = 1000, configured?: number) => {
+    delete process.env.GATSBY_CPU_COUNT
+    delete process.env.GOATLY_RENDER_WORKERS
+    process.env.GOATLY_CPU_COUNT = String(cpus)
+    return defaultWorkers(configured)(pages)
+  }
+
+  it("is one less than the CPUs, at most 16", () => {
+    expect(workers(1)).toBe(1)
+    expect(workers(2)).toBe(1)
+    expect(workers(3)).toBe(2)
+    expect(workers(4)).toBe(3)
+    expect(workers(8)).toBe(7)
+    expect(workers(64)).toBe(16)
+  })
+
+  it("is a worker on each of 2 CPUs for a large build", () => {
+    // (one worker is the main thread alone, with a CPU left idle: worth two workers from here on)
+    expect(workers(2, TWO_CPU_MIN_PAGES - 1)).toBe(1)
+    expect(workers(2, TWO_CPU_MIN_PAGES)).toBe(2)
+    expect(workers(2, 100_000)).toBe(2)
+    // (only there: elsewhere the CPU left over is the main thread's)
+    expect(workers(1, 100_000)).toBe(1)
+    expect(workers(3, 100_000)).toBe(2)
+    expect(workers(4, 100_000)).toBe(3)
+  })
+
+  it("is what gatsby-config or GOATLY_RENDER_WORKERS say", () => {
+    expect(workers(2, 100_000, 1)).toBe(1)
+    expect(workers(2, 0, 2)).toBe(2)
+    expect(workers(4, 1000, 6)).toBe(6)
+    process.env.GOATLY_RENDER_WORKERS = "1"
+    expect(defaultWorkers()(100_000)).toBe(1)
+    process.env.GOATLY_RENDER_WORKERS = "5"
+    expect(defaultWorkers()(0)).toBe(5)
+    expect(defaultWorkers(3)(0)).toBe(3)
   })
 })

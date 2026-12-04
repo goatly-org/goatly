@@ -19,9 +19,10 @@ Browser tests (scripts, client navigation) are skipped when Playwright is not in
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`
 and `pnpm test` pass, as CI runs all of them. CI also runs `pnpm build` and `pnpm test` on Windows
-and macOS (Node 24): code that touches files should not assume Linux semantics (paths, line endings,
-deleting or renaming files another handle holds open – see `src/node/utils/fs-retry.ts` in
-`packages/goatly`).
+(Node 24), and on macOS when the CI workflow is started by hand (Actions > CI > Run workflow, or
+`gh workflow run ci.yml --ref <branch>`): code that touches files should not assume Linux semantics
+(paths, line endings, deleting or renaming files another handle holds open – see
+`src/node/utils/fs-retry.ts` in `packages/goatly`).
 
 ## Publishing
 
@@ -51,7 +52,7 @@ trusted publishing); the first release is `0.1.1`.
    (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`).
    Its description lists the other files that mention the old version (install instructions in the
    READMEs): update those that should name the new one on its branch, then merge it. GitHub starts
-   no workflows for a pull request the workflow opened; the Publish workflow runs CI. The same script runs locally, with Node only:
+   no workflows for a pull request the workflow opened, and the Publish workflow doesn't run CI. The same script runs locally, with Node only:
 
    ```bash
    node scripts/version.mjs patch --dry-run                   # what it would change
@@ -61,7 +62,7 @@ trusted publishing); the first release is `0.1.1`.
    ```
 
 2. Once it is merged, run the Publish workflow from the Actions tab, on the default branch (its
-   "dry run" box builds and packs without staging). It runs CI on that commit, builds the packages,
+   "dry run" box builds and packs without staging). It builds the packages,
    stages every package whose version isn't on npm yet
    ([staged publishing](https://docs.npmjs.com/staged-publishing): not public yet), and tags each
    one `<name>@<version>` (e.g. `@goatly/redact@0.1.1`). Prereleases (`1.0.0-beta.1`) get the

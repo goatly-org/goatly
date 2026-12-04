@@ -50,6 +50,9 @@ export function redactFixtureCopy(files: Record<string, string> = {}): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-redact-site-"))
   for (const entry of fs.readdirSync(fixture)) {
     if (entry === "node_modules" || entry === ".cache" || entry === "public") continue
+    // (a temp module goatly writes next to gatsby-config while another test file runs it in the
+    // fixture: it may be gone before it is copied)
+    if (/\.goatly-[0-9a-f]{8}-\d+-\d+\.mjs$/.test(entry)) continue
     fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
   }
   fs.symlinkSync(
