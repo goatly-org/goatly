@@ -330,6 +330,8 @@ async function main(data: QueryWorkerData) {
           limitMb: limitMb
             ? Math.max(RENDER_THREAD_MIN_MB, Math.round(limitMb - heapMb))
             : undefined,
+          // (pages are rendered there: the young generation planned for this worker)
+          youngMb: resourceLimits?.maxYoungGenerationSizeMb,
           // (the main thread stops this worker and builds its pages again, like when the worker
           // itself runs out of memory or exits)
           onDeath: (error, oom) =>

@@ -150,6 +150,11 @@ export interface WorkerHeap {
   source: WorkerHeapSource
   soft?: true
   /**
+   * Node: the young generation (MB) of a worker, when it is larger than V8's default (see
+   * workerYoungGenerationMb)
+   */
+  youngMb?: number
+  /**
    * Node: the heap a query worker measures its heap guard and buffer against (heapRatio), when it
    * is smaller than its limit: its share of the free memory. The limits of the workers may together
    * be far more than the free memory (each one at least Node's default, or the user's
@@ -168,6 +173,67 @@ export interface HeapInputs {
   mainMb?: number
   availableMb?: number
   runtime?: Runtime
+  /** the pages the workers build (their queries, their HTML), when that is known */
+  pages?: number
+}
+
+const MAX_SEMI_SPACE_SIZE = /^--max[-_]semi[-_]space[-_]size=/
+
+/**
+ * The young generation (MB, `resourceLimits.maxYoungGenerationSizeMb`) of a worker thread whose
+ * share of the free memory is `shareMb` – undefined: V8's default, 48 MB (three semi-spaces of
+ * 16 MB).
+ *
+ * Queries and rendering allocate short-lived data – decoded nodes, results, HTML – at a few GB per
+ * minute and thread. What is alive when the young generation is full is copied, and after the
+ * second time moved to the old generation, which only a full collection frees: the smaller the
+ * young generation, the more of a page's data lives that long. With 192 MB instead of 48 the page
+ * query and HTML step of a 20,000 and a 30,000 page site took 7–10% less time and CPU time (3
+ * workers, 4 cores) for 65–100 MB more memory per worker; with 96 MB 4–6% less, for 15–45 MB. So
+ * it follows the memory: a worker with 2 GB to itself gets 192 MB, one with 1 GB 96 MB, and with
+ * less V8's default – under memory pressure nothing changes. And the work: a worker with fewer
+ * than YOUNG_MIN_PAGES pages to build (`pages`, when known: a small site, a build after an edit)
+ * is done before that pays – the 1,500 pages of a small site took 3 workers 1.6 s either way, with
+ * 120 MB more.
+ *
+ * GOATLY_WORKER_YOUNG_MB=<MB> sets it (0: V8's default); with `--max-semi-space-size` (NODE_OPTIONS
+ * or the node arguments) the user chose one for every thread.
+ */
+export function workerYoungGenerationMb(
+  shareMb: number,
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: readonly string[] = process.execArgv,
+  pages?: number,
+): number | undefined {
+  const setting = env.GOATLY_WORKER_YOUNG_MB?.trim()
+  if (setting) {
+    const mb = Number(setting)
+    if (Number.isFinite(mb) && mb >= 0) return mb > 0 ? Math.round(mb) : undefined
+  }
+  if ([...nodeOptions(env), ...execArgv].some((arg) => MAX_SEMI_SPACE_SIZE.test(arg)))
+    return undefined
+  if (pages !== undefined && pages < YOUNG_MIN_PAGES) return undefined
+  return shareMb >= 2048 ? 192 : shareMb >= 1024 ? 96 : undefined
+}
+
+/** the pages of a worker from which a larger young generation pays (see workerYoungGenerationMb) */
+const YOUNG_MIN_PAGES = 2000
+
+/**
+ * The `resourceLimits` of a worker thread with the heap limit `limitMb` (as an object to spread
+ * into the Worker's options; Bun ignores them: none)
+ */
+export function workerResourceLimits(
+  heap: WorkerHeap,
+  limitMb: number | undefined,
+): { resourceLimits?: { maxOldGenerationSizeMb: number; maxYoungGenerationSizeMb?: number } } {
+  if (!limitMb || heap.soft) return {}
+  return {
+    resourceLimits: {
+      maxOldGenerationSizeMb: limitMb,
+      ...(heap.youngMb ? { maxYoungGenerationSizeMb: heap.youngMb } : {}),
+    },
+  }
 }
 
 /**
@@ -198,20 +264,28 @@ export function planWorkerHeap(
   const execArgv = options.execArgv ?? process.execArgv
   const runtime = options.runtime ?? RUNTIME
   const soft = runtime === "bun"
+  let available: number | undefined
+  /** an equal share of the free memory among the workers and the main thread (its reserve left) */
+  const freeShare = () => {
+    available ??= options.availableMb ?? availableMemoryMb()
+    return Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
+  }
+  const share = () => Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), freeShare())
+  /** (by the memory that is there: not by what a worker is assumed to need at least) */
+  const young = () => {
+    const pages =
+      options.pages === undefined ? undefined : options.pages / Math.max(1, options.workers)
+    const youngMb = soft ? undefined : workerYoungGenerationMb(freeShare(), env, execArgv, pages)
+    return youngMb ? { youngMb } : {}
+  }
   const fixed = (mb: number, source: WorkerHeapSource, budgetMb?: number): WorkerHeap => ({
     limitMb: mb,
     ladder: [mb, mb, mb],
     source,
     ...(soft ? { soft: true as const } : {}),
+    ...young(),
     ...(budgetMb !== undefined && budgetMb < mb ? { budgetMb } : {}),
   })
-  let available: number | undefined
-  /** an equal share of the free memory among the workers and the main thread (its reserve left) */
-  const share = () => {
-    available ??= options.availableMb ?? availableMemoryMb()
-    const mb = Math.floor((available - MAIN_RESERVE_MB) / (Math.max(1, options.workers) + 1))
-    return Math.max(MIN_BUDGET_MB, Math.ceil(options.minMb ?? 0), mb)
-  }
   const override = Number(env.GOATLY_WORKER_HEAP_MB)
   if (override > 0) return fixed(Math.round(override), "GOATLY_WORKER_HEAP_MB")
   const user = userHeapLimit(env, execArgv, runtime)
@@ -234,6 +308,7 @@ export function planWorkerHeap(
     limitMb: first,
     ladder: [first, 2 * first, Math.max(2 * first, main)],
     source: "default",
+    ...young(),
     ...(budgetMb !== undefined && budgetMb < first ? { budgetMb } : {}),
   }
 }
@@ -250,7 +325,8 @@ export function workerBudgetMb(heap: WorkerHeap, limitMb: number | undefined): n
 export function heapText(heap: WorkerHeap): string {
   if (heap.limitMb === undefined) return "no heap limit"
   const budget = heap.budgetMb !== undefined ? `, budget ${heap.budgetMb} MB` : ""
-  return `heap ${heap.soft ? "budget" : "limit"} ${heap.limitMb} MB${budget} (${heap.source})`
+  const young = heap.youngMb !== undefined ? `, young generation ${heap.youngMb} MB` : ""
+  return `heap ${heap.soft ? "budget" : "limit"} ${heap.limitMb} MB${budget}${young} (${heap.source})`
 }
 
 /**
@@ -348,14 +424,83 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
   return { count, heap: planWorkerHeap({ ...options, availableMb, workers: count }) }
 }
 
+/** V8's heap growth (percent) of a build: by default, and while memory is plentiful */
+const HEAP_GROWING_PERCENT = 50
+const HEAP_GROWING_PLENTY_PERCENT = 100
+
+/**
+ * How far V8 lets the heaps of a build grow beyond their live size before it collects the old
+ * generation (`--heap-growing-percent`), for `availableMb` of free memory and `ownMb` the build
+ * uses itself; `current`: what it is now.
+ *
+ * 50% keeps a heap close to its live size, and collects often: a query worker's heap of 50–100 MB
+ * every 25–50 MB it promotes, 20 times in a build of 10,000 pages – the marking is work of V8's
+ * helper threads, which the workers need the cores for. With 100% the page query and HTML step of
+ * a 20,000 and a 30,000 page site took 4% less time and 5–7% less CPU time for 50–180 MB more
+ * memory (V8's own growth: 5–8% less time for 300–700 MB more). So heaps may grow by 100% while the
+ * free memory is plentiful – 4 times what the build uses, and 2 GB – and by 50% otherwise (again
+ * above 3 times, and 1.5 GB: no flapping at the edge); the memory governor of the query workers
+ * goes back to 50% when it sees memory get short (see setHeapGrowing).
+ *
+ * GOATLY_HEAP_GROWING_PERCENT=<percent> fixes it (0: V8's own growth).
+ */
+export function heapGrowingPercent(
+  availableMb: number,
+  ownMb: number,
+  current: number = HEAP_GROWING_PERCENT,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const setting = env.GOATLY_HEAP_GROWING_PERCENT?.trim()
+  if (setting) {
+    const fixed = Number(setting)
+    if (Number.isFinite(fixed) && fixed >= 0) return Math.round(fixed)
+  }
+  const plenty =
+    current >= HEAP_GROWING_PLENTY_PERCENT
+      ? availableMb >= 3 * ownMb && availableMb >= 1536
+      : availableMb >= 4 * ownMb && availableMb >= 2048
+  return plenty ? HEAP_GROWING_PLENTY_PERCENT : HEAP_GROWING_PERCENT
+}
+
+/** the heap growth set for this process (undefined: V8's own) */
+let heapGrowing: number | undefined
+
+/**
+ * Sets the heap growth of the build's threads (Node; see heapGrowingPercent) by the memory that is
+ * free now – `sample`: a memory sample that is at hand, `short`: memory is getting short (the
+ * governor's word for it), whatever the sample says. V8 reads the setting whenever it computes a
+ * heap's next limit: a change applies to every thread, from its next collection of the old
+ * generation on. Returns the percentage when it changed.
+ */
+export function setHeapGrowing(
+  sample?: { availMb: number; ownMb: number },
+  short = false,
+): number | undefined {
+  if (isBun) return undefined
+  const availableMb = sample?.availMb ?? availableMemoryMb()
+  const ownMb = sample?.ownMb ?? process.memoryUsage.rss() / MB
+  let percent = heapGrowingPercent(availableMb, ownMb, heapGrowing)
+  if (short && !process.env.GOATLY_HEAP_GROWING_PERCENT?.trim()) percent = HEAP_GROWING_PERCENT
+  if (percent === heapGrowing) return undefined
+  // (0: V8's own growth – never set, or by the user: left as it is)
+  if (percent === 0 && heapGrowing === undefined) return undefined
+  try {
+    v8.setFlagsFromString(`--heap-growing-percent=${percent}`)
+    heapGrowing = percent
+    return percent
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * V8 settings for a build (Node only, process-wide, read by isolates created afterwards):
  * - a `--max-old-space-size` of the process (e.g. the bin's 75% of the memory) would be every
  *   worker's limit and override their `resourceLimits`: reset – every build worker gets explicit
  *   limits from planWorkerHeap, which applies a limit the user chose to the workers, too
  * - V8 lets a heap grow to about 4× its live size before a major GC once its limit is 2 GB or more;
- *   `--heap-growing-percent` keeps heaps closer to their live size (GOATLY_HEAP_GROWING_PERCENT,
- *   0: V8's default)
+ *   `--heap-growing-percent` keeps heaps closer to their live size – how close follows the free
+ *   memory (see heapGrowingPercent; GOATLY_HEAP_GROWING_PERCENT fixes it, 0: V8's default)
  * (Bun: JavaScriptCore's heap growth is kept – limiting it with BUN_JSC_* settings cost more time
  * than it saved memory; a smaller worker budget is the better lever, see planWorkerHeap)
  */
@@ -363,9 +508,8 @@ export function configureBuildHeap() {
   if (isBun) return
   try {
     v8.setFlagsFromString("--max-old-space-size=0")
-    const growing = Number(process.env.GOATLY_HEAP_GROWING_PERCENT ?? 50)
-    if (growing > 0) v8.setFlagsFromString(`--heap-growing-percent=${Math.round(growing)}`)
   } catch {}
+  setHeapGrowing()
 }
 
 /**

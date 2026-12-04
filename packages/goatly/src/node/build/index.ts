@@ -85,6 +85,7 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  setHeapGrowing,
   heapText,
   planQueryWorkers,
   planRenderWorkers,
@@ -458,6 +459,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     ds.trimCache?.()
     releaseCaches()
   }
+  // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
+  setHeapGrowing()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const workerPlan = planQueryWorkers({
     wanted: workerCount,
@@ -465,6 +468,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     sharedDatastore: !!ds.sharedAcrossThreads,
     // (what the site's workers needed in the last build, see createAdaptivePool)
     learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
+    pages: dirty.length,
   })
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most
@@ -870,6 +874,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           : planRenderWorkers({
               wanted: workerCount,
               batches: Math.ceil(outdated.length / BATCH_SIZE),
+              pages: outdated.length,
             })
       if (renderPlan)
         reporter.verbose(`render workers: ${renderPlan.count}, ${heapText(renderPlan.heap)}`)

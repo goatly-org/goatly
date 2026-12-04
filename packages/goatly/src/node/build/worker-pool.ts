@@ -3,7 +3,13 @@ import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
 import { fileURLToPath } from "node:url"
 import path from "node:path"
 import { cpuCount } from "../utils/cpus"
-import { outOfMemoryHint, planWorkerHeap, workerLimitMb, type WorkerHeap } from "../utils/memory"
+import {
+  outOfMemoryHint,
+  planWorkerHeap,
+  workerLimitMb,
+  workerResourceLimits,
+  type WorkerHeap,
+} from "../utils/memory"
 import {
   addPageDataStats,
   createRenderer,
@@ -172,7 +178,7 @@ export function createWorkerPool(
       workerData: { __goatlyRenderWorker: true, options },
       env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
-      ...(limitMb && !heap.soft ? { resourceLimits: { maxOldGenerationSizeMb: limitMb } } : {}),
+      ...workerResourceLimits(heap, limitMb),
     })
     const slot: Slot = { rung, limitMb, worker, ready: false, dead: false }
     worker.on(
