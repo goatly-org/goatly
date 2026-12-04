@@ -278,7 +278,7 @@ function addGuard(sum: GuardStats, guard: GuardStats | undefined) {
   sum.releases += guard.releases
 }
 
-const formatMb = (n: number) =>
+export const formatMb = (n: number) =>
   n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.max(0, Math.round(n))} MB`
 
 /** the file in `cacheDir` with what the site's query workers needed in the last build */

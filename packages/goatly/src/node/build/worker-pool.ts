@@ -47,7 +47,7 @@ export const TWO_CPU_MIN_PAGES = 8000
  * gets two workers there: the main thread then only hands out the pages, and both CPUs build them
  * – 30,000 pages 18% faster (the whole build; 31% for another site) with a third less memory.
  * Smaller builds don't make up for what two workers cost to start (each loads the data), and
- * neither does a single worker next to the main thread: both, or none (see build).
+ * neither does a single worker next to the main thread: both, or none (see runBuild).
  */
 export function defaultWorkers(configured?: number): (pages: number) => number {
   if (configured && configured > 0) return () => configured

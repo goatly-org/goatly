@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -21,7 +21,9 @@ import { camelCase } from "../src/node/schema/naming"
 import {
   collectGarbage,
   createHeapGuard,
+  followHeapGrowing,
   heapCollectAt,
+  heapGrowingNow,
   heapGrowingPercent,
   heapRatio,
   heapReleaseAt,
@@ -33,6 +35,7 @@ import {
   planQueryWorkers,
   planRenderWorkers,
   planWorkerHeap,
+  setHeapGrowing,
   threadCpuMs,
   totalMemoryMb,
   userHeapLimit,
@@ -654,6 +657,88 @@ describe("worker heap limits", () => {
       expect(heapGrowingPercent(500, 3000, 100, env)).toBe(percent)
     }
     expect(heapGrowingPercent(12000, 300, 50, { GOATLY_HEAP_GROWING_PERCENT: " " })).toBe(100)
+  })
+
+  it("follows the free memory with the heap growth for as long as a build runs", () => {
+    const saved = process.env.GOATLY_HEAP_GROWING_PERCENT
+    delete process.env.GOATLY_HEAP_GROWING_PERCENT
+    vi.useFakeTimers()
+    let memory = { availMb: 12000, ownMb: 300 }
+    let clock = 0
+    const changes: number[] = []
+    const follower = followHeapGrowing({
+      intervalMs: 1000,
+      sample: () => memory,
+      now: () => clock,
+      onChange: (percent) => changes.push(percent),
+    })
+    try {
+      // plentiful: heaps may grow by 100%
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(100)
+      // the build grows, with no query workers and no governor (the main thread builds the
+      // pages): 3.2 GB free of 4 GB, the build holds 1.1 GB – back to 50%
+      memory = { availMb: 2900, ownMb: 1100 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      // (and up again only when memory is plentiful)
+      memory = { availMb: 3600, ownMb: 1000 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      memory = { availMb: 9000, ownMb: 1000 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(100)
+      expect(changes).toEqual([100, 50, 100])
+
+      // where the governor of the query workers sets it, it has the say: it calls memory short
+      // though the numbers look plentiful
+      expect(setHeapGrowing({ availMb: 9000, ownMb: 1000 }, true)).toBe(50)
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      // ... until it has not been heard of for a while (its workers are done)
+      vi.advanceTimersByTime(3000)
+      expect(heapGrowingNow()).toBe(100)
+
+      // a loop that keeps the event loop from its timers (page queries in the main thread) asks
+      // for a look itself: one a second
+      memory = { availMb: 2000, ownMb: 1500 }
+      clock += 999
+      follower.check()
+      expect(heapGrowingNow()).toBe(100)
+      clock += 1
+      follower.check()
+      expect(heapGrowingNow()).toBe(50)
+      expect(changes).toEqual([100, 50, 100, 100, 50])
+    } finally {
+      follower.stop()
+      const timers = vi.getTimerCount()
+      vi.useRealTimers()
+      if (saved !== undefined) process.env.GOATLY_HEAP_GROWING_PERCENT = saved
+      // after the build nothing follows the memory: the default growth
+      expect(timers).toBe(0)
+      expect(heapGrowingNow()).toBe(50)
+    }
+  })
+
+  it("leaves a heap growth the user set alone", () => {
+    const saved = process.env.GOATLY_HEAP_GROWING_PERCENT
+    process.env.GOATLY_HEAP_GROWING_PERCENT = "70"
+    vi.useFakeTimers()
+    const follower = followHeapGrowing({
+      intervalMs: 1000,
+      sample: () => ({ availMb: 100, ownMb: 3000 }),
+    })
+    try {
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(70)
+      expect(setHeapGrowing({ availMb: 100, ownMb: 3000 }, true)).toBeUndefined()
+    } finally {
+      follower.stop()
+      vi.useRealTimers()
+      expect(heapGrowingNow()).toBe(70)
+      if (saved === undefined) delete process.env.GOATLY_HEAP_GROWING_PERCENT
+      else process.env.GOATLY_HEAP_GROWING_PERCENT = saved
+    }
   })
 
   it("raises the limit of replacement workers, within the free memory", () => {

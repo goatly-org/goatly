@@ -2,7 +2,7 @@ import os from "node:os"
 import { constants, performance, PerformanceObserver, type PerformanceEntry } from "node:perf_hooks"
 import v8 from "node:v8"
 import vm from "node:vm"
-import { sampleMemoryOnce } from "./memory-signals"
+import { createMemorySampler, sampleMemoryOnce } from "./memory-signals"
 
 export { parseVmStatAvailableMb } from "./memory-signals"
 
@@ -439,8 +439,9 @@ const HEAP_GROWING_PLENTY_PERCENT = 100
  * a 20,000 and a 30,000 page site took 4% less time and 5–7% less CPU time for 50–180 MB more
  * memory (V8's own growth: 5–8% less time for 300–700 MB more). So heaps may grow by 100% while the
  * free memory is plentiful – 4 times what the build uses, and 2 GB – and by 50% otherwise (again
- * above 3 times, and 1.5 GB: no flapping at the edge); the memory governor of the query workers
- * goes back to 50% when it sees memory get short (see setHeapGrowing).
+ * above 3 times, and 1.5 GB: no flapping at the edge). A build looks at the memory for as long as
+ * it runs (see followHeapGrowing): a heap's next limit is twice its live size at most, computed
+ * while the free memory was 3 times all the build used.
  *
  * GOATLY_HEAP_GROWING_PERCENT=<percent> fixes it (0: V8's own growth).
  */
@@ -464,21 +465,19 @@ export function heapGrowingPercent(
 
 /** the heap growth set for this process (undefined: V8's own) */
 let heapGrowing: number | undefined
-
 /**
- * Sets the heap growth of the build's threads (Node; see heapGrowingPercent) by the memory that is
- * free now – `sample`: a memory sample that is at hand, `short`: memory is getting short (the
- * governor's word for it), whatever the sample says. V8 reads the setting whenever it computes a
- * heap's next limit: a change applies to every thread, from its next collection of the old
- * generation on. Returns the percentage when it changed.
+ * the memory governor of the query workers set it: so many of followHeapGrowing's looks at the
+ * memory leave it alone
  */
-export function setHeapGrowing(
-  sample?: { availMb: number; ownMb: number },
-  short = false,
-): number | undefined {
-  if (isBun) return undefined
-  const availableMb = sample?.availMb ?? availableMemoryMb()
-  const ownMb = sample?.ownMb ?? process.memoryUsage.rss() / MB
+let governed = 0
+
+/** the heap growth of this process now (percent; undefined: V8's own, never set) */
+export function heapGrowingNow(): number | undefined {
+  return heapGrowing
+}
+
+/** `short`: memory is getting short, whatever the numbers say. Returns the percentage when it changed. */
+function applyHeapGrowing(availableMb: number, ownMb: number, short: boolean): number | undefined {
   let percent = heapGrowingPercent(availableMb, ownMb, heapGrowing)
   if (short && !process.env.GOATLY_HEAP_GROWING_PERCENT?.trim()) percent = HEAP_GROWING_PERCENT
   if (percent === heapGrowing) return undefined
@@ -490,6 +489,93 @@ export function setHeapGrowing(
     return percent
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Sets the heap growth of the build's threads (Node; see heapGrowingPercent) by the memory that is
+ * free now. `sample`, `short`: the memory governor of the query workers has a sample at hand and
+ * says whether memory is getting short, whatever the sample says – while it runs it has the say
+ * (see followHeapGrowing). V8 reads the setting whenever it computes a heap's next limit: a change
+ * applies to every thread, from its next collection of the old generation on. Returns the
+ * percentage when it changed.
+ */
+export function setHeapGrowing(
+  sample?: { availMb: number; ownMb: number },
+  short = false,
+): number | undefined {
+  if (isBun) return undefined
+  if (sample) governed = 2
+  return applyHeapGrowing(
+    sample?.availMb ?? availableMemoryMb(),
+    sample?.ownMb ?? process.memoryUsage.rss() / MB,
+    short,
+  )
+}
+
+/** how often a build looks at the free memory for its heap growth (ms) */
+const HEAP_GROWING_INTERVAL_MS = 1000
+
+export interface HeapGrowingFollower {
+  /**
+   * Looks at the memory if the last look was a second ago: for a loop that keeps the event loop
+   * from its timers – the page queries of the main thread resolve without one.
+   */
+  check(): void
+  /** ends it: the growth goes back to the default (the process may live on) */
+  stop(): void
+}
+
+/**
+ * The heap growth follows the free memory for as long as a build runs (Node), not only where the
+ * memory governor of the query workers runs: also in a build whose pages the main thread builds,
+ * one with a fixed number of workers (GOATLY_WORKERS), and while render workers run – heaps that
+ * grew by 100% of what a build held when memory was plentiful must not go on doing so when it no
+ * longer is. Every second the free memory is sampled and the growth set by it (by a timer, and by
+ * `check` where timers don't fire); while the governor sets it (four times as often, and it knows
+ * when memory gets short), this leaves it alone.
+ *
+ * `onChange`: the growth changed (for the log).
+ */
+export function followHeapGrowing(
+  options: {
+    onChange?: (percent: number, sample: { availMb: number; ownMb: number }) => void
+    /** (tests) */
+    intervalMs?: number
+    sample?: () => { availMb: number; ownMb: number }
+    now?: () => number
+  } = {},
+): HeapGrowingFollower {
+  if (isBun) return { check() {}, stop() {} }
+  const intervalMs = options.intervalMs ?? HEAP_GROWING_INTERVAL_MS
+  const clock = options.now ?? (() => performance.now())
+  // (macOS: the sampler runs `vm_stat` in the background, see createMemorySampler)
+  const sampler = options.sample ? undefined : createMemorySampler()
+  const sample = options.sample ?? (() => sampler!.sample())
+  let looked = clock()
+  const look = () => {
+    looked = clock()
+    if (governed > 0) {
+      governed--
+      return
+    }
+    const now = sample()
+    const percent = applyHeapGrowing(now.availMb, now.ownMb, false)
+    if (percent !== undefined) options.onChange?.(percent, now)
+  }
+  const timer = setInterval(look, intervalMs)
+  timer.unref()
+  return {
+    check() {
+      if (clock() - looked >= intervalMs) look()
+    },
+    stop() {
+      clearInterval(timer)
+      sampler?.close()
+      governed = 0
+      // (nothing follows the memory from here on: the default growth, unless the user set one)
+      applyHeapGrowing(0, 0, true)
+    },
   }
 }
 

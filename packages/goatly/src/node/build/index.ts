@@ -58,6 +58,7 @@ import {
 import {
   createAdaptivePool,
   createQueryWorkers,
+  formatMb,
   mergeRunResults,
   readWorkerNeed,
   type QueryWorkers,
@@ -85,7 +86,9 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  followHeapGrowing,
   setHeapGrowing,
+  type HeapGrowingFollower,
   heapText,
   planQueryWorkers,
   planRenderWorkers,
@@ -186,6 +189,24 @@ async function writeJson(file: string, value: unknown) {
  * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
+  // (the heaps' growth follows the free memory while the build runs: see followHeapGrowing)
+  const heapGrowing = followHeapGrowing({
+    onChange: (percent, sample) =>
+      reporter.verbose(
+        `heap growth ${percent}% (${formatMb(sample.availMb)} free, the build uses ${formatMb(sample.ownMb)})`,
+      ),
+  })
+  try {
+    return await runBuild(options, heapGrowing)
+  } finally {
+    heapGrowing.stop()
+  }
+}
+
+async function runBuild(
+  options: BuildOptions,
+  heapGrowing: HeapGrowingFollower,
+): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
@@ -803,6 +824,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await mapLimit(queryPages, 64, async (page) => {
       results.set(page.path, await runPageQuery(page))
       progress.tick()
+      // (queries resolve without a turn of the event loop: no timer fires while they run, and
+      // their results are held until the pages are rendered)
+      heapGrowing.check()
     })
     progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
