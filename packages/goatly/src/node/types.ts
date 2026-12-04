@@ -129,6 +129,11 @@ export interface ProgramState {
   /** our own extras */
   publicDir: string
   cacheDir: string
+  /**
+   * goatly runs inside another server that owns the URLs goatly has no page for (see
+   * `node/host.ts`): the browser loads their documents instead of showing the 404 page
+   */
+  hosted?: boolean
 }
 
 export interface GoatlyExtras {

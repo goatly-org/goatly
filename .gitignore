@@ -2,6 +2,8 @@ node_modules/
 dist/
 .cache/
 public/
+# Astro's generated types and content store (packages/goatly-astro)
+.astro/
 *.log
 .DS_Store
 coverage/

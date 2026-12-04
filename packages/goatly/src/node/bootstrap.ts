@@ -62,6 +62,8 @@ export interface BootstrapOptions {
   verbose?: boolean
   /** Do not run createPages & query extraction (used by tests) */
   skipPages?: boolean
+  /** another server owns the URLs goatly has no page for (see `ProgramState.hosted`) */
+  hosted?: boolean
 }
 
 export interface BootstrapResult {
@@ -98,7 +100,7 @@ export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 const GOATLY_VERSION = "0.2.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
-async function loadEnvFiles(directory: string, command: string) {
+export async function loadEnvFiles(directory: string, command: string) {
   const mode =
     compatEnv("GOATLY_ACTIVE_ENV") ||
     process.env.NODE_ENV ||
@@ -341,7 +343,10 @@ async function initDataStore(
 
 async function loadSiteAndPlugins(
   directory: string,
-  options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
+  options: Pick<
+    BootstrapOptions,
+    "command" | "prefixPaths" | "host" | "port" | "verbose" | "hosted"
+  >,
   dirs: { cacheDir: string; publicDir: string },
   /** query workers: the main thread's resolved renderer (`null`: the built-in one) */
   renderer?: RendererDescriptor | null,
@@ -380,6 +385,7 @@ async function loadSiteAndPlugins(
       browserslist: [],
       publicDir,
       cacheDir,
+      hosted: !!options.hosted,
     },
   })
   activity.end()
@@ -718,6 +724,8 @@ export async function bootstrapBundler(options: {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
+  /** the main process's build is hosted (see `ProgramState.hosted`): a value the bundles define */
+  hosted?: boolean
   /** the main process's resolved renderer (`null`: the built-in one) */
   renderer?: RendererDescriptor | null
   /** the main process's plugin cache run: the child's writes become permanent with it */
@@ -741,7 +749,7 @@ export async function bootstrapBundler(options: {
   try {
     await loadSiteAndPlugins(
       directory,
-      { command: "build", prefixPaths: options.prefixPaths },
+      { command: "build", prefixPaths: options.prefixPaths, hosted: options.hosted },
       { cacheDir, publicDir },
       options.renderer,
     )

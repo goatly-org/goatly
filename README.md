@@ -20,6 +20,10 @@ Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanSt
 them instead, opt-in and experimental, with
 [`@goatly/redact`](packages/goatly-redact): smaller browser bundles and faster hydration.
 
+A site can also move on from here: [`@goatly/astro`](packages/goatly-astro) (experimental) runs it
+inside [Astro](https://astro.build), which takes over page by page while goatly serves the rest, see
+[Migrating to Astro, page by page](docs/astro.md).
+
 ```bash
 # in an existing Gatsby site: install goatly under the name "gatsby"
 npm pkg set 'overrides.gatsby=$gatsby'   # for the Gatsby plugins' peer dependency (see Setup)
@@ -891,6 +895,8 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
+  [`@goatly/astro`](packages/goatly-astro) (an Astro integration that runs the site inside
+  Astro, to migrate it page by page; see the [guide](docs/astro.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),

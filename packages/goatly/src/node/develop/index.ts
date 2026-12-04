@@ -26,6 +26,7 @@ import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
+import { HOST_PAGE_DATA } from "../build/page-data"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
@@ -58,14 +59,64 @@ export interface DevelopOptions {
    * shut it down on a signal: from that message on, anyone may stop the process.
    */
   onReady?: (server: DevServer) => void
+  /**
+   * Runs inside another dev server instead of listening on a port (see `node/host.ts`): the host
+   * passes the requests it does not answer itself to `DevServer.handle`.
+   */
+  embedded?: EmbeddedOptions
+}
+
+export interface EmbeddedOptions {
+  /**
+   * Path under which goatly's Vite dev server serves its modules and HMR socket, so they don't
+   * collide with the host's own Vite dev server at `/` (default: "/__goatly/").
+   */
+  base?: string
+  /**
+   * The host's HTTP server: goatly's HMR socket is attached to it, under `base`. Without it the
+   * socket listens on a port of its own (Vite's default for a server in middleware mode).
+   */
+  server?: http.Server
+  /**
+   * Whether the URL is a page of the host's, whatever goatly has for it. The browser runtime asks
+   * for a page's data before it navigates there: for such a page, and for every URL goatly has no
+   * page for, it gets the marker that makes it load the document instead.
+   */
+  isHostPage?(pathname: string): boolean
 }
 
 export interface DevServer {
-  server: http.Server
+  /** the HTTP server; undefined when embedded */
+  server: http.Server | undefined
   vite: ViteDevServer
   port: number
+  /**
+   * Answers a request like the dev server does: pages, page-data, GraphiQL, what the site's
+   * `onCreateDevServer` and `developMiddleware` added, the files in public/ and, under its base,
+   * Vite's modules. `next` is called for what goatly has nothing for – when embedded also for URLs
+   * without a page: whose 404 page they get is the host's to decide (see `renderNotFound`).
+   */
+  handle(req: http.IncomingMessage, res: http.ServerResponse, next?: (err?: unknown) => void): void
+  /**
+   * Answers with the site's 404 page for the request's URL (its section's, see `notFoundPages`),
+   * status 404. `next` is called when the site has none.
+   */
+  renderNotFound(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    next: (err?: unknown) => void,
+  ): void
+  /** calls `listener` after data, pages or queries changed and the browsers were told */
+  onDataUpdate(listener: () => void): () => void
   /** stops the server and persists nodes and caches */
   close(): Promise<void>
+}
+
+/** "/__goatly/" for "__goatly", "/__goatly" or "/__goatly/" */
+function normalizeEmbeddedBase(base = "/__goatly/"): string {
+  const trimmed = base.replace(/^\/+|\/+$/g, "")
+  if (!trimmed) throw new Error('embedded.base must not be "/": the host serves its modules there')
+  return `/${trimmed}/`
 }
 
 /**
@@ -99,6 +150,16 @@ function watchedDirForms(dir: string): string[] {
   return [...forms].map(comparablePath)
 }
 
+/**
+ * The client-only routes (pages with a matchPath), collected once per set of pages: a URL without
+ * a page of its own is matched against them, and embedded in a host that is most of its requests.
+ */
+let matchRoutes: Array<{ path: string; page: Page }> | undefined
+for (const type of ["CREATE_PAGE", "DELETE_PAGE"])
+  emitter.on(type, () => {
+    matchRoutes = undefined
+  })
+
 function findPageForPath(rawPath: string): Page | undefined {
   const { pages } = store.getState()
   let pathname = rawPath
@@ -110,13 +171,16 @@ function findPageForPath(rawPath: string): Page | undefined {
     const page = pages.get(c)
     if (page) return page
   }
-  // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
-  const notFound = notFoundPagePaths()
-  const routes = [...pages.values()]
-    .filter((p) => p.matchPath && !notFound.has(p.path))
-    .map((p) => ({ path: p.matchPath!, page: p }))
+  if (!matchRoutes) {
+    // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
+    const notFound = notFoundPagePaths()
+    matchRoutes = [...pages.values()]
+      .filter((p) => p.matchPath && !notFound.has(p.path))
+      .map((p) => ({ path: p.matchPath!, page: p }))
+  }
+  if (matchRoutes.length === 0) return undefined
   try {
-    return (pick(routes, pathname) as any)?.route.page
+    return (pick(matchRoutes, pathname) as any)?.route.page
   } catch {
     return undefined // (pick decodes again: a malformed %-escape matches no route)
   }
@@ -175,6 +239,8 @@ export async function develop(options: DevelopOptions) {
   const directory = path.resolve(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
+  const embedded = options.embedded
+  const embeddedBase = embedded ? normalizeEmbeddedBase(embedded.base) : undefined
   await bootstrap({
     directory,
     command: "develop",
@@ -182,6 +248,7 @@ export async function develop(options: DevelopOptions) {
     port,
     verbose: options.verbose,
     prefixPaths: options.prefixPaths,
+    hosted: !!embedded,
   })
   const { config } = store.getState()
   const devSSR = config.devSSR !== false
@@ -242,7 +309,8 @@ export async function develop(options: DevelopOptions) {
   }
   // ---- vite ---------------------------------------------------------------------------------
   const app = createApp()
-  const httpServer = http.createServer(app)
+  // (embedded: the host's server answers, and passes requests on to `handle`)
+  const httpServer = embedded ? undefined : http.createServer(app)
   const pluginCtx = {
     command: "develop" as const,
     buildHash: "develop",
@@ -281,7 +349,11 @@ export async function develop(options: DevelopOptions) {
       ]),
     ].map(slash),
   }
-  viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
+  // embedded: Vite's modules and its HMR socket under a base of their own – the host's Vite dev
+  // server has the same URLs (/@vite/client, /@fs/…, /src/…) at "/"
+  if (embeddedBase) viteConfig.base = embeddedBase
+  const hmrServer = embedded?.server ?? httpServer
+  viteConfig.server = { ...viteConfig.server, hmr: hmrServer ? { server: hmrServer } : true }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
   vite.environments.client.hot.on(
@@ -453,9 +525,11 @@ export async function develop(options: DevelopOptions) {
         const m = /^\/page-data\/(.*)\/page-data\.json$/.exec(pathname)
         if (m) {
           const raw = m[1] === "index" ? "/" : `/${m[1]}`
-          const page = findPageForPath(raw)
-          if (!page) return res.status(404).json({})
           res.setHeader("Cache-Control", "no-store")
+          // embedded: a page of the host's (which may also be one of goatly's), or no page at all
+          const page = embedded?.isHostPage?.(raw) ? undefined : findPageForPath(raw)
+          if (!page && embedded) return res.type("json").send(HOST_PAGE_DATA)
+          if (!page) return res.status(404).json({})
           return res.json(await getPageData(page))
         }
       }
@@ -483,7 +557,18 @@ export async function develop(options: DevelopOptions) {
     if (own.startsWith(`${siteStatic}${path.sep}`) && fs.existsSync(own)) return next()
     servePublicFiles(req, res, next)
   })
-  app.use(vite.middlewares)
+  if (embeddedBase) {
+    // only what is under the base: in middleware mode Vite also answers URLs outside of it, which
+    // are the host's here
+    app.use(embeddedBase.slice(0, -1), (req: any, res: any, next: any) => {
+      const url: string = req.url ?? ""
+      vite.middlewares(req, res, (err?: unknown) => {
+        // (Vite's base middleware removed the base from the URL)
+        req.url = url
+        next(err)
+      })
+    })
+  } else app.use(vite.middlewares)
   app.use(servePublicFiles)
   app.use(async (req: any, res: any, next: any) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
@@ -498,19 +583,36 @@ export async function develop(options: DevelopOptions) {
         const search = (req.url ?? "").slice(pathname.length)
         return res.redirect(301, `${canonical}${search}`)
       }
-      let page = findPageForPath(pathname)
-      let status = 200
-      if (!page) {
-        status = 404
-        page = notFoundPage(pathname)
-        if (!page) return res.status(404).type("html").send(dev404Html(pathname))
-      }
-      const { html } = await renderHtml(req.url ?? pathname, page, status)
-      res.status(status).type("html").send(html)
+      const page = findPageForPath(pathname)
+      // (embedded: whose 404 page an unknown URL gets is the host's to decide)
+      if (!page && embedded) return next()
+      if (!page)
+        return renderNotFound(req, res, (err) => {
+          if (err) return next(err)
+          res.status(404).type("html").send(dev404Html(pathname))
+        })
+      const { html } = await renderHtml(req.url ?? pathname, page)
+      res.status(200).type("html").send(html)
     } catch (e) {
       next(e)
     }
   })
+
+  /** the site's 404 page for the request's URL, with status 404; `next` when the site has none */
+  function renderNotFound(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    next: (err?: unknown) => void,
+  ) {
+    const pathname = (req.url ?? "/").split("?")[0]!
+    const page = notFoundPage(pathname)
+    if (!page) return next()
+    renderHtml(req.url ?? pathname, page, 404).then(({ html }) => {
+      res.statusCode = 404
+      res.setHeader("Content-Type", "text/html; charset=utf-8")
+      res.end(html)
+    }, next)
+  }
 
   // ---- watching & data refresh --------------------------------------------------------------
   let refreshing = false
@@ -518,12 +620,21 @@ export async function develop(options: DevelopOptions) {
   let activeSourcing = 0
   let refreshTimer: NodeJS.Timeout | undefined
   let queued = false
-  const notifyClients = () =>
+  const dataUpdateListeners = new Set<() => void>()
+  const notifyClients = () => {
     vite.environments.client.hot.send({
       type: "custom",
       event: "goatly:data-update",
       data: {},
     })
+    for (const listener of dataUpdateListeners) {
+      try {
+        listener()
+      } catch (e) {
+        reporter.error(e)
+      }
+    }
+  }
 
   async function refreshQueries() {
     extraction = (async () => {
@@ -756,38 +867,48 @@ export async function develop(options: DevelopOptions) {
   })
 
   // ---- listen ----------------------------------------------------------------------------------
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        httpServer.once("error", reject)
-        httpServer.listen(port, host, () => {
-          httpServer.off("error", reject)
-          resolve()
+  if (httpServer) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          httpServer.once("error", reject)
+          httpServer.listen(port, host, () => {
+            httpServer.off("error", reject)
+            resolve()
+          })
         })
-      })
-      break
-    } catch (e: any) {
-      if (e?.code !== "EADDRINUSE") throw e
-      reporter.warn(`Port ${port} is in use, trying ${port + 1}`)
-      port++
+        break
+      } catch (e: any) {
+        if (e?.code !== "EADDRINUSE") throw e
+        reporter.warn(`Port ${port} is in use, trying ${port + 1}`)
+        port++
+      }
     }
+    store.dispatch({ type: "SET_PROGRAM", payload: { port } })
   }
-  store.dispatch({ type: "SET_PROGRAM", payload: { port } })
   const url = localUrl(host, port)
   // (null in middleware mode: Vite DevTools builds links, e.g. its auth link, from it, else from
   // Vite's default port)
-  vite.resolvedUrls = { local: [url], network: [] }
+  if (httpServer) vite.resolvedUrls = { local: [url], network: [] }
   const devServer: DevServer = {
     server: httpServer,
     vite,
     port,
+    handle: (req, res, next) => app(req, res, next),
+    renderNotFound,
+    onDataUpdate(listener) {
+      dataUpdateListeners.add(listener)
+      return () => dataUpdateListeners.delete(listener)
+    },
     async close() {
       await ssrRunner.close()
       await vite.close()
-      const closed = new Promise((r) => httpServer.close(r))
-      // (keep-alive connections of open browser tabs would keep the server open)
-      httpServer.closeAllConnections?.()
-      await closed
+      if (httpServer) {
+        const closed = new Promise((r) => httpServer.close(r))
+        // (keep-alive connections of open browser tabs would keep the server open)
+        httpServer.closeAllConnections?.()
+        await closed
+      }
       // keep nodes and plugin caches for the next run (the sqlite store buffers writes) – only a
       // settled state: nodes of a refresh still running would be restored half-transformed (not
       // kept: the next start reverts the session's plugin cache writes)
@@ -801,6 +922,13 @@ export async function develop(options: DevelopOptions) {
   }
   options.onReady?.(devServer)
   const viteVersion = (await import("vite")).version
+  if (embedded) {
+    // (the host prints where the site is)
+    reporter.info(
+      `development server ready on ${runtimeName} (Vite ${viteVersion}), embedded under ${embeddedBase}`,
+    )
+    return devServer
+  }
   reporter.log("")
   reporter.success(
     `You can now view your site in the browser:\n\n  ${url}\n\n  View GraphiQL, an in-browser IDE, to explore your site's data and schema\n\n  ${url}___graphql\n`,
