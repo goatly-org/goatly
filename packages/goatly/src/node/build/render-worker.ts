@@ -118,7 +118,7 @@ export async function createRenderer(options: RendererOptions) {
   const mod = await import(pathToFileURL(options.ssrBundle).href)
   const renderPage = mod.renderPage as (
     input: any,
-  ) => Promise<{ html: string; staticQueryHashes: string[] }>
+  ) => Promise<{ html: string; parts?: string[]; staticQueryHashes: string[] }>
   const inlineStyles = async (hrefs: string[]) => {
     const out: Array<{ href: string; content: string }> = []
     for (const href of hrefs) {
@@ -168,7 +168,7 @@ export async function createRenderer(options: RendererOptions) {
     const styles = options.inlineCss ? await inlineStyles(task.assets.stylesheets) : undefined
     // (parsed when it's the page's turn: the tasks of a batch wait for each other, and only one
     // page's data is alive as objects at a time – pages with large query results)
-    const { html, staticQueryHashes } = await oneAtATime(() =>
+    const rendered = await oneAtATime(() =>
       renderPage({
         pagePath: task.pagePath,
         pageData: {
@@ -189,6 +189,7 @@ export async function createRenderer(options: RendererOptions) {
         generator: options.generator,
       }),
     )
+    const { staticQueryHashes } = rendered
     const sq = JSON.stringify(staticQueryHashes)
     // (the same hashes: the file already holds what this would write – it keeps its mtime, and
     // rendering again after a template edit writes only the HTML)
@@ -196,10 +197,14 @@ export async function createRenderer(options: RendererOptions) {
     if (sq !== pageDataStaticQueryHashes) {
       const from = performance.now()
       const cpu = threadCpuMs()
+      // (in parts: the result is not copied into a string of the whole file)
       pageData = writer.write(
         task.pageDataFile,
-        pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath) +
-          `${json},"staticQueryHashes":${sq},"slicesMap":{}}`,
+        [
+          pageDataPrefix(task.componentChunkName, task.pagePath, task.matchPath),
+          json,
+          `,"staticQueryHashes":${sq},"slicesMap":{}}`,
+        ],
         !!task.filesExist,
       )
       const cpuTo = threadCpuMs()
@@ -211,7 +216,8 @@ export async function createRenderer(options: RendererOptions) {
       pageDataStats.files++
       if (pageData) pageDataStats.background++
     }
-    const page = writer.write(task.htmlFile, html, !!task.filesExist)
+    // (the document in parts, see renderPage – not joined into `html`)
+    const page = writer.write(task.htmlFile, rendered.parts ?? rendered.html, !!task.filesExist)
     const written = pageData && page ? Promise.all([pageData, page]) : (pageData ?? page)
     return { staticQueryHashes, written }
   }
