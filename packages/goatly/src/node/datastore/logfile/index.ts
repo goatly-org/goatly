@@ -432,10 +432,12 @@ export class LogFileDataStore implements DataStore {
     // (query workers are always read-only; the main thread when asked: inspection tools)
     this.readonly = options.readonly === true || !isMainThread
     this.withDigests = isMainThread
-    // (query workers read most nodes once per page: a small cache is enough there)
+    // (query workers read most nodes once per page: a small cache is enough there, and a node
+    // is kept from its second read on – see NodeCache)
     this.cache = new NodeCache(
       Math.max(1, options.cacheSize ?? (isMainThread ? 10_000 : 2_000)),
       options.cacheBytes ?? (isMainThread ? 256 : 64) * 1024 * 1024,
+      { secondRead: true },
     )
     this.codec = this.createCodec([])
   }
