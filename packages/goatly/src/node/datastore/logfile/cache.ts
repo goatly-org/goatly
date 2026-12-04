@@ -114,7 +114,8 @@ const SEEN_PER_ENTRY = 8
  * only remembered (`SEEN_PER_ENTRY` keys per entry of the cache), and its value stays for the next
  * `RECENT` values – reads that follow each other, like a query's, get the same object, and it dies
  * young. Set again while the key is remembered – the node was decoded a second time – it is kept
- * like any entry.
+ * like any entry. (For readers only: where nodes are written, an action looks for the object a
+ * plugin read in the cache, see the logfile store's constructor.)
  */
 export class NodeCache<V> {
   private readonly main: Generations<V>
