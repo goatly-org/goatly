@@ -3,11 +3,11 @@ import { coreUtilsShimFile, getCoreUtilsStorage, isCoreUtilsGetLmdb } from "../c
 import type { CoreUtilsStorage } from "../compat/core-utils-storage"
 
 /**
- * The SSR build: gatsby-core-utils bundled into the render bundle (by a page's or gatsby-ssr's
- * code) gets goatly's SQLite store as its `utils/get-lmdb`, bundled with it, as goatly's hooks do
- * in the main thread and the query workers. The render workers have no hooks: without it, the
- * bundle inlines lmdb's JS or keeps a `require("lmdb")`. In lmdb mode
- * (`GOATLY_CORE_UTILS_STORAGE=lmdb`) it changes nothing.
+ * The SSR build (in the bundler's child process, see build/bundle-process): gatsby-core-utils
+ * bundled into the render bundle (by a page's or gatsby-ssr's code) gets goatly's SQLite store as
+ * its `utils/get-lmdb`, bundled with it, as goatly's hooks do in the main thread and the query
+ * workers. The render workers have no hooks: without it, the bundle inlines lmdb's JS or keeps a
+ * `require("lmdb")`. In lmdb mode (`GOATLY_CORE_UTILS_STORAGE=lmdb`) it changes nothing.
  */
 export function coreUtilsLmdbPlugin(mode: () => CoreUtilsStorage = getCoreUtilsStorage): Plugin {
   return {

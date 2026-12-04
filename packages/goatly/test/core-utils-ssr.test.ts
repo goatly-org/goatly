@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { build } from "vite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { CoreUtilsStorage } from "../src/node/compat/core-utils-storage"
@@ -113,5 +113,47 @@ describe("gatsby-core-utils in the SSR bundle", () => {
     const code = fs.readFileSync(await buildBundle(site, "lmdb"), "utf8")
     expect(code).toMatch(/__require\(["'`]lmdb["'`]\)/)
     expect(code).not.toContain("requireBuiltin")
+  })
+
+  /**
+   * The SSR plugin's mode where goatly's hooks may not be registered (the built package): the
+   * mode the hooks were registered with, else GOATLY_CORE_UTILS_STORAGE (e.g. a process forked by
+   * the main thread, which inherits its environment and its .env files' variables)
+   */
+  const MODE_SCRIPT = `const dist = ${JSON.stringify(
+    pathToFileURL(fileURLToPath(new URL("../dist/node/", import.meta.url))).href,
+  )}
+const hooks = await import(dist + "compat/module-hooks.js")
+const { coreUtilsLmdbPlugin } = await import(dist + "vite/core-utils.js")
+const parent = "/site/node_modules/gatsby-core-utils/dist/utils/get-storage.js"
+const resolve = () => coreUtilsLmdbPlugin().resolveId("./get-lmdb", parent, { ssr: true })
+const before = { mode: hooks.getCoreUtilsStorage(), shim: resolve() === hooks.coreUtilsShimFile() }
+if (process.argv[2] === "register") hooks.registerGatsbyModuleHooks({ build: true })
+const after = { mode: hooks.getCoreUtilsStorage(), shim: resolve() === hooks.coreUtilsShimFile() }
+console.log(JSON.stringify({ before, after }))
+`
+
+  const modeIn = (env: string | undefined, register = false) => {
+    const script = path.join(tmp, "mode.mjs")
+    fs.writeFileSync(script, MODE_SCRIPT)
+    const child = spawnSync(process.execPath, [script, register ? "register" : ""], {
+      cwd: tmp,
+      encoding: "utf8",
+      env: siteEnv({ GOATLY_CORE_UTILS_STORAGE: env }),
+    })
+    expect(child.status, child.stderr).toBe(0)
+    return JSON.parse(child.stdout.trim().split("\n").at(-1)!)
+  }
+
+  it("follows GOATLY_CORE_UTILS_STORAGE in a process without goatly's hooks", () => {
+    const sqlite = { mode: "sqlite", shim: true }
+    const lmdb = { mode: "lmdb", shim: false }
+    expect(modeIn("lmdb")).toEqual({ before: lmdb, after: lmdb })
+    expect(modeIn(" LMDB ")).toEqual({ before: lmdb, after: lmdb })
+    expect(modeIn(undefined)).toEqual({ before: sqlite, after: sqlite })
+    expect(modeIn("sqlite")).toEqual({ before: sqlite, after: sqlite })
+    // (an invalid value: the main thread stops before it starts any other process)
+    expect(modeIn("true")).toEqual({ before: sqlite, after: sqlite })
+    expect(modeIn("lmdb", true)).toEqual({ before: lmdb, after: lmdb })
   })
 })

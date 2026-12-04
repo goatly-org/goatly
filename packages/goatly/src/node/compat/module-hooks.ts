@@ -6,7 +6,11 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { isBun } from "../utils/runtime"
 import { slash } from "../utils/paths"
 import { parseSync } from "../utils/parser"
-import { coreUtilsStorage, type CoreUtilsStorage } from "./core-utils-storage"
+import {
+  coreUtilsStorage,
+  parseCoreUtilsStorage,
+  type CoreUtilsStorage,
+} from "./core-utils-storage"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // dist/node/compat -> package root
@@ -32,7 +36,17 @@ const MAP: Record<string, string> = {
 
 /** where gatsby-core-utils keeps its data in this process (fixed at the first registration) */
 let coreUtilsMode: CoreUtilsStorage = "sqlite"
-export const getCoreUtilsStorage = (): CoreUtilsStorage => coreUtilsMode
+let registered = false
+/**
+ * Where gatsby-core-utils keeps its data in this process: the mode goatly's hooks were registered
+ * with, else `GOATLY_CORE_UTILS_STORAGE` (a process that builds without them – e.g. one forked by
+ * the main thread – inherits its environment, with its .env files' variables). An invalid value
+ * never gets that far (the main thread stops first): it counts as the default.
+ */
+export const getCoreUtilsStorage = (): CoreUtilsStorage =>
+  registered
+    ? coreUtilsMode
+    : (parseCoreUtilsStorage(process.env.GOATLY_CORE_UTILS_STORAGE) ?? "sqlite")
 /** goatly's SQLite store that replaces gatsby-core-utils' `utils/get-lmdb` */
 export const coreUtilsShimFile = (): string => distFile("node/compat/core-utils-lmdb.js")
 const GET_LMDB_MJS = /[\\/]gatsby-core-utils[\\/]dist[\\/]utils[\\/]get-lmdb\.mjs$/
@@ -57,7 +71,7 @@ export function isCoreUtilsGetLmdb(specifier: string, parent: string | undefined
 export function mapInternalSpecifier(
   specifier: string,
   parent: string | undefined,
-  mode: CoreUtilsStorage = coreUtilsMode,
+  mode: CoreUtilsStorage = getCoreUtilsStorage(),
 ): string | undefined {
   if (!parent || !/[\\/]gatsby-core-utils[\\/]/.test(parent)) return undefined
   if (specifier === "./md5-file" || specifier === "./md5-file.js" || specifier === "./md5-file.mjs")
@@ -88,8 +102,6 @@ export function mapGatsbySpecifier(specifier: string): string | undefined {
   const target = MAP[specifier]
   return target ? distFile(target) : undefined
 }
-
-let registered = false
 
 /**
  * Redirects `require("gatsby/...")` / `import "gatsby/..."` coming from Gatsby plugins

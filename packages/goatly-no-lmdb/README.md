@@ -20,23 +20,23 @@ lmdb) keep it.
 
 | Package manager (verified versions)          | Where                                         | Entry                                                           |
 | -------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------- |
-| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)      | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.1.1" }` |
-| pnpm 10 (10.28.0) and 11 (11.29.0) and later | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.1"`        |
-| pnpm 9 (9.15.9)                              | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.1"`        |
-| Yarn 1 (1.22.22)                             | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.1"`     |
-| Yarn 4 (4.9.2, 4.19.0)                       | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.1"`        |
+| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)      | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.2.0" }` |
+| pnpm 10 (10.28.0) and 11 (11.29.0) and later | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
+| pnpm 9 (9.15.9)                              | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
+| Yarn 1 (1.22.22)                             | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.2.0"`     |
+| Yarn 4 (4.9.2, 4.19.0)                       | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
 
 npm, next to goatly's `"gatsby": "$gatsby"` override:
 
 ```sh
-npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.1.1'
+npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.2.0'
 ```
 
 pnpm 10 and later (pnpm-workspace.yaml):
 
 ```yaml
 overrides:
-  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.1"
+  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"
 allowBuilds:
   lmdb: false # installed only without the override
   msgpackr-extract: false
@@ -58,8 +58,8 @@ lockfile was updated with the new entry. A private registry or mirror must serve
 
 ## Check it
 
-`npx gatsby info` (goatly 0.1.2 and later) lists, under `gatsby-core-utils storage`, the lmdb each
-copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb 0.1.1` once the override applies,
+`npx gatsby info` (goatly releases after 0.2.0) lists, under `gatsby-core-utils storage`, the lmdb
+each copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb 0.2.0` once the override applies,
 `lmdb is lmdb 2.5.3` when it does not (a wrong place for the entry, Bun before 1.4, npm keeping the
 lockfile's lmdb).
 

@@ -58,11 +58,13 @@ export function writeFileIfChanged(
 
 /**
  * Deletes `.cache/data`, except its entries in `keep` (lmdb mode: gatsby-core-utils' LMDB
- * directory, as Gatsby keeps it).
+ * directory, as Gatsby keeps it). Retried on Windows while another handle holds a file (e.g. the
+ * SQLite files of gatsby-core-utils' store, just closed).
  */
 export function deleteCacheData(cacheDir: string, keep: readonly string[] = []): void {
+  const remove = (p: string) => retrySync(() => fs.rmSync(p, { recursive: true, force: true }))
   const dir = path.join(cacheDir, "data")
-  if (!keep.length) return fs.rmSync(dir, { recursive: true, force: true })
+  if (!keep.length) return remove(dir)
   let entries: string[]
   try {
     entries = fs.readdirSync(dir)
@@ -70,8 +72,7 @@ export function deleteCacheData(cacheDir: string, keep: readonly string[] = []):
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return
     throw e
   }
-  for (const entry of entries)
-    if (!keep.includes(entry)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true })
+  for (const entry of entries) if (!keep.includes(entry)) remove(path.join(dir, entry))
 }
 
 /** where the SSR bundle is built before `syncDirectory` moves it to page-ssr */

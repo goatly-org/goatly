@@ -1,6 +1,6 @@
 {
   "name": "@goatly/no-lmdb",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A stand-in for gatsby-core-utils' lmdb in goatly sites: hands its database to goatly's SQLite store – no lmdb 2.5.3, native binaries or install script",
   "keywords": [
     "gatsby",

@@ -8,6 +8,10 @@ export const goatlyDir = fileURLToPath(new URL("..", import.meta.url))
 /** packages/goatly-no-lmdb */
 export const noLmdbDir = fileURLToPath(new URL("../../goatly-no-lmdb", import.meta.url))
 export const blogDir = fileURLToPath(new URL("../../../examples/blog", import.meta.url))
+/** @goatly/no-lmdb's version (it moves with the other packages at each release) */
+export const noLmdbVersion: string = JSON.parse(
+  fs.readFileSync(path.join(noLmdbDir, "package.json"), "utf8"),
+).version
 
 /** the gatsby-core-utils examples/blog's plugins get (in pnpm's store) */
 export function blogCoreUtilsDir(): string {

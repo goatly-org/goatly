@@ -14,7 +14,7 @@ import {
   packageManagerFromUserAgent,
 } from "../src/node/info"
 import { suggestCommand, unknownOptions } from "../src/cli/index"
-import { blogDir, makeNoLmdbSite } from "./no-lmdb-fixture"
+import { blogDir, makeNoLmdbSite, noLmdbVersion } from "./no-lmdb-fixture"
 
 const dirs: string[] = []
 function tempSite(files: Record<string, string>) {
@@ -125,7 +125,7 @@ describe("info", () => {
           path: "node_modules/gatsby-core-utils",
           count: 1,
           usesLmdb: true,
-          lmdb: { name: "@goatly/no-lmdb", version: "0.1.1" },
+          lmdb: { name: "@goatly/no-lmdb", version: noLmdbVersion },
         },
       ],
     })
@@ -135,7 +135,7 @@ describe("info", () => {
       "Storage:                  SQLite, .cache/data/gatsby-core-utils.sqlite (default)",
     )
     expect(text).toContain(
-      "gatsby-core-utils 4.16.0: lmdb is @goatly/no-lmdb 0.1.1 – node_modules/gatsby-core-utils\n",
+      `gatsby-core-utils 4.16.0: lmdb is @goatly/no-lmdb ${noLmdbVersion} – node_modules/gatsby-core-utils\n`,
     )
     // (after Packages)
     expect(text.indexOf("gatsby-core-utils storage:")).toBeGreaterThan(text.indexOf("Packages:"))
