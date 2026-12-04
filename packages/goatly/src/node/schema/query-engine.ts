@@ -17,7 +17,7 @@ import {
 } from "../gql"
 import { getDataStore, getDataStoreGeneration, readingNodesOfTypes } from "../datastore"
 import { QueryDependencies } from "../query/dependencies"
-import { readsOwnFieldOnly, syncVariantOf, trackInlineObjects } from "./inline-objects"
+import { handOutNode, readsOwnFieldOnly, syncVariantOf, trackInlineObjects } from "./inline-objects"
 import { detachString, detachValue } from "../utils/strings"
 import { isBun } from "../utils/runtime"
 import { getTypesTick, onAction } from "../redux"
@@ -393,6 +393,11 @@ function treeNeedsResolve(
 export interface ResolveContext {
   schema: GraphQLSchema
   context: Record<string, any>
+}
+
+/** `node` is handed to resolvers that get `rc`'s context (its fields are resolved for a view) */
+function handOut(node: Node, rc: ResolveContext) {
+  if (!handOutNode(rc.context?.nodeModel, node)) trackInlineObjects(node)
 }
 
 function fakeInfo(
@@ -952,7 +957,7 @@ async function sortAndFilter(
                 }
               : rc
           // (resolvers of nested objects, e.g. @fileByRelativePath, look up their root node)
-          trackInlineObjects(node)
+          handOut(node, viewRc)
           // only the filter/sort values are kept (materialize copies whole nodes)
           view = project(await materialize(node, concrete, tree, viewRc), tree)
           if (collected.size && view !== null && typeof view === "object")
@@ -1663,7 +1668,7 @@ async function lazyViews(
       typeof nodeModel?.withDependencies === "function"
         ? { ...rc, context: { ...rc.context, nodeModel: nodeModel.withDependencies(collected) } }
         : rc
-    trackInlineObjects(node)
+    handOut(node, viewRc)
     // only the filter/sort values are kept (materialize copies whole nodes)
     const view = project(await materialize(node, concrete, tree, viewRc), tree)
     if (collected.size && view !== null && typeof view === "object")
@@ -2281,7 +2286,7 @@ export async function resolveFieldPath(
   const tree: FieldTree = new Map()
   addPath(tree, path)
   if (!treeNeedsResolve(tree, type, rc.schema)) return getValueAt(node, path)
-  trackInlineObjects(node)
+  handOut(node, rc)
   const view = await materialize(node, type, tree, rc)
   return getValueAt(view, path)
 }
