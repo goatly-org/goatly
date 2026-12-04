@@ -172,7 +172,8 @@ gatsby --version
 `gatsby info` prints the goatly, runtime and OS versions, memory and the heap limit (and where
 it comes from), the site's gatsby-* files, the size of `.cache` and `public`,
 the installed versions of React, Vite, TypeScript and the site's gatsby plugins next to the ranges in
-`package.json`, and the `GOATLY_*`, `NODE_ENV`, `CI`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*`
+`package.json`, where gatsby-core-utils keeps its data and which lmdb each of its copies gets,
+and the `GOATLY_*`, `NODE_ENV`, `CI`, `NODE_OPTIONS`, `BUN_OPTIONS` and `BUN_JSC_*`
 settings, as well as the [Gatsby options goatly reads](#environment-variables) under either name. It
 doesn't load gatsby-config, prints the home directory as `~` and leaves out the other `GATSBY_*`
 variables (they often hold API keys), so the report can be

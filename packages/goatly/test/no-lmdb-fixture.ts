@@ -30,14 +30,15 @@ function link(target: string, at: string) {
  * - `gatsby`: a link to goatly (this repository's, built)
  * - `gatsby-core-utils`: a copy of examples/blog's (so its `require("lmdb")` finds the site's
  *   node_modules, not pnpm's store), and its dependencies (except lmdb) linked next to it
- * - `lmdb`: @goatly/no-lmdb, linked (`link-stub`) or copied (`copy-stub`), or none (`absent`)
+ * - `lmdb`: @goatly/no-lmdb, linked (`link-stub`) or copied (`copy-stub`), the real lmdb
+ *   gatsby-core-utils pins, linked from pnpm's store (`link-real`), or none (`absent`)
  *
  * Processes started on it must not inherit pnpm's NODE_PATH (`env: { ...process.env,
  * NODE_PATH: undefined }`), which exposes node_modules/.pnpm/node_modules/lmdb.
  */
 export function makeNoLmdbSite(
   dir: string,
-  options: { lmdb: "link-stub" | "copy-stub" | "absent" },
+  options: { lmdb: "link-stub" | "copy-stub" | "link-real" | "absent" },
 ): string {
   const nodeModules = path.join(dir, "node_modules")
   fs.mkdirSync(nodeModules, { recursive: true })
@@ -62,6 +63,7 @@ export function makeNoLmdbSite(
   const lmdb = path.join(nodeModules, "lmdb")
   if (options.lmdb === "link-stub") link(noLmdbDir, lmdb)
   else if (options.lmdb === "copy-stub") copyStub(lmdb)
+  else if (options.lmdb === "link-real") link(fs.realpathSync(path.join(store, "lmdb")), lmdb)
   return dir
 }
 

@@ -69,12 +69,14 @@ lockfile's lmdb).
   keeps gatsby-core-utils' data in SQLite. npm keeps the stand-in until node_modules and the lockfile
   are deleted: `npm pkg delete overrides.gatsby-core-utils && rm -rf node_modules package-lock.json && npm install`.
   On pnpm 11, keep `lmdb: false` under `allowBuilds`.
-- Runtime level: also set `GOATLY_CORE_UTILS_STORAGE=lmdb` (in the environment or the site's `.env`,
-  the same for every command): gatsby-core-utils then uses lmdb in every thread, as under Gatsby
-  (Node.js only), in `.cache/data/gatsby-core-utils`. Each store starts empty, so switching
-  downloads remote files again.
+- Runtime level (goatly releases after 0.2.0): also set `GOATLY_CORE_UTILS_STORAGE=lmdb` (in the
+  environment or the site's `.env`, the same for every command): gatsby-core-utils then uses lmdb in
+  every thread, as under Gatsby (Node.js only), in `.cache/data/gatsby-core-utils`. Each store starts
+  empty, so switching downloads remote files again.
 
 ## Errors
+
+The messages that start with `GOATLY_CORE_UTILS_STORAGE` come from goatly releases after 0.2.0.
 
 | Message                                                                                                 | Fix                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |

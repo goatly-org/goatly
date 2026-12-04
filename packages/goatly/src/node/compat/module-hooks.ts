@@ -39,14 +39,23 @@ let coreUtilsMode: CoreUtilsStorage = "sqlite"
 let registered = false
 /**
  * Where gatsby-core-utils keeps its data in this process: the mode goatly's hooks were registered
- * with, else `GOATLY_CORE_UTILS_STORAGE` (a process that builds without them – e.g. one forked by
- * the main thread – inherits its environment, with its .env files' variables). An invalid value
- * never gets that far (the main thread stops first): it counts as the default.
+ * with, else `GOATLY_CORE_UTILS_STORAGE` (a thread or process started by the main thread gets the
+ * main thread's mode in it, see coreUtilsStorageEnv). An invalid value never gets that far (the
+ * main thread stops first): it counts as the default.
  */
 export const getCoreUtilsStorage = (): CoreUtilsStorage =>
   registered
     ? coreUtilsMode
     : (parseCoreUtilsStorage(process.env.GOATLY_CORE_UTILS_STORAGE) ?? "sqlite")
+/**
+ * `GOATLY_CORE_UTILS_STORAGE` for the environment of a thread or process this one starts (query
+ * and render workers, the bundler's process): this process's mode, not the variable's value now –
+ * gatsby-config or a plugin may have set it after the hooks were registered, and that thread would
+ * use another store
+ */
+export const coreUtilsStorageEnv = (): { GOATLY_CORE_UTILS_STORAGE: CoreUtilsStorage } => ({
+  GOATLY_CORE_UTILS_STORAGE: getCoreUtilsStorage(),
+})
 /** goatly's SQLite store that replaces gatsby-core-utils' `utils/get-lmdb` */
 export const coreUtilsShimFile = (): string => distFile("node/compat/core-utils-lmdb.js")
 const GET_LMDB_MJS = /[\\/]gatsby-core-utils[\\/]dist[\\/]utils[\\/]get-lmdb\.mjs$/

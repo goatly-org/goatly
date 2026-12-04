@@ -109,10 +109,44 @@ describe("gatsby-core-utils in the SSR bundle", () => {
       })
   })
 
-  it("keeps gatsby-core-utils' require of lmdb in lmdb mode", async () => {
-    const code = fs.readFileSync(await buildBundle(site, "lmdb"), "utf8")
-    expect(code).toMatch(/__require\(["'`]lmdb["'`]\)/)
-    expect(code).not.toContain("requireBuiltin")
+  describe("lmdb mode", () => {
+    let bundle: string
+    beforeAll(async () => {
+      // (lmdb mode needs lmdb: the real one)
+      bundle = await buildBundle(
+        makeNoLmdbSite(path.join(tmp, "site-lmdb"), { lmdb: "link-real" }),
+        "lmdb",
+      )
+    })
+
+    it("keeps gatsby-core-utils' require of lmdb instead of inlining lmdb's JS", () => {
+      const code = fs.readFileSync(bundle, "utf8")
+      expect(code).toMatch(/__require\(["'`][^"'`]*lmdb(?:[\\/]+)dist(?:[\\/]+)index\.cjs["'`]\)/)
+      expect(code).not.toContain("node-gyp-build")
+      expect(code).not.toContain("ordered-binary")
+      expect(code).not.toContain("requireBuiltin")
+    })
+
+    // (from a directory where no gatsby is found: gatsby-core-utils' get-lmdb then requires lmdb
+    // itself, as with goatly installed without the alias; lmdb mode is Node.js only)
+    it("opens lmdb without goatly's hooks, in the main thread and in a worker", () => {
+      const cwd = path.join(tmp, "run-lmdb")
+      fs.mkdirSync(cwd, { recursive: true })
+      const script = path.join(tmp, "run.mjs")
+      fs.writeFileSync(script, RUN_SCRIPT)
+      const child = spawnSync(process.execPath, [script, pathToFileURL(bundle).href], {
+        cwd,
+        encoding: "utf8",
+        env: siteEnv(),
+      })
+      expect(child.status, child.stderr).toBe(0)
+      const result = JSON.parse(child.stdout.trim().split("\n").at(-1)!)
+      expect(result.main).toEqual({ digest: expect.any(String), mutex: "ok" })
+      expect(result.worker).toEqual(result.main)
+      const data = path.join(cwd, ".cache", "data")
+      expect(fs.existsSync(path.join(data, "gatsby-core-utils", "data.mdb"))).toBe(true)
+      expect(fs.existsSync(path.join(data, "gatsby-core-utils.sqlite"))).toBe(false)
+    })
   })
 
   /**
@@ -155,5 +189,32 @@ console.log(JSON.stringify({ before, after }))
     // (an invalid value: the main thread stops before it starts any other process)
     expect(modeIn("true")).toEqual({ before: sqlite, after: sqlite })
     expect(modeIn("lmdb", true)).toEqual({ before: lmdb, after: lmdb })
+  })
+
+  /** the mode it gives the threads and processes it starts, once the variable changed */
+  const ENV_SCRIPT = `const hooks = await import(${JSON.stringify(
+    pathToFileURL(fileURLToPath(new URL("../dist/node/compat/module-hooks.js", import.meta.url)))
+      .href,
+  )})
+hooks.registerGatsbyModuleHooks({ build: true })
+// (e.g. gatsby-config, loaded after the registration)
+process.env.GOATLY_CORE_UTILS_STORAGE = process.argv[2]
+console.log(hooks.coreUtilsStorageEnv().GOATLY_CORE_UTILS_STORAGE)
+`
+
+  it("gives the query workers and the bundler's process its own mode, not a later value", () => {
+    const script = path.join(tmp, "env.mjs")
+    fs.writeFileSync(script, ENV_SCRIPT)
+    const startedWith = (env: string | undefined, later: string) => {
+      const child = spawnSync(process.execPath, [script, later], {
+        cwd: tmp,
+        encoding: "utf8",
+        env: siteEnv({ GOATLY_CORE_UTILS_STORAGE: env }),
+      })
+      expect(child.status, child.stderr).toBe(0)
+      return child.stdout.trim().split("\n").at(-1)
+    }
+    expect(startedWith(undefined, "lmdb")).toBe("sqlite")
+    expect(startedWith("lmdb", "sqlite")).toBe("lmdb")
   })
 })

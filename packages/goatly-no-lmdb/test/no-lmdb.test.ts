@@ -182,7 +182,7 @@ describe("@goatly/no-lmdb", () => {
       expect(fs.readdirSync(installCache)).toEqual([])
     })
 
-    it(`prefers goatly's public entry, and uses the store of goatly 0.1.1 to 0.2.0 on ${runtime}`, () => {
+    it(`prefers goatly's public entry, and falls back to the layout of goatly 0.1.1 to 0.2.0 on ${runtime}`, () => {
       // a goatly with the public entry: it is the one loaded
       const newer = path.join(tmp, `newer-${runtime}`)
       const newGoatly = path.join(newer, "node_modules", "gatsby")
@@ -203,28 +203,27 @@ describe("@goatly/no-lmdb", () => {
         marker: dbPath("x"),
       })
 
-      // goatly 0.1.1 to 0.2.0: no public entry, their dist/node/compat/core-utils-lmdb.js
-      for (const version of ["0.1.1", "0.1.2", "0.2.0"]) {
-        const old = path.join(tmp, `old-${version}-${runtime}`)
-        const oldGoatly = path.join(old, "node_modules", "gatsby")
-        writeJson(path.join(oldGoatly, "package.json"), {
-          name: "goatly",
-          version,
-          type: "module",
-          exports: { "./compat/*": "./dist/compat/*", "./package.json": "./package.json" },
-        })
-        link(path.join(goatlyDir, "dist", "node"), path.join(oldGoatly, "dist", "node"))
-        copyStub(path.join(old, "node_modules", "lmdb"))
-        expect(
-          open(
-            runtime,
-            path.join(old, "node_modules", "lmdb"),
-            old,
-            coreUtilsOptions(`old-${version}-${runtime}`),
-          ),
-          version,
-        ).toEqual(STORED)
-      }
+      // a goatly without the public entry (0.1.1 to 0.2.0): its dist/node/compat/core-utils-lmdb.js
+      // (the version is not read on this path; this links the current dist/node, not a release's:
+      // the published 0.1.1, 0.1.2 and 0.2.0 files were checked by hand, the tests stay offline)
+      const old = path.join(tmp, `old-${runtime}`)
+      const oldGoatly = path.join(old, "node_modules", "gatsby")
+      writeJson(path.join(oldGoatly, "package.json"), {
+        name: "goatly",
+        version: "0.2.0",
+        type: "module",
+        exports: { "./compat/*": "./dist/compat/*", "./package.json": "./package.json" },
+      })
+      link(path.join(goatlyDir, "dist", "node"), path.join(oldGoatly, "dist", "node"))
+      copyStub(path.join(old, "node_modules", "lmdb"))
+      expect(
+        open(
+          runtime,
+          path.join(old, "node_modules", "lmdb"),
+          old,
+          coreUtilsOptions(`old-${runtime}`),
+        ),
+      ).toEqual(STORED)
     })
 
     it(`says what is wrong on ${runtime}`, () => {

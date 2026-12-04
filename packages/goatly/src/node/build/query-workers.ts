@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks"
 import { Worker } from "node:worker_threads"
 import fs from "node:fs"
 import { REPORTER_BRIDGE_ENV, reporter } from "../reporter"
+import { coreUtilsStorageEnv } from "../compat/module-hooks"
 import { createJobV2, isReportedJobError } from "../actions/jobs"
 import { createMemorySampler } from "../utils/memory-signals"
 import {
@@ -474,7 +475,12 @@ export function createQueryWorkers(
         control,
         __goatlyQueryWorker: true,
       } satisfies QueryWorkerData,
-      env: { ...process.env, ...REPORTER_BRIDGE_ENV, NODE_ENV: "production" },
+      env: {
+        ...process.env,
+        ...REPORTER_BRIDGE_ENV,
+        ...coreUtilsStorageEnv(),
+        NODE_ENV: "production",
+      },
       // (worker threads get V8's default limit otherwise – see planWorkerHeap; Bun has none)
       ...workerResourceLimits(heap, limitMb),
     })
