@@ -288,10 +288,18 @@ async function main(data: QueryWorkerData) {
     const heapLimitMb = () => (limitMb ??= v8.getHeapStatistics().heap_size_limit / 1048576)
     let slimFor = budget() ?? heapLimitMb()
     setSlimNodesHeap(slimFor)
+    /**
+     * the most the heap was (MB) since this worker last gave memory back to the OS (a release of
+     * its caches ends with a memory-reducing collection): V8 keeps the pages of a heap that
+     * shrinks, so this is what the heap took from the machine
+     */
+    let peakMb = 0
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
       if (!control) return
-      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
+      const used = Math.round(heapUsedMb())
+      Atomics.store(control, WorkerControl.HEAP, used)
+      if (used > peakMb) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -378,7 +386,10 @@ async function main(data: QueryWorkerData) {
     let collectedMb: number | undefined
     const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
       work.collected(start, ms)
-      if (major) collectedMb = heapUsedMb()
+      if (!major) return
+      collectedMb = heapUsedMb()
+      // (an upper bound of the live heap, for the adaptive pool – at no cost)
+      if (control) Atomics.store(control, WorkerControl.LIVE, Math.round(collectedMb))
     })
     /**
      * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
@@ -423,11 +434,21 @@ async function main(data: QueryWorkerData) {
       const forSlim = budget() ?? heapLimitMb()
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
+      const releases = guard.releases
       guard.afterBatch()
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
-      // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
-      if (control && guard.checks !== checks)
-        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+      if (control) {
+        const used = Math.round(heapUsedMb())
+        // (the live heap, right after a check: an upper bound of what the worker needs)
+        if (guard.checks !== checks) Atomics.store(control, WorkerControl.LIVE, used)
+        // (the caches were dropped and the memory went back to the OS: what the heap takes from
+        // the machine starts here again)
+        if (guard.releases !== releases) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
+        // what the heap has to hold, as the releases told – without the results held for
+        // rendering, which come and go
+        const need = guard.need * (now ?? 0) - bufferedBytes / 1048576
+        if (need > 0) Atomics.store(control, WorkerControl.NEED, Math.max(1, Math.round(need)))
+      }
       publish()
     }
 

@@ -22,7 +22,7 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     expect(readWorkerNeed(dir)).toBe(383)
   })
 
-  it("ignores a broken file and keeps a value within the least budget and 4 GB", () => {
+  it("ignores a broken file and trusts no value above 4 GB", () => {
     const dir = tmp()
     const file = path.join(dir, WORKER_NEED_FILE)
     fs.writeFileSync(file, "{")
@@ -32,7 +32,7 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     fs.writeFileSync(file, JSON.stringify({ needMb: 0 }))
     expect(readWorkerNeed(dir)).toBeUndefined()
     fs.writeFileSync(file, JSON.stringify({ needMb: 100 }))
-    expect(readWorkerNeed(dir)).toBe(256)
+    expect(readWorkerNeed(dir)).toBe(100)
     fs.writeFileSync(file, JSON.stringify({ needMb: 99999 }))
     expect(readWorkerNeed(dir)).toBe(4096)
   })

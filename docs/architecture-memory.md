@@ -17,18 +17,19 @@ runs out of memory, and what is different on Bun. The measurements these numbers
 
 ## The adaptive worker pool
 
-Every 250 ms the main thread samples the free memory and adjusts the query workers, cheapest
-first (details under [Node](#node)):
+Every 250 ms the main thread samples the free memory and what its query workers hold, and decides
+anew how much memory they may use and how many of them run (details under [Node](#node)). Nothing
+in it is tuned to a size of machine or site: what it needs to know, it measures.
 
 ```mermaid
 flowchart TD
-  T["every 250 ms: sample the free memory"] --> A{"what changed?"}
-  A -- "free for 2 s, nothing pushes back,<br/>enough pages left" --> G["start one more worker<br/>(up to the configured number)"]
-  A -- "less memory the build may use" --> B["lower each worker's budget<br/>(after its current batch)"]
-  A -- "memory gets low" --> C["budgets = the workers' heaps<br/>(they drop the caches they can do without)"]
-  A -- "too low for them" --> D["workers retire: render what they hold,<br/>save their caches and stop"]
-  A -- "memory runs out faster than that" --> E["stop the largest worker at once,<br/>build its pages again"]
-  A -- "the system stalls for memory<br/>(PSI 20% / macOS critical)" --> F["one worker retires every 5 s"]
+  T["every 250 ms: sample the free memory"] --> P["the pool: free memory<br/>+ what the workers' heaps hold<br/>− what is left free"]
+  P --> B["budgets: the pool in equal shares,<br/>no worker below what it needs<br/>(caches give way first)"]
+  P -- "seats for more workers stayed free,<br/>and enough pages are left" --> G["start them, several at once<br/>(up to the configured number)"]
+  P -- "one more would fit<br/>if caches gave way" --> H["a worker drops its caches<br/>and tells what it needs"]
+  P -- "what the workers need<br/>doesn't fit" --> D["workers retire: render what they hold,<br/>save their caches and stop"]
+  P -- "memory would run out<br/>before that helps" --> E["stop as many workers as it takes,<br/>largest first; build their pages again"]
+  P -- "the system stalls for memory<br/>(PSI / macOS memory pressure)" --> F["the pool shrinks by the share<br/>of the time stalled"]
 ```
 
 ## When a worker runs out of memory
@@ -48,24 +49,53 @@ flowchart LR
   memory. `GOATLY_HEAP_LIMIT=<MB>` sets it, `off` keeps Node's default.
 - Query workers follow the memory that is free now, also while other processes on the machine take
   or give back memory during the build (an adaptive pool, on Node and Bun). Every 250 ms the main
-  thread samples the free memory and adjusts, cheapest first:
-  - each worker's budget, an equal share of what the build may use: a worker measures its heap
-    against it (it drops its caches, sizes its batches and buffers results by it), and a lower
-    budget takes effect after the worker's current batch, without a message;
-  - when memory gets low, the workers' budgets are set to their heaps: they drop their caches –
-    unless a worker dropped them before and had to build them again (it needs them, see
-    [Garbage collection in query workers](#garbage-collection-in-query-workers): what helps then
-    is the next step);
-  - when it stays too low for them, workers retire: they render what they hold, save their caches
-    and stop;
-  - when memory runs out faster than that (another process takes gigabytes within seconds), the
-    largest worker is stopped at once and its pages are built again (that is no try of theirs);
-  - when the system slows down for memory (Linux: tasks stalled for it 20% of the time, PSI; macOS:
-    memory pressure critical), one worker retires every 5 s;
-  - when memory stayed free for 2 s, nothing pushes back and enough pages are left, one more worker
-    starts, up to the configured number (`renderWorkers`, `GOATLY_RENDER_WORKERS`, or the
-    CPUs − 1, at most 16). A worker stopped soon after it started makes the next one wait longer
-    (20 s up to 5 min).
+  thread samples the free memory and decides:
+  - **The pool** – what the workers' heaps may hold together – is the free memory plus what their
+    heaps took from the machine already, less what is left free. What a heap took is the most it
+    held since it last dropped its caches: V8 keeps the pages of a heap that shrank until a
+    collection that reduces memory.
+  - **What is left free** is a floor the build never takes, 4 × √memory (in MB: 128 MB of 1 GB,
+    256 MB of 4 GB, 512 MB of 16 GB, 1 GB of 64 GB; `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and
+    a margin for what other processes take before the workers can answer: the most they were seen
+    to take within that time (about 2 s: a lower budget takes effect at a worker's next heap
+    check, a retirement after a moment), halved every 10 s. A machine that was not watched yet
+    gets a margin as large as the floor, which fades the same way. The margin is never more than
+    half of what the workers could have.
+  - **Budgets** are the pool in equal shares (steps of 64 MB, at least 128 MB), set at once in
+    both directions. A worker measures its heap against its budget (it drops its caches, sizes its
+    batches and buffers results by it); a lower budget takes effect after the worker's current
+    batch, without a message. No worker gets less than it needs: 1.25 × what its heap held after
+    it dropped its caches, which the worker tells (see
+    [Garbage collection in query workers](#garbage-collection-in-query-workers)), plus the results
+    it keeps for rendering. A worker that never had to drop its caches may need as little as the
+    least budget: caches give way before workers do.
+  - **More workers** start when their seats stayed free: a seat is 1.25 × the largest need a
+    worker told (before one did: the largest live heap of the workers that built pages for a
+    moment – a worker that only loaded the site tells nothing yet) – at least 128 MB – plus what a
+    worker takes beside its heap, which is measured as workers are added (64 MB before). When the
+    pool had room for seats beside what the running workers need for twice the time a worker
+    takes to start (measured; at least 1 s), and the pages left take longer to build than the
+    workers take to start, they start, several at once, up to the configured number
+    (`renderWorkers`, `GOATLY_RENDER_WORKERS`, or the CPUs − 1, at most 16).
+    The budgets leave the seats out first – caches are dropped for them –, and the workers start
+    once that memory is free. When no seat fits and only caches may be in the way, the worker with
+    the largest heap whose need is not known is asked to drop them (once), and tells what it needs.
+  - **Workers retire** when what they need no longer fits – beside the floor and what other
+    processes were seen to take – for a moment: as many as it takes render what they hold, save
+    their caches and stop. A worker that had to go soon after it started makes the next start wait
+    twice as long (up to 64 times; half as long again after a start that lasted).
+  - **When memory runs out faster than that** (another process takes gigabytes within seconds: the
+    free memory, less what was taken and what the build grew by within the last reaction time,
+    would fall below the floor), as many workers as it takes are stopped at once – those that
+    retire anyway, then the largest – and their pages are built again (that is no try of theirs);
+    the last worker that builds pages only when less than half the floor is free.
+  - **When the system keeps slowing down for memory** (Linux: tasks stalled for memory, PSI, for
+    more than 0.7 s of the last 10 s; macOS: memory pressure, warn counts as stalled 10% of the
+    time, critical as 50%), the pool is capped at what the workers hold, and every second the cap
+    shrinks by the share of that second that was stalled: budgets go down, and workers retire
+    once half a worker no longer fits. Without stalls the cap doubles every 10 s (stalled 7% of
+    the time, the two cancel out) until it is out of the way. Stalls that pass change nothing: a
+    container at its limit stalls for a moment whenever the kernel has to drop file cache.
 
   The CPUs are those the process may run on, on Linux at most the CPU quota of its cgroups,
   rounded down (`docker run --cpus=2`, a Kubernetes CPU limit: 2 CPUs, however many cores the host
@@ -89,38 +119,35 @@ flowchart LR
   memory at its start: one worker next to the main thread was 22% slower than the main thread
   alone.
 
-  The build starts as many workers as fit, at least one. What a worker needs depends on the site
-  (its heap holds the nodes and caches its page queries read): the build keeps 1.25 × the highest
-  live heap of a worker (at least 256 MB) in `.cache/worker-need.json`, and the next build plans
+  The build starts as many workers as have a seat in the free memory, at least one. What a worker
+  needs depends on the site (its heap holds the nodes and caches its page queries read): the build
+  keeps the largest need of its workers in `.cache/worker-need.json`, and the next build plans
   with that – 512 MB when there is none yet (a custom store that is not shared between threads:
-  about 1.25 × the main thread's heap plus 256 MB). Within a build the workers' reports only raise
-  it, to 1.25 × a worker's live heap. One more worker starts during the run once at least 3 s of
-  work is left (a start takes about a second).
-  It keeps a reserve free (3% of the memory, 0.5–1.5 GB, more after fast drops;
-  `GOATLY_MEMORY_RESERVE_MB=<MB>` sets it), and aims to leave twice that free. The free
-  memory understates what the build can get: an OS frees more only once a process asks for it (it
-  compresses or swaps out idle memory, other programs drop caches). So while the build could use
-  more memory – one more worker doesn't fit, or the workers' heaps fill their budgets – and nothing
-  pushes back, it leaves 64 MB less free every second, down to 1.25 × the reserve; memory the OS
-  frees then makes room for more workers. Memory pressure (Linux PSI: stalled 5% of the time;
-  macOS: warn or critical) or other processes taking memory hands back half of what was taken every
-  second, and while the system keeps slowing down the build leaves more free, up to 3 × the
-  reserve. Afterwards it waits 20 s, and goes only half as deep as before (a step deeper again for
-  every 30 s without trouble). The free memory is measured like the kernel does: on Linux the least
-  of `MemAvailable` and every cgroup level's limit minus its usage, with clean file cache (e.g. the
-  HTML the build writes) counted as free; on macOS like Activity Monitor (its memory pressure level
-  every second, too). Only other processes change what the build may use – its own growth doesn't.
+  about 1.25 × the main thread's heap plus 256 MB). A first build, which doesn't know, starts fewer
+  workers than fit and adds the others within seconds, once the first ones told what they need
+  (the 30,000 pages of the [GraphQL benchmark site](benchmarks.md#data-from-a-graphql-api) in a
+  2 GB container: 1 worker at the start, 3 after 1.3 s).
+  The free memory understates what the build can get: an OS frees more only once a process asks
+  for it (it compresses or swaps out idle memory, other programs drop caches). On a quiet machine
+  the margin fades and the workers take the memory down to the floor; what the OS frees then is
+  free memory like any other, and makes room for larger budgets and more workers. The free memory
+  is measured like the kernel does: on Linux the least of `MemAvailable` and every cgroup level's
+  limit minus its usage, with clean file cache (e.g. the HTML the build writes) counted as free;
+  on macOS like Activity Monitor (its memory pressure level every second, too). What the workers'
+  heaps hold doesn't change the pool – what other processes and the rest of the build take does.
   `--verbose` logs every change.
   `GOATLY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
   HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
   as they were at the start, and `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
 
-  The 50k-post [large profile](benchmarks.md#bigger-pages-the-large-profile) with 5 workers in a 6 GB cgroup, while another process took
-  3.5 GB at 1 GB/s for 25 s: the fixed pool (`GOATLY_WORKERS=5`) ran the cgroup out of memory (the kernel killed the
-  build on Node, the other process on Bun); the adaptive pool built every page (5 → 1 workers, 2
-  of them stopped, 1.5 GB peak on Node, 1.8 GB on Bun). With 3.5 GB taken at the start and given
-  back after 30 s it started 1 worker and grew to 5 (Bun: 3). On a quiet machine both are the same
-  (40.8 s and 44.6 s of page queries, 2.3 GB peak).
+  Measured in containers ([Little memory: the adaptive pool](benchmarks.md#little-memory-the-adaptive-pool)):
+  the 30,000 pages of the GraphQL benchmark site build with 3 workers in 1 GB (budgets of 128 MB
+  each), and in 3 GB of which another process takes 1.2 GB during the build. The
+  [large profile](benchmarks.md#heavy-pages-the-large-profile) of that site doubles the build's
+  memory within its last seconds: in 2–3 GB the pool stops one or two of its three workers there
+  – once, with 82 MB free, all three, and the main thread built the last 73 pages. While another
+  process held 1.5 GB of a 4 GB container, its three workers kept building with budgets of 192 MB
+  instead of 832 MB. The kernel killed nothing in any of these builds, on Node and on Bun.
 
 - Worker threads (query workers and render workers) get an equal share of the free memory among
   them and the main thread as their heap limit, never less than Node's default (half the memory,
@@ -309,8 +336,8 @@ fills:
     (90% of it) dropped what the queries need: they built it again. From then on the caches stay
     until the heap is 15% above what it came back to, and the next release waits twice as long
     (16, 32, 64 batches; 8 again after a release that lasted 64 batches). The worker then stays
-    above its budget – up to 70% of its heap limit. The adaptive pool sees its heap, and gives it a
-    larger budget or retires a worker; in a fixed pool (`GOATLY_WORKERS`), where nothing does,
+    above its budget – up to 70% of its heap limit. It tells the adaptive pool what it needs, which
+    gives it a budget for that or retires a worker; in a fixed pool (`GOATLY_WORKERS`), where nothing does,
     a worker keeps such caches up to 125% of its budget. Before, a worker whose data filled
     70–100% of its budget dropped and rebuilt its caches every 8 batches.
   - _Forced collections are bounded._ The heap in use includes garbage, and only a collection
@@ -396,7 +423,7 @@ worker threads):
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `GOATLY_HEAP_LIMIT=<MB>` (`off`)              | the main thread's heap limit (and the workers', as in plain Node)                                              |
 | `GOATLY_WORKER_HEAP_MB=<MB>`                  | the workers' heap limit (Node) or budget (Bun) alone                                                           |
-| `GOATLY_MEMORY_RESERVE_MB=<MB>`               | the memory the adaptive pool keeps free                                                                        |
+| `GOATLY_MEMORY_RESERVE_MB=<MB>`               | the memory the adaptive pool never takes (default: 4 × √memory, see [Node](#node))                             |
 | `GOATLY_WORKERS=<n>`                          | a fixed number of workers instead of the adaptive pool                                                         |
 | `renderWorkers`, `GOATLY_RENDER_WORKERS`      | the most workers the adaptive pool starts (default: CPUs − 1; 2 CPUs: 2 from 8,000 pages on); `1`: main thread |
 | `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`        | the CPUs that default counts: a number, `logical_cores` or `physical_cores`                                    |

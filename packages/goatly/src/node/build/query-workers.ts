@@ -7,7 +7,6 @@ import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
   createMemoryGovernor,
-  MIN_BUDGET,
   WorkerControl,
   type GovernorInput,
   type GovernorSample,
@@ -287,14 +286,15 @@ export const WORKER_NEED_FILE = "worker-need.json"
 const MAX_LEARNED_NEED_MB = 4096
 
 /**
- * What the site's query workers needed in the last build (MB, see the governor's learnedNeedMb):
- * the prior of this build's planning. Undefined when there is no (valid) measurement.
+ * What the heap of the site's query workers had to hold in the last build (MB, see the governor's
+ * learnedNeedMb): the prior of this build's planning. Undefined when there is no (valid)
+ * measurement.
  */
 export function readWorkerNeed(cacheDir: string): number | undefined {
   try {
     const { needMb } = JSON.parse(fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"))
     if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
-    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(MIN_BUDGET, needMb)))
+    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(1, needMb)))
   } catch {
     return undefined
   }
@@ -363,7 +363,7 @@ export function createAdaptivePool(
     initialCount,
     /** the count to start a later run with (the memory free now) */
     countNow: () =>
-      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
+      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 })))),
     startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
     close: () => {
       sampler.close()
@@ -838,7 +838,7 @@ export function createQueryWorkers(
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
           const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) : 0
-          // (its heap after its last heap check)
+          // (its heap after the last collection of its old generation)
           const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
           const unit = s.unit
           return {
@@ -846,7 +846,10 @@ export function createQueryWorkers(
             starting: !s.ready,
             retiring: !!s.retiring,
             heapMb,
-            liveMb: checkedMb || heapMb,
+            // (a collection since the heap was published: the heap in use is the newer number)
+            liveMb: checkedMb ? Math.min(checkedMb, heapMb || checkedMb) : heapMb,
+            paidMb: s.ctl ? Atomics.load(s.ctl, WorkerControl.PEAK) : heapMb,
+            needMb: s.ctl ? Atomics.load(s.ctl, WorkerControl.NEED) : 0,
             bufferedMb: s.bufferedBytes / MB,
             budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
             capMb: adaptive!.capMb(s.limitMb),
@@ -863,7 +866,6 @@ export function createQueryWorkers(
         const governorInput = (now: number, sample: GovernorSample): GovernorInput => ({
           t: now,
           sample,
-          bundlesReady: !!job,
           pending: pending(),
           queriedPerSec: queriedPerSec(now),
           workers: live().map(view),
@@ -911,12 +913,11 @@ export function createQueryWorkers(
             const s = byId.get(id)
             if (s) setBudget(s, budget)
           }
-          if (d.shed) {
-            const victim = byId.get(d.shed.id)
-            if (victim) {
-              const failure = shed(victim, d.shed.own, sample)
-              if (failure) return fail(failure)
-            }
+          for (const { id, own } of d.shed) {
+            const victim = byId.get(id)
+            if (!victim || victim.dead) continue
+            const failure = shed(victim, own, sample)
+            if (failure) return fail(failure)
           }
           for (const id of d.retire) {
             const s = byId.get(id)
@@ -935,7 +936,7 @@ export function createQueryWorkers(
             if (s && !s.dead && s.ready && !s.unit && !s.finished)
               post(s, "query", [], { type: "query", id: messageId++, items: [] })
           }
-          if (d.spawn) {
+          for (let k = 0; k < d.spawn; k++) {
             // (the rung of the pages that wait for a retry, one worker at the highest at a time)
             let rung = 0
             for (let level = requeue.length - 1; level > 0; level--)
@@ -947,17 +948,7 @@ export function createQueryWorkers(
             const used = new Set(live().map((o) => o.id))
             let id = 0
             while (used.has(id)) id++
-            const n = live().filter((o) => !o.retiring).length + 1
-            const added = spawn(
-              id,
-              rung,
-              adaptive.governor.initialBudget(
-                sample,
-                n,
-                adaptive.capMb(workerLimitMb(heap, rung)),
-                !!job,
-              ),
-            )
+            const added = spawn(id, rung, d.spawnBudgetMb)
             added.added = true
             stats.added++
           }
@@ -970,7 +961,7 @@ export function createQueryWorkers(
               .filter((o) => !o.retiring)
               .map((o) => o.budgetMb ?? 0)
             reporter.verbose(
-              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, leaving ${mb(state.freeTargetMb)}, ${d.note}${
+              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, leaving ${mb(state.freeTargetMb)}, a worker needs ${mb(state.needMb)}, ${d.note}${
                 budgets.length ? `; budgets ${mb(Math.min(...budgets))}` : ""
               })`,
             )
@@ -990,10 +981,21 @@ export function createQueryWorkers(
               d.zone,
               queriedTotal,
               live()
-                .map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`)
+                .map((o) => {
+                  const w = view(o)
+                  return `${o.id}:${o.budgetMb}:${w.heapMb}:${w.paidMb}:${w.needMb}${o.retiring ? "r" : ""}`
+                })
                 .join(" "),
               Math.round(state.freeTargetMb),
               d.note,
+              // (what the governor measured: the margin, what pressure took back, the forecast, a
+              // worker's overhead and seat, the patience)
+              Math.round(state.marginMb),
+              Math.round(state.pressureMb),
+              Math.round(state.forecastMb),
+              Math.round(state.overheadMb),
+              Math.round(state.seatMb),
+              state.patienceS.toFixed(1),
             ]
             try {
               fs.appendFileSync(adaptive.traceFile, `${row.join(",")}\n`)
