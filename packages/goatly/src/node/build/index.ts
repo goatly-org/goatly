@@ -502,9 +502,11 @@ async function runBuild(
       ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
+  // (the adaptive pool tells how many when they start: the main thread's garbage is collected then)
   if (wantParallel)
-    reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
-  if (adaptive) reporter.verbose(adaptive.startText)
+    reporter.verbose(
+      `query workers: ${adaptive ? "" : `${workerPlan.count}, `}${heapText(workerPlan.heap)}`,
+    )
   if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
@@ -656,8 +658,15 @@ async function runBuild(
       let startedWorkers = 0
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-        // (a later run: as many as the memory free now allows – at least one)
-        const count = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
+        // (as many as fit into the memory that is free now – the main thread's garbage is
+        // collected –, at least one; 2 CPUs: both, as the build decided, on its first run)
+        const planned = adaptive?.startPlan(allOrNone && !startedWorkers ? workerPlan.count : 1)
+        const count = planned?.count ?? workerPlan.count
+        if (planned) {
+          reporter.verbose(planned.text)
+          workersNow = count
+          progress.setStatus(liveStatus())
+        }
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
         try {

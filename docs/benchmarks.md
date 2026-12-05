@@ -363,12 +363,12 @@ any of them (the cgroup's `oom_kill` stayed 0).
 
 | Whole build                                                            |               Before |                After |
 | ---------------------------------------------------------------------- | -------------------: | -------------------: |
-| 30,000 pages, 1 GB (5 builds each)                                     |    30–41 s, 1 worker | 27–30 s, 1–3 workers |
+| 30,000 pages, 1 GB (5 builds each)                                     |    30–41 s, 1 worker | 24–30 s, 1–3 workers |
 | 30,000 pages, 2 GB (3 builds each)                                     |    39–42 s, 1 worker | 24–31 s, 1–3 workers |
 | 30,000 pages, 3 GB; another process takes 1.2 GB after 6 s             |     31.2 s, 1 worker |    19.2 s, 3 workers |
 | 30,000 pages, 2 GB, Bun 1.4.4                                          |                      |  23.2 s, 1–3 workers |
-| Large profile (19,933 pages), 2 GB (3 builds each)                     |    80–85 s, 1 worker | 54–60 s, 1–3 workers |
-| Large profile, 3 GB (2 builds each)                                    | 53–59 s, 1–2 workers | 51–54 s, 1–3 workers |
+| Large profile (19,933 pages), 2 GB (3 builds each)                     |    80–85 s, 1 worker | 55–60 s, 1–3 workers |
+| Large profile, 3 GB (3 builds each)                                    | 53–59 s, 1–2 workers | 45–53 s, 1–3 workers |
 | Large profile, 4 GB; another process takes 1.5 GB after 25 s, for 30 s |  71.6 s, 1–3 workers |  59.3 s, 1–3 workers |
 | Large profile, no limit                                                |    46.4 s, 3 workers |    47.7 s, 3 workers |
 | Large profile, 3 GB, Bun 1.4.4                                         |                      |  48.6 s, 1–3 workers |
@@ -378,7 +378,10 @@ any of them (the cgroup's `oom_kill` stayed 0).
 - **Before**, a container of 1–2 GB stayed with the one worker its build started with. **Now** a
   worker tells what its heap has to hold without its caches, and a new worker's seat is that plus
   what a worker was measured to take beside its heap: the first build of the 30,000 pages in 1 GB
-  starts one worker and adds two after 1.3 s, with budgets of 128 MB each.
+  starts one worker and adds two after 1.5 s, with budgets of 128 MB each.
+- **The workers a build starts with** are those whose seats fit when they start – after the main
+  thread collected the garbage of sourcing (the large profile: 1.1 GB in use before, 0.2 GB
+  after), so in 3 GB all three start at once.
 - **A first build doesn't know what a worker needs** and plans with 512 MB, so it starts fewer
   workers than fit; a later build starts with what the last one learned (`.cache/worker-need.json`:
   170–190 MB for the 30,000 pages, about 120 MB for the Markdown site, 380–470 MB for the large
@@ -390,8 +393,8 @@ any of them (the cgroup's `oom_kill` stayed 0).
 - **The heavy pages at the end** of the large profile take memory faster than budgets answer
   (the build's own memory grows by 100–300 MB per second, mostly beside the workers' heaps): there
   the pool stops workers at once, and their pages are built again – one or two of three in 2–3 GB.
-  In one of the three builds in 2 GB it stopped all three (82 MB were free), and the main thread
-  built the last 73 pages.
+  In two of five builds in 2 GB it stopped all three (less than 90 MB were free), and the main
+  thread built the last 63 and 73 pages.
 - Without a limit the pool starts 3 workers and changes nothing, before as after.
 - A warm build that only renders (a template changed) doesn't use the adaptive pool: its render
   workers are planned once, from the memory that is free when it starts (the 30,000 pages: the

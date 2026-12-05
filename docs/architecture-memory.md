@@ -119,14 +119,15 @@ flowchart LR
   memory at its start: one worker next to the main thread was 22% slower than the main thread
   alone.
 
-  The build starts as many workers as have a seat in the free memory, at least one. What a worker
+  The build starts as many workers as have a seat in the free memory, at least one (the memory
+  that is free when they start: the main thread has collected the garbage of sourcing). What a worker
   needs depends on the site (its heap holds the nodes and caches its page queries read): the build
   keeps the largest need of its workers in `.cache/worker-need.json`, and the next build plans
   with that – 512 MB when there is none yet (a custom store that is not shared between threads:
   about 1.25 × the main thread's heap plus 256 MB). A first build, which doesn't know, starts fewer
   workers than fit and adds the others within seconds, once the first ones told what they need
   (the 30,000 pages of the [GraphQL benchmark site](benchmarks.md#data-from-a-graphql-api) in a
-  2 GB container: 1 worker at the start, 3 after 1.3 s).
+  1 GB container: 1 worker at the start, 3 after 1.5 s).
   The free memory understates what the build can get: an OS frees more only once a process asks
   for it (it compresses or swaps out idle memory, other programs drop caches). On a quiet machine
   the margin fades and the workers take the memory down to the floor; what the OS frees then is
@@ -145,7 +146,7 @@ flowchart LR
   each), and in 3 GB of which another process takes 1.2 GB during the build. The
   [large profile](benchmarks.md#heavy-pages-the-large-profile) of that site doubles the build's
   memory within its last seconds: in 2–3 GB the pool stops one or two of its three workers there
-  – once, with 82 MB free, all three, and the main thread built the last 73 pages. While another
+  – in two of five builds in 2 GB all three, and the main thread built the last 63 and 73 pages. While another
   process held 1.5 GB of a 4 GB container, its three workers kept building with budgets of 192 MB
   instead of 832 MB. The kernel killed nothing in any of these builds, on Node and on Bun.
 

@@ -344,12 +344,21 @@ export function createAdaptivePool(
         : (heap.limitMb ?? 4096)
       : Math.floor(0.9 * (limitMb ?? 4096))
   const sample = (progress: { queried: number }) => sampler.sample(progress)
-  const first = sample({ queried: 0 })
-  // (at least one: with little memory a worker that renders as it goes, on a small budget, needs
-  // less than the main thread, which holds every result until it renders – and more workers can
-  // start once memory frees up; when even that one has to stop, the main thread builds the rest a
-  // render batch at a time)
-  const initialCount = Math.max(1, Math.min(maxWorkers, governor.initialCount(first)))
+  /**
+   * How many workers a run starts with – those whose seats fit into the memory that is free now,
+   * `atLeast` or more – and how to say so. At least one: with little memory a worker that renders
+   * as it goes, on a small budget, needs less than the main thread, which holds every result until
+   * it renders – and more workers can start once memory frees up; when even that one has to stop,
+   * the main thread builds the rest a render batch at a time
+   */
+  const startPlan = (atLeast = 1) => {
+    const now = sample({ queried: 0 })
+    const count = Math.max(atLeast, 1, Math.min(maxWorkers, governor.initialCount(now)))
+    return {
+      count,
+      text: `query workers follow the free memory: ${count} of at most ${maxWorkers} to start (${formatMb(now.availMb)} free of ${formatMb(now.limitMb)}, this build uses ${formatMb(now.ownMb)})${count < maxWorkers ? " – more start when memory frees up" : ""}`,
+    }
+  }
   const pool: AdaptivePool = {
     governor,
     sample,
@@ -360,11 +369,9 @@ export function createAdaptivePool(
   }
   return {
     pool,
-    initialCount,
-    /** the count to start a later run with (the memory free now) */
-    countNow: () =>
-      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 })))),
-    startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
+    /** the workers that fit now, before the build decided how to run its queries */
+    initialCount: startPlan().count,
+    startPlan,
     close: () => {
       sampler.close()
       // (what the workers needed: the next build's prior – only when they reported)
