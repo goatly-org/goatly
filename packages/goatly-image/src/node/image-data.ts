@@ -8,9 +8,9 @@ import {
   type ScheduleMode,
 } from "./processing"
 import { calculateImageSizes, getSizes, getSrcSet, type Layout } from "./sizes"
+import { DEFAULT_BREAKPOINTS } from "../runtime/image-utils"
 
 const DEFAULT_BLURRED_IMAGE_WIDTH = 20
-const DEFAULT_BREAKPOINTS = [750, 1080, 1366, 1920]
 
 /** gatsbyImageData's arguments (and StaticImage's props) */
 export interface ImageDataArgs {
@@ -66,11 +66,14 @@ function normalizeFormat(format: string): string {
   return format === `jpeg` ? `jpg` : format
 }
 
-/** the jpgOptions… of a format, as transform arguments */
-function formatOptions(
-  format: string | undefined,
-  args: ImageDataArgs,
-): Partial<TransformArgs> | undefined {
+/** the jpgOptions… of a format, as transform arguments (those set) */
+function formatOptions(format: string | undefined, args: ImageDataArgs): Partial<TransformArgs> {
+  return Object.fromEntries(
+    Object.entries(formatArgs(format, args) ?? {}).filter(([, v]) => v !== undefined),
+  )
+}
+
+function formatArgs(format: string | undefined, args: ImageDataArgs) {
   switch (format) {
     case `jpg`:
       return (
@@ -219,18 +222,16 @@ export async function generateImageDataWithJobs({
     cropFocus,
     background: backgroundColor,
   }
-  const transformsFor = (format: string, formatArgs?: Partial<TransformArgs>) =>
+  const transformsFor = (format: string, formatArgs: Partial<TransformArgs>) =>
     imageSizes.sizes.map((outputWidth) => {
       const width = Math.round(outputWidth)
-      const transform = createTransformObject({
+      return createTransformObject({
         ...sharedOptions,
-        ...Object.fromEntries(Object.entries(formatArgs ?? {}).filter(([, v]) => v !== undefined)),
+        ...formatArgs,
         width,
         height: Math.round(width / imageSizes.aspectRatio),
         toFormat: format,
       })
-      if (pathPrefix) transform.pathPrefix = pathPrefix
-      return transform
     })
   const queue = (transforms: TransformArgs[]) => {
     const { images, finished: written } = queueImages(file, metadata, transforms, {
@@ -278,7 +279,7 @@ export async function generateImageDataWithJobs({
       file,
       {
         ...sharedOptions,
-        ...Object.fromEntries(Object.entries(options ?? {}).filter(([, v]) => v !== undefined)),
+        ...options,
         toFormatBase64: args.blurredOptions?.toFormat,
         width: placeholderWidth,
         height: Math.max(1, Math.round(placeholderWidth / imageSizes.aspectRatio)),

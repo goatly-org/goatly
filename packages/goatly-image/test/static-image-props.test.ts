@@ -1,14 +1,14 @@
 import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
-import { findStaticImages } from "../src/node/static-image/evaluate"
+import { findStaticImages, normalizeProps } from "../src/node/static-image/evaluate"
 
-// the parser the plugin uses: oxc's, as compiled into Vite's rolldown
-const { parseSync } = createRequire(createRequire(import.meta.url).resolve("vite/package.json"))(
-  "rolldown/utils",
-) as { parseSync: (file: string, code: string, options: object) => { program: any } }
+// the plugin's parser (its plugin context's `parse`): oxc's, as compiled into Vite's rolldown
+const { parseAst } = createRequire(createRequire(import.meta.url).resolve("vite/package.json"))(
+  "rolldown/parseAst",
+) as { parseAst: (code: string, options: object) => any }
 
 const find = (code: string, lang = "tsx") =>
-  findStaticImages(parseSync(`page.${lang}`, code, { lang, sourceType: "module" }).program)
+  findStaticImages(parseAst(code, { lang, sourceType: "module" }))
 
 describe("StaticImage props (evaluated at build time, as gatsby-plugin-image's Babel plugin does)", () => {
   it("evaluates literals, templates, arrays, objects, arithmetic and const bindings", () => {
@@ -86,5 +86,24 @@ describe("StaticImage props (evaluated at build time, as gatsby-plugin-image's B
 export default () => <StaticImage src="a.jpg" alt="" />`
     const [image] = find(code)
     expect(code.slice(0, image!.insertAt).endsWith("<StaticImage")).toBe(true)
+  })
+
+  it("normalizes layout and placeholder to camelCase, keeping values already in it", () => {
+    const props = (layout: string, placeholder: string) =>
+      normalizeProps({ layout, placeholder, formats: ["AUTO", "WebP"] })
+    expect(props("FULL_WIDTH", "DOMINANT_COLOR")).toEqual({
+      layout: "fullWidth",
+      placeholder: "dominantColor",
+      formats: ["auto", "webp"],
+    })
+    expect(props("fullWidth", "dominantColor")).toMatchObject({
+      layout: "fullWidth",
+      placeholder: "dominantColor",
+    })
+    expect(props("full-width", "TRACED_SVG")).toMatchObject({
+      layout: "fullWidth",
+      placeholder: "tracedSVG",
+    })
+    expect(props("constrained", "tracedSVG").placeholder).toBe("tracedSVG")
   })
 })

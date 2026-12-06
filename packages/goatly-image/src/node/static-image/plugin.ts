@@ -1,35 +1,17 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
-import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { MagicString } from "magic-string"
-import type { ParseResult, ParserOptions, Plugin } from "vite"
+import type { Plugin } from "vite"
 import { generateImageDataWithJobs, type ImageDataArgs } from "../image-data"
-import { digest, type ImageFile, type Reporter } from "../processing"
+import { digest, writeAtomic, type ImageFile, type Reporter } from "../processing"
 import { findStaticImages, IMAGE_MODULES, type FoundImage } from "./evaluate"
 
-type ParseSync = (filename: string, code: string, options?: ParserOptions) => ParseResult
-let parseSync: ParseSync | undefined
-
-/**
- * oxc's parser as compiled into the rolldown that Vite runs (as goatly does): goatly's Vite, found
- * from goatly (`gatsby`, a peer dependency), as this package doesn't depend on Vite itself (a strict
- * install such as pnpm's would not let it find one)
- */
-function parse(file: string, code: string): ParseResult {
-  parseSync ??= (() => {
-    const goatly = createRequire(createRequire(import.meta.url).resolve(`gatsby/package.json`))
-    return (
-      createRequire(goatly.resolve(`vite/package.json`))(`rolldown/utils`) as {
-        parseSync: ParseSync
-      }
-    ).parseSync
-  })()
+/** oxc's language for a module's file */
+function lang(file: string): `ts` | `tsx` | `jsx` {
   const ext = path.extname(file).toLowerCase()
-  const lang =
-    ext === `.tsx` ? `tsx` : ext === `.ts` || ext === `.mts` || ext === `.cts` ? `ts` : `jsx`
-  return parseSync(file, code, { lang, sourceType: `module` } as ParserOptions)
+  return ext === `.tsx` ? `tsx` : ext === `.ts` || ext === `.mts` || ext === `.cts` ? `ts` : `jsx`
 }
 
 export interface StaticImagePluginOptions {
@@ -44,7 +26,7 @@ export interface StaticImagePluginOptions {
 const slash = (p: string) => p.replace(/\\/g, `/`)
 
 /** this package's own files mention StaticImage too */
-const OWN_DIR = slash(path.resolve(path.dirname(fileURLToPath(import.meta.url)), `..`, `..`))
+const OWN_DIR = slash(path.resolve(fileURLToPath(new URL(`../..`, import.meta.url))))
 
 const isRemote = (src: string) => src.startsWith(`http://`) || src.startsWith(`https://`)
 
@@ -91,16 +73,9 @@ function download(url: string, cacheDir: string): Promise<string> {
           `The file loaded from ${url} is not a valid image type. Found "${type || `unknown`}"`,
         )
       }
-      await fs.promises.mkdir(dir, { recursive: true })
       const file = path.join(dir, `${base}${ext}`)
-      const tmp = `${file}.${process.pid}.tmp`
-      await fs.promises.writeFile(tmp, Buffer.from(await response.arrayBuffer()))
-      try {
-        await fs.promises.rename(tmp, file)
-      } catch (e) {
-        await fs.promises.rm(tmp, { force: true })
-        if (!fs.existsSync(file)) throw e
-      }
+      const bytes = Buffer.from(await response.arrayBuffer())
+      await writeAtomic(file, (tmp) => fs.promises.writeFile(tmp, bytes))
       return file
     })()
     downloads.set(url, promise)
@@ -127,58 +102,59 @@ const results = new Map<string, Promise<{ data?: unknown; error?: string; watch?
  * The image data of a StaticImage: its images processed (or queued), the data kept by its props
  * and source for the other transforms of the build (the client's and the server's)
  */
-function imageData(
+async function imageData(
   image: FoundImage,
   sourceFile: string,
   options: StaticImagePluginOptions,
 ): Promise<{ data?: unknown; error?: string; watch?: string }> {
   const { src, ...args } = image.props
-  return (async () => {
-    if (typeof src !== `string` || !src) {
-      return { error: `Missing StaticImage "src" in ${sourceFile}.` }
+  if (typeof src !== `string` || !src) {
+    return { error: `Missing StaticImage "src" in ${sourceFile}.` }
+  }
+  let absolutePath: string
+  let watch: string | undefined
+  if (isRemote(src)) {
+    try {
+      absolutePath = await download(src, options.cacheDir)
+    } catch (e) {
+      return { error: `Error loading image ${src}: ${(e as Error).message}` }
     }
-    let absolutePath: string
-    let watch: string | undefined
-    if (isRemote(src)) {
+  } else {
+    absolutePath = path.resolve(path.dirname(sourceFile), src)
+    watch = absolutePath
+  }
+  let file: ImageFile
+  try {
+    file = await imageFile(absolutePath, watch ? src : path.basename(absolutePath))
+  } catch (e) {
+    if (!watch || (e as NodeJS.ErrnoException).code !== `ENOENT`) throw e
+    return {
+      error: `Could not find image "${src}" in "${sourceFile}". Looked for ${absolutePath}.`,
+      watch,
+    }
+  }
+  const key = digest({ args, digest: file.internal.contentDigest, path: absolutePath })
+  let result = results.get(key)
+  if (!result) {
+    result = (async () => {
       try {
-        absolutePath = await download(src, options.cacheDir)
+        const { imageData: data, finished } = await generateImageDataWithJobs({
+          file,
+          args: args as ImageDataArgs,
+          pathPrefix: options.pathPrefix,
+          reporter: options.reporter,
+          mode: options.direct ? `direct` : `auto`,
+        })
+        await finished
+        if (!data) return { error: `Could not process image ${src}` }
+        return { data }
       } catch (e) {
-        return { error: `Error loading image ${src}: ${(e as Error).message}` }
+        return { error: `Error processing image ${src}. \n${(e as Error).message}` }
       }
-    } else {
-      absolutePath = path.resolve(path.dirname(sourceFile), src)
-      watch = absolutePath
-      if (!fs.existsSync(absolutePath)) {
-        return {
-          error: `Could not find image "${src}" in "${sourceFile}". Looked for ${absolutePath}.`,
-          watch,
-        }
-      }
-    }
-    const file = await imageFile(absolutePath, isRemote(src) ? path.basename(absolutePath) : src)
-    const key = digest({ args, digest: file.internal.contentDigest, path: absolutePath })
-    let result = results.get(key)
-    if (!result) {
-      result = (async () => {
-        try {
-          const { imageData: data, finished } = await generateImageDataWithJobs({
-            file,
-            args: args as ImageDataArgs,
-            pathPrefix: options.pathPrefix,
-            reporter: options.reporter,
-            mode: options.direct ? `direct` : `auto`,
-          })
-          await finished
-          if (!data) return { error: `Could not process image ${src}` }
-          return { data }
-        } catch (e) {
-          return { error: `Error processing image ${src}. \n${(e as Error).message}` }
-        }
-      })()
-      results.set(key, result)
-    }
-    return { ...(await result), watch }
-  })()
+    })()
+    results.set(key, result)
+  }
+  return { ...(await result), watch }
 }
 
 /**
@@ -203,7 +179,10 @@ export function staticImagePlugin(options: StaticImagePluginOptions): Plugin {
         if (slash(file).startsWith(`${OWN_DIR}/`) || !importRe.test(code)) return null
         let images: FoundImage[]
         try {
-          images = findStaticImages(parse(file, code).program as any)
+          // (the build's own parser: oxc's, as compiled into the rolldown that Vite runs)
+          images = findStaticImages(
+            this.parse(code, { lang: lang(file), sourceType: `module` }) as any,
+          )
         } catch {
           // (left to the transforms after this one, which report syntax errors)
           return null

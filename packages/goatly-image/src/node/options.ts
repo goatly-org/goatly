@@ -52,12 +52,18 @@ export function nativeOptions(options: PluginOptions): NativeOptions {
   }
 }
 
+/** a key–value cache: Gatsby's plugin cache, or the bundler's FileCache */
+export interface CacheLike {
+  get(key: string): Promise<any>
+  set(key: string, value: unknown): Promise<unknown>
+}
+
 export interface PluginState {
   options: PluginOptions
   /** the actions of the plugin (createJobV2), from onPluginInit */
   actions?: { createJobV2?: (job: any) => Promise<unknown> }
   /** the plugin's cache (metadata, base64 placeholders, lazy images) */
-  cache?: { get(key: string): Promise<any>; set(key: string, value: unknown): Promise<unknown> }
+  cache?: CacheLike
   /** the site's public/ */
   publicDir?: string
   /** develop: the images processed when requested */

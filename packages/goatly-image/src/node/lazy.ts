@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { NativeOperation, NativeOptions } from "./native"
+import type { CacheLike } from "./options"
 import { runImageJob, type ImageJob } from "./processing"
 
 interface LazyEntry {
@@ -8,11 +9,6 @@ interface LazyEntry {
   outputDir: string
   operation: NativeOperation
   options: NativeOptions
-}
-
-interface CacheLike {
-  get(key: string): Promise<any>
-  set(key: string, value: unknown): Promise<unknown>
 }
 
 const slash = (p: string) => p.replace(/\\/g, `/`)
@@ -38,10 +34,9 @@ export class LazyImages {
 
   register(job: ImageJob): void {
     for (const operation of job.operations) {
-      const file = path.join(job.outputDir, operation.outputPath!)
-      if (fs.existsSync(file)) continue
       const url = this.url(job.outputDir, operation.outputPath!)
       if (this.pending.has(url)) continue
+      if (fs.existsSync(path.join(job.outputDir, operation.outputPath!))) continue
       const entry: LazyEntry = {
         inputPath: job.inputPath,
         outputDir: job.outputDir,

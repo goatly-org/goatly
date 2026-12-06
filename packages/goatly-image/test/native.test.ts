@@ -118,9 +118,13 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
       hasAlpha: false,
       pages: 1,
     })
+    expect((await native.metadata(dawn, options)).dominantColor).toBeUndefined()
     expect(await native.metadata(icon, options)).toMatchObject({ format: "png", hasAlpha: true })
     // (the same as sharp's: examples/gallery's photo page)
-    expect(await native.dominantColor(dawn, options)).toBe("#e88858")
+    expect(await native.metadata(dawn, { ...options, dominantColor: true })).toMatchObject({
+      width: 1600,
+      dominantColor: "#e88858",
+    })
   })
 
   it("applies the EXIF orientation (upright sizes and output)", async () => {
@@ -212,10 +216,8 @@ console.log("done")`
     const color = async (op: object) => {
       const file = path.join(dir, `color-${Math.random().toString(36).slice(2)}.png`)
       await native.processImage(dawn, [{ format: "png", ...op, outputPath: file }], options)
-      return {
-        meta: await native.metadata(file, options),
-        color: rgb(await native.dominantColor(file, options)),
-      }
+      const meta = await native.metadata(file, { ...options, dominantColor: true })
+      return { meta, color: rgb(meta.dominantColor!) }
     }
     const boxed = await color({
       width: 100,

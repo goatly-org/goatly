@@ -4,17 +4,14 @@
  * actions are those of @goatly/image in gatsby-config (set in onPluginInit).
  */
 import fs from "node:fs"
-import { generateImageData as generate, type GenerateImageDataOptions } from "./image-data"
+import { generateImageData } from "./image-data"
 import { base64, fixed, fluid, queueImageResizing } from "./legacy"
 import { getPluginOptions, setPluginOptions } from "./options"
 import { getImageMetadata, type ImageFile, type Reporter } from "./processing"
 
-export { fixed, fluid, base64, queueImageResizing, getPluginOptions, setPluginOptions }
+export { fixed, fluid, base64, queueImageResizing, generateImageData }
+export { getPluginOptions, setPluginOptions }
 export { queueImageResizing as resize, fixed as resolutions, fluid as sizes }
-
-export function generateImageData(options: GenerateImageDataOptions) {
-  return generate(options)
-}
 
 /** the size (EXIF orientation applied) and format of an image */
 export async function getImageSizeAsync(

@@ -4,7 +4,7 @@
  */
 import type { IGatsbyImageData } from "./types"
 
-const DEFAULT_PIXEL_DENSITIES = [0.25, 0.5, 1, 2]
+export const DEFAULT_PIXEL_DENSITIES = [0.25, 0.5, 1, 2]
 export const DEFAULT_BREAKPOINTS = [750, 1080, 1366, 1920]
 export const EVERY_BREAKPOINT = [
   320, 654, 768, 1024, 1366, 1600, 1920, 2048, 2560, 3440, 3840, 4096,
@@ -108,7 +108,7 @@ const warn = (message: string): void => console.warn(message)
 const sortNumeric = (a: number, b: number): number => a - b
 
 /** camelcase's result for the layout names (FULL_WIDTH, full-width, fullWidth…) */
-function camelCase(value: string): string {
+export function camelCase(value: string): string {
   if (!/[_\-\s]/.test(value) && value !== value.toUpperCase()) return value
   return value.toLowerCase().replace(/[_\-\s]+(\w)/g, (_m, c: string) => c.toUpperCase())
 }
@@ -126,7 +126,7 @@ export const getSizes = (width: number, layout: Layout): string | undefined => {
   }
 }
 
-export const getSrcSet = (images: Array<IImage>): string =>
+export const getSrcSet = (images: Array<Pick<IImage, "src" | "width">>): string =>
   images.map((image) => `${image.src} ${image.width}w`).join(`,\n`)
 
 export function formatFromFilename(filename: string): ImageFormat | undefined {
@@ -282,7 +282,7 @@ export function generateImageData(args: IGatsbyImageHelperArgs): IGatsbyImageDat
   return imageProps as IGatsbyImageData
 }
 
-const dedupeAndSortDensities = (values: Array<number>): Array<number> =>
+export const dedupeAndSortDensities = (values: Array<number>): Array<number> =>
   Array.from(new Set([1, ...values])).sort(sortNumeric)
 
 export function calculateImageSizes(args: IImageSizeArgs): IImageSizes {
@@ -430,7 +430,7 @@ export function responsiveImageSizes({
 
 export function getDimensionsAndAspectRatio(
   dimensions: { width: number; height: number },
-  options: { width?: number; height?: number; fit?: Fit },
+  options: { width?: number; height?: number; fit?: string },
 ): { width: number; height: number; aspectRatio: number } {
   const imageAspectRatio = dimensions.width / dimensions.height
   let width = options.width!

@@ -83,7 +83,6 @@ pub struct JsOperation {
   pub jpeg_progressive: Option<bool>,
   pub png_compression_level: Option<u32>,
   pub png_palette: Option<bool>,
-  pub webp_lossless: Option<bool>,
   pub avif_lossless: Option<bool>,
   pub avif_effort: Option<u32>,
   pub grayscale: Option<bool>,
@@ -117,16 +116,20 @@ pub struct JsMetadata {
   pub has_alpha: bool,
   pub density: Option<f64>,
   pub pages: u32,
-  pub has_profile: bool,
+  /// #rrggbb, when asked for
+  pub dominant_color: Option<String>,
 }
 
-fn fail_on(options: &Option<JsOptions>) -> String {
-  let value = options
-    .as_ref()
-    .and_then(|o| o.fail_on.clone())
-    .unwrap_or_else(|| "warning".into());
-  match value.as_str() {
-    "none" | "truncated" | "error" | "warning" => value,
+#[napi(object)]
+pub struct JsMetadataOptions {
+  pub fail_on: Option<String>,
+  /// also the dominant colour (like sharp's `stats().dominant`): decodes the image
+  pub dominant_color: Option<bool>,
+}
+
+fn parse_fail_on(value: Option<String>) -> String {
+  match value.as_deref() {
+    Some("none" | "truncated" | "error" | "warning") => value.unwrap(),
     _ => "warning".into(),
   }
 }
@@ -194,7 +197,6 @@ fn to_operation(op: JsOperation) -> std::result::Result<pipeline::Operation, Str
     jpeg_progressive: op.jpeg_progressive.unwrap_or(true),
     png_compression_level: op.png_compression_level.unwrap_or(9),
     png_palette: op.png_palette.unwrap_or(false),
-    webp_lossless: op.webp_lossless.unwrap_or(false),
     avif_lossless: op.avif_lossless.unwrap_or(false),
     avif_effort: op.avif_effort,
     grayscale: op.grayscale.unwrap_or(false),
@@ -214,7 +216,7 @@ pub fn process_image(
   options: Option<JsOptions>,
 ) -> Result<Object<'_>> {
   let options_ = pipeline::Options {
-    fail_on: fail_on(&options),
+    fail_on: parse_fail_on(options.as_ref().and_then(|o| o.fail_on.clone())),
     strip_metadata: options.as_ref().and_then(|o| o.strip_metadata).unwrap_or(true),
     mozjpeg: options.as_ref().and_then(|o| o.mozjpeg).unwrap_or(false),
   };
@@ -240,12 +242,18 @@ pub fn process_image(
   })
 }
 
-/// The dimensions (upright), format and other header fields of an image file
+/// The dimensions (upright), format and other header fields of an image file, and its dominant
+/// colour when asked for
 #[napi(ts_return_type = "Promise<JsMetadata>")]
-pub fn metadata(env: &Env, input: String, options: Option<JsOptions>) -> Result<Object<'_>> {
-  let fail_on = fail_on(&options);
+pub fn metadata(
+  env: &Env,
+  input: String,
+  options: Option<JsMetadataOptions>,
+) -> Result<Object<'_>> {
+  let fail_on = parse_fail_on(options.as_ref().and_then(|o| o.fail_on.clone()));
+  let with_dominant_color = options.as_ref().and_then(|o| o.dominant_color).unwrap_or(false);
   spawn(env, move || {
-    let m = pipeline::metadata(&input, &fail_on)?;
+    let m = pipeline::metadata(&input, &fail_on, with_dominant_color)?;
     Ok(JsMetadata {
       width: m.width,
       height: m.height,
@@ -254,18 +262,8 @@ pub fn metadata(env: &Env, input: String, options: Option<JsOptions>) -> Result<
       has_alpha: m.has_alpha,
       density: m.density,
       pages: m.pages,
-      has_profile: m.has_profile,
+      dominant_color: m.dominant_color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
     })
-  })
-}
-
-/// The dominant colour of an image file as #rrggbb (like sharp's `stats().dominant`)
-#[napi(ts_return_type = "Promise<string>")]
-pub fn dominant_color(env: &Env, input: String, options: Option<JsOptions>) -> Result<Object<'_>> {
-  let fail_on = fail_on(&options);
-  spawn(env, move || {
-    let [r, g, b] = pipeline::dominant_color(&input, &fail_on)?;
-    Ok(format!("#{r:02x}{g:02x}{b:02x}"))
   })
 }
 

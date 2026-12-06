@@ -8,7 +8,7 @@ import {
   healOptions,
   nativeOptions,
   state,
-  type PluginOptions,
+  type CacheLike,
   type TransformArgs,
 } from "./options"
 import { getDimensionsAndAspectRatio, type Dimensions } from "./sizes"
@@ -58,6 +58,26 @@ export function reportError(message: string, error: unknown, reporter?: Reporter
 
 export function publicDir(): string {
   return state().publicDir ?? path.join(process.cwd(), `public`)
+}
+
+/**
+ * Writes `file` through a temporary file (`write` writes it) that is renamed into place: the dev
+ * server never serves half of it. When the rename fails because another process wrote the file
+ * meanwhile, theirs is kept.
+ */
+export async function writeAtomic(
+  file: string,
+  write: (tmp: string) => Promise<unknown>,
+): Promise<void> {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  await write(tmp)
+  try {
+    await fs.promises.rename(tmp, file)
+  } catch (e) {
+    await fs.promises.rm(tmp, { force: true })
+    if (!fs.existsSync(file)) throw e
+  }
 }
 
 function stableStringify(value: unknown): string {
@@ -270,7 +290,7 @@ export function queueImages(
   options: { pathPrefix?: string; reporter?: Reporter; mode?: ScheduleMode } = {},
 ): { images: PreparedImage[]; finished: Promise<void> } {
   const images = transforms.map((t) =>
-    prepareImage(file, dimensions, t, options.pathPrefix ?? t.pathPrefix, options.reporter),
+    prepareImage(file, dimensions, t, options.pathPrefix, options.reporter),
   )
   if (!images.length) return { images, finished: Promise.resolve() }
   const finished = scheduleJob(
@@ -294,11 +314,6 @@ export interface ImageMetadata {
   dominantColor?: string
 }
 
-interface CacheLike {
-  get(key: string): Promise<any>
-  set(key: string, value: unknown): Promise<unknown>
-}
-
 const metadataCache = new Map<string, Promise<ImageMetadata>>()
 
 function pluginCache(): CacheLike | undefined {
@@ -312,28 +327,26 @@ function pluginCache(): CacheLike | undefined {
 export async function getImageMetadata(
   file: ImageFile,
   dominantColor = false,
-  options: PluginOptions = getPluginOptions(),
 ): Promise<ImageMetadata> {
   const key = `metadata-${file.internal.contentDigest}`
-  const cache = pluginCache()
+  // (a lookup with the dominant colour answers one without)
   const memoryKey = `${key}:${dominantColor}`
-  let promise = metadataCache.get(memoryKey)
+  let promise = metadataCache.get(`${key}:true`) ?? metadataCache.get(memoryKey)
   if (!promise) {
     promise = (async () => {
+      const cache = pluginCache()
       const cached: ImageMetadata | undefined = await cache?.get(key)
       if (cached && (!dominantColor || cached.dominantColor)) return cached
-      const native = loadNative()
-      const failOn = options.failOn
-      const meta = cached ?? (await native.metadata(file.absolutePath, { failOn }))
+      const meta = await loadNative().metadata(file.absolutePath, {
+        failOn: getPluginOptions().failOn,
+        dominantColor,
+      })
       const metadata: ImageMetadata = {
         width: meta.width,
         height: meta.height,
         format: meta.format,
         density: meta.density,
-        dominantColor: cached?.dominantColor,
-      }
-      if (dominantColor && !metadata.dominantColor) {
-        metadata.dominantColor = await native.dominantColor(file.absolutePath, { failOn })
+        dominantColor: meta.dominantColor,
       }
       await cache?.set(key, metadata)
       return metadata

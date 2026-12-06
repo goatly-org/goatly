@@ -11,6 +11,7 @@ import {
   publicDir,
   queueImages,
   reportError,
+  writeAtomic,
   type Base64Image,
   type ImageFile,
   type Reporter,
@@ -290,19 +291,9 @@ export async function original({
   const imageName = `${file.name}-${file.internal.contentDigest}${ext}`
   const publicPath = path.join(publicDir(), `static`, imageName)
   if (!copying.has(publicPath) && !fs.existsSync(publicPath)) {
-    const copy = (async () => {
-      await fs.promises.mkdir(path.dirname(publicPath), { recursive: true })
-      // (to a temporary file first: the dev server must never serve half of it)
-      const tmp = `${publicPath}.${process.pid}.tmp`
-      await fs.promises.copyFile(file.absolutePath, tmp)
-      try {
-        await fs.promises.rename(tmp, publicPath)
-      } catch (e) {
-        await fs.promises.rm(tmp, { force: true })
-        // (another process copied it meanwhile)
-        if (!fs.existsSync(publicPath)) throw e
-      }
-    })().catch((e) =>
+    const copy = writeAtomic(publicPath, (tmp) =>
+      fs.promises.copyFile(file.absolutePath, tmp),
+    ).catch((e) =>
       reportError(`error copying file from ${file.absolutePath} to ${publicPath}`, e, reporter),
     )
     copying.set(publicPath, copy)

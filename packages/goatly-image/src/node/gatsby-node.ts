@@ -191,15 +191,8 @@ export function createResolvers(
   })
 }
 
-/** the package's root (gatsby-plugin-image imports are resolved to its entry) */
-function packageRoot(): string {
-  let dir = path.dirname(fileURLToPath(import.meta.url))
-  for (let i = 0; i < 4; i++) {
-    if (packageName(dir) === `@goatly/image`) return dir
-    dir = path.dirname(dir)
-  }
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), `..`, `..`)
-}
+/** the package's root, from dist/node/ or src/node/ (gatsby-plugin-image imports resolve to it) */
+const PACKAGE_ROOT = path.resolve(fileURLToPath(new URL(`../..`, import.meta.url)))
 
 /**
  * goatly's Vite config API: StaticImage, the GATSBY___IMAGE flag of the components (styles come
@@ -220,7 +213,7 @@ export function onCreateViteConfig(
   const cacheDir = pluginCacheDir(program)
   return {
     define: { GATSBY___IMAGE: `true` },
-    resolve: { alias: [{ find: /^gatsby-plugin-image$/, replacement: packageRoot() }] },
+    resolve: { alias: [{ find: /^gatsby-plugin-image$/, replacement: PACKAGE_ROOT }] },
     plugins: [
       staticImagePlugin({
         pathPrefix: pathPrefix ?? ``,

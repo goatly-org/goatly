@@ -88,7 +88,6 @@ pub struct Operation {
   pub jpeg_progressive: bool,
   pub png_compression_level: u32,
   pub png_palette: bool,
-  pub webp_lossless: bool,
   pub avif_lossless: bool,
   pub avif_effort: Option<u32>,
   pub grayscale: bool,
@@ -506,9 +505,6 @@ fn save_suffix(operation: &Operation, options: &Options) -> String {
       if let Some(q) = quality {
         args.push(format!("Q={q}"));
       }
-      if operation.webp_lossless {
-        args.push("lossless=true".into());
-      }
       ".webp"
     }
     Format::Avif => {
@@ -571,7 +567,8 @@ pub struct Metadata {
   pub has_alpha: bool,
   pub density: Option<f64>,
   pub pages: u32,
-  pub has_profile: bool,
+  /// when asked for (see `dominant_color`)
+  pub dominant_color: Option<[u8; 3]>,
 }
 
 /// The format of an image from the loader libvips picked ("jpegload_buffer" → "jpeg")
@@ -589,15 +586,15 @@ fn loader_format(image: &VipsImage) -> String {
       });
       if compression == "av1" { "avif" } else { "heif" }.to_owned()
     }
-    "jpeg" | "png" | "webp" | "gif" | "tiff" | "svg" | "jxl" | "jp2k" => name.to_owned(),
     "" => "unknown".to_owned(),
     other => other.to_owned(),
   }
 }
 
-/// Header fields only (libvips reads the pixels when an operation needs them). Width and height
-/// are those of the upright image: swapped for EXIF orientations 5–8.
-pub fn metadata(path: &str, fail_on: &str) -> VResult<Metadata> {
+/// Header fields only (libvips reads the pixels when an operation needs them), and the dominant
+/// colour when asked for. Width and height are those of the upright image: swapped for EXIF
+/// orientations 5–8.
+pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult<Metadata> {
   let loaded = load(path, fail_on)?;
   let image = &loaded.image;
   let orientation = image.get_orientation().clamp(1, 8) as u32;
@@ -611,12 +608,14 @@ pub fn metadata(path: &str, fail_on: &str) -> VResult<Metadata> {
     std::mem::swap(&mut width, &mut height);
   }
   let xres = image.get_xres();
+  let format = loader_format(image);
+  let has_alpha = image.image_hasalpha();
   Ok(Metadata {
     width,
     height,
-    format: loader_format(image),
+    format,
     orientation,
-    has_alpha: image.image_hasalpha(),
+    has_alpha,
     // pixels per mm → dpi (libvips' default of 1 pixel/mm means none was stored)
     density: if xres > 0.0 && (xres - 1.0).abs() > f64::EPSILON {
       Some((xres * 25.4).round())
@@ -624,14 +623,17 @@ pub fn metadata(path: &str, fail_on: &str) -> VResult<Metadata> {
       None
     },
     pages,
-    has_profile: has_profile(image),
+    dominant_color: if with_dominant_color {
+      Some(dominant_color(loaded, path, fail_on)?)
+    } else {
+      None
+    },
   })
 }
 
 /// sharp's `stats().dominant` of the image made to fit 200 × 200 (gatsby-plugin-sharp's way): the
 /// fullest bin of a 16 × 16 × 16 histogram of its sRGB pixels, at the bin's middle
-pub fn dominant_color(path: &str, fail_on: &str) -> VResult<[u8; 3]> {
-  let loaded = load(path, fail_on)?;
+fn dominant_color(loaded: Loaded, path: &str, fail_on: &str) -> VResult<[u8; 3]> {
   let (width, height) = loaded.upright_size();
   let loaded = loaded.shrunk(path, fail_on, jpeg_shrink((width / 200.0).max(height / 200.0)))?;
   let image = upright(&loaded)?;

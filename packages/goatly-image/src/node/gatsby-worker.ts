@@ -1,7 +1,5 @@
 import type { NativeOperation, NativeOptions } from "./native"
-import { IMAGE_PROCESSING_JOB_NAME, runImageJob } from "./processing"
-
-export { IMAGE_PROCESSING_JOB_NAME }
+import { runImageJob } from "./processing"
 
 /**
  * The job of an image's outputs (see scheduleJob): goatly runs it with createJobV2, in the main

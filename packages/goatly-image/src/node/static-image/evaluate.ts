@@ -3,6 +3,7 @@
  * gatsby-plugin-image does with Babel's `path.evaluate()`): literals, template literals, arrays,
  * objects, arithmetic, and `const` bindings of the scopes around the element.
  */
+import { camelCase } from "../../runtime/image-utils"
 
 /** the props that decide the images (gatsby-plugin-image's SHARP_ATTRIBUTES) */
 export const SHARP_ATTRIBUTES = new Set([
@@ -36,8 +37,6 @@ export interface FoundImage {
   props: Record<string, any>
   /** the props whose values aren't known at build time */
   unresolved: string[]
-  start: number
-  end: number
 }
 
 type Node = { type: string; start: number; end: number; [key: string]: any }
@@ -271,11 +270,9 @@ const SCOPE_BODIES = new Set([`Program`, `BlockStatement`, `StaticBlock`])
 /** gatsby-plugin-image's normalizeProps: layout and placeholder in camelCase, formats lower case */
 export function normalizeProps(props: Record<string, any>): Record<string, any> {
   const out = { ...props }
-  const camel = (value: string) =>
-    value.toLowerCase().replace(/[_-]+(\w)/g, (_m, c: string) => c.toUpperCase())
-  if (typeof out.layout === `string`) out.layout = camel(out.layout)
+  if (typeof out.layout === `string`) out.layout = camelCase(out.layout)
   if (typeof out.placeholder === `string`) {
-    out.placeholder = camel(out.placeholder)
+    out.placeholder = camelCase(out.placeholder)
     if (out.placeholder === `tracedSvg`) out.placeholder = `tracedSVG`
   }
   if (Array.isArray(out.formats)) {
@@ -354,7 +351,5 @@ function evaluateElement(element: Node, scopes: Scopes): FoundImage {
     insertAt: element.name.end,
     props: normalizeProps(props),
     unresolved,
-    start: element.start,
-    end: element.end,
   }
 }

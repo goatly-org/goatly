@@ -305,40 +305,25 @@ pub fn thumbnail_image(
 ) -> VResult<VipsImage> {
   let call = |profile_option: Option<&CStr>| {
     let mut out: *mut bindings::VipsImage = null_mut();
-    // SAFETY: a NULL-terminated list of (name, value) pairs of the types libvips reads them as
+    // SAFETY: a list of (name, value) pairs of the types libvips reads them as, which ends at the
+    // first NULL name: without a profile option, the NULL in its place
     let status = unsafe {
-      match profile_option {
-        Some(name) => bindings::vips_thumbnail_image(
-          raw(image),
-          &mut out,
-          width as c_int,
-          c"height".as_ptr(),
-          height as c_int,
-          c"size".as_ptr(),
-          size as c_int,
-          c"crop".as_ptr(),
-          crop as c_int,
-          c"no-rotate".as_ptr(),
-          1 as c_int,
-          name.as_ptr(),
-          c"srgb".as_ptr(),
-          null::<c_char>(),
-        ),
-        None => bindings::vips_thumbnail_image(
-          raw(image),
-          &mut out,
-          width as c_int,
-          c"height".as_ptr(),
-          height as c_int,
-          c"size".as_ptr(),
-          size as c_int,
-          c"crop".as_ptr(),
-          crop as c_int,
-          c"no-rotate".as_ptr(),
-          1 as c_int,
-          null::<c_char>(),
-        ),
-      }
+      bindings::vips_thumbnail_image(
+        raw(image),
+        &mut out,
+        width as c_int,
+        c"height".as_ptr(),
+        height as c_int,
+        c"size".as_ptr(),
+        size as c_int,
+        c"crop".as_ptr(),
+        crop as c_int,
+        c"no-rotate".as_ptr(),
+        1 as c_int,
+        profile_option.map_or(null(), CStr::as_ptr),
+        c"srgb".as_ptr(),
+        null::<c_char>(),
+      )
     };
     if status == 0 && !out.is_null() {
       Ok(from_raw(out))

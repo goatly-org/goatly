@@ -175,17 +175,23 @@ interface Parent {
 export function objectTypes({ pathPrefix, reporter, getNodeAndSavePathDependency }: SchemaContext) {
   const fileOf = (image: any, context: any): ImageFile =>
     getNodeAndSavePathDependency(image.parent, context.path)
-  // srcWebp / srcSetWebp: the same images in WebP (none when they are already)
+  // srcWebp / srcSetWebp: the same images in WebP (none when they are already), resized once for
+  // both fields of a parent, without the base64 placeholder they don't use
+  const webpResults = new WeakMap<Parent, ReturnType<typeof fixed | typeof fluid>>()
   const webp =
-    (resolver: typeof fixed | typeof fluid, field: "src" | "srcSet") =>
-    async ({ file, fieldArgs }: Parent) => {
+    (resolver: typeof fixed | typeof fluid, field: "src" | "srcSet") => async (parent: Parent) => {
+      const { file, fieldArgs } = parent
       if (file.extension === `webp` || fieldArgs.toFormat === `webp`) return null
-      const result = await resolver({
-        file,
-        args: { ...fieldArgs, pathPrefix, toFormat: `webp` },
-        reporter,
-      })
-      return result?.[field] ?? null
+      let result = webpResults.get(parent)
+      if (!result) {
+        result = resolver({
+          file,
+          args: { ...fieldArgs, pathPrefix, toFormat: `webp`, base64: false },
+          reporter,
+        })
+        webpResults.set(parent, result)
+      }
+      return (await result)?.[field] ?? null
     }
 
   return [

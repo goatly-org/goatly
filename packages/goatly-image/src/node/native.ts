@@ -20,7 +20,6 @@ export interface NativeOperation {
   pngCompressionLevel?: number
   /** quantized to a palette (as sharp does when a PNG quality is set) */
   pngPalette?: boolean
-  webpLossless?: boolean
   avifLossless?: boolean
   avifEffort?: number
   grayscale?: boolean
@@ -57,7 +56,8 @@ export interface NativeMetadata {
   hasAlpha: boolean
   density?: number
   pages: number
-  hasProfile: boolean
+  /** #rrggbb, with the `dominantColor` option */
+  dominantColor?: string
 }
 
 export interface NativeBinding {
@@ -66,8 +66,13 @@ export interface NativeBinding {
     operations: NativeOperation[],
     options?: NativeOptions,
   ): Promise<NativeOutput[]>
-  metadata(input: string, options?: NativeOptions): Promise<NativeMetadata>
-  dominantColor(input: string, options?: NativeOptions): Promise<string>
+  metadata(
+    input: string,
+    options?: Pick<NativeOptions, "failOn"> & {
+      /** also the dominant colour (like sharp's `stats().dominant`): decodes the image */
+      dominantColor?: boolean
+    },
+  ): Promise<NativeMetadata>
   info(): {
     vips: string
     formats: string[]
@@ -100,15 +105,7 @@ export function binaryName(platform = process.platform, arch = process.arch): st
 }
 
 /** the package's native/ directory (from dist/node/ or src/node/) */
-function nativeDir(): string {
-  let dir = path.dirname(fileURLToPath(import.meta.url))
-  for (let i = 0; i < 4; i++) {
-    const candidate = path.join(dir, "native")
-    if (fs.existsSync(path.join(candidate, "Cargo.toml"))) return candidate
-    dir = path.dirname(dir)
-  }
-  return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "native")
-}
+const NATIVE_DIR = fileURLToPath(new URL("../../native", import.meta.url))
 
 let binding: NativeBinding | undefined
 let loadError: Error | undefined
@@ -122,7 +119,7 @@ export function loadNative(): NativeBinding {
   if (loadError) throw loadError
   const file = process.env.GOATLY_IMAGE_NATIVE
     ? path.resolve(process.env.GOATLY_IMAGE_NATIVE)
-    : path.join(nativeDir(), binaryName())
+    : path.join(NATIVE_DIR, binaryName())
   try {
     binding = createRequire(import.meta.url)(file) as NativeBinding
     return binding
