@@ -2,7 +2,8 @@
 // Compares gatsby-plugin-image + gatsby-plugin-sharp + gatsby-transformer-sharp (sharp) with
 // @goatly/image (the libvips addon) on the same goatly site: examples/gallery and
 // examples/gallery-libvips (identical but for the plugins), with generated camera-sized photos
-// (generate.mjs). Linux only: memory is read from /proc (../../../examples/benchmark/measure.mjs).
+// (generate.mjs) and their own 4. Linux only: memory is read from /proc
+// (../../../examples/benchmark/measure.mjs).
 //
 //   node bench/bench.mjs [--photos 100] [--runs 3] [--runtime node|bun] [--avif yes|no]
 //                        [--sites sharp,libvips] [--scenarios throughput,build,develop]
@@ -58,7 +59,12 @@ const SITES = {
 const runtimeCommand = (script, ...args) =>
   bun ? ["bun", "--bun", script, ...args] : [process.execPath, script, ...args]
 
-/** a copy of the example with the generated photos (hard links) */
+/**
+ * A copy of the example with the generated photos (hard links) and the example's own. Its
+ * node_modules links to the example's packages, but @goatly/image is a copy of its published files,
+ * as a package manager installs it: goatly hashes all files of a plugin outside node_modules (a local
+ * plugin, as the workspace link is) into the cache key, which costs time that sites don't spend.
+ */
 function prepareSite(name, photosDir) {
   const example = path.join(repo, SITES[name].example)
   const dir = path.join(work, `site-${name}`)
@@ -68,13 +74,42 @@ function prepareSite(name, photosDir) {
     fs.cpSync(path.join(example, entry), path.join(dir, entry), { recursive: true })
   // (only in gallery-libvips: its legacy resolvers)
   fs.rmSync(path.join(dir, "src/pages/legacy.tsx"), { force: true })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(example, "node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const file of fs.readdirSync(photosDir))
-    fs.linkSync(path.join(photosDir, file), path.join(dir, "content/photos", file))
+  const modules = fs.realpathSync(path.join(example, "node_modules"))
+  fs.mkdirSync(path.join(dir, "node_modules"))
+  for (const entry of fs.readdirSync(modules)) {
+    if (entry === "@goatly" || entry === ".bin") continue
+    fs.symlinkSync(
+      fs.realpathSync(path.join(modules, entry)),
+      path.join(dir, "node_modules", entry),
+      "dir",
+    )
+  }
+  if (name === "libvips") {
+    const pkg = path.join(here, "..")
+    const installed = path.join(dir, "node_modules/@goatly/image")
+    const { files, dependencies } = JSON.parse(
+      fs.readFileSync(path.join(pkg, "package.json"), "utf8"),
+    )
+    fs.mkdirSync(path.join(installed, "native"), { recursive: true })
+    fs.copyFileSync(path.join(pkg, "package.json"), path.join(installed, "package.json"))
+    for (const entry of files.filter((f) => !f.startsWith("native") && f !== "scripts"))
+      fs.cpSync(path.join(pkg, entry), path.join(installed, entry), { recursive: true })
+    for (const file of fs.readdirSync(path.join(pkg, "native")).filter((f) => f.endsWith(".node")))
+      fs.copyFileSync(path.join(pkg, "native", file), path.join(installed, "native", file))
+    for (const dep of Object.keys(dependencies ?? {}))
+      fs.symlinkSync(
+        fs.realpathSync(path.join(pkg, "node_modules", dep)),
+        path.join(dir, "node_modules", dep),
+        "dir",
+      )
+  }
+  const own = path.join(example, "content/photos")
+  for (const [from, files] of [
+    [photosDir, fs.readdirSync(photosDir)],
+    [own, fs.readdirSync(own)],
+  ])
+    for (const file of files)
+      fs.linkSync(path.join(from, file), path.join(dir, "content/photos", file))
   if (!avif) {
     const index = path.join(dir, "src/pages/index.tsx")
     const source = fs.readFileSync(index, "utf8")
