@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest"
+import { AssetResolver, cssBundle, type Manifest } from "../src/node/build/assets"
+
+const ENTRY = "../goatly/dist/runtime/client-entry.js"
+
+/** Vite's manifest of a site with two pages, each with CSS of its own, CSS they share and global CSS */
+const split: Manifest = {
+  [ENTRY]: {
+    file: "assets/app-1.js",
+    name: "app",
+    src: ENTRY,
+    isEntry: true,
+    dynamicImports: ["src/pages/about.tsx", "src/pages/index.tsx"],
+    css: ["assets/app-1.css"],
+  },
+  "_shared-1.css": { file: "assets/shared-1.css", src: "_shared-1.css" },
+  "src/pages/about.tsx": {
+    file: "assets/about-1.js",
+    name: "about",
+    src: "src/pages/about.tsx",
+    isDynamicEntry: true,
+    imports: [ENTRY],
+    css: ["assets/about-1.css", "assets/shared-1.css"],
+  },
+  "src/pages/index.tsx": {
+    file: "assets/pages-1.js",
+    name: "pages",
+    src: "src/pages/index.tsx",
+    isDynamicEntry: true,
+    imports: [ENTRY],
+    css: ["assets/pages-1.css", "assets/shared-1.css"],
+  },
+}
+
+/** the same site built with `build.cssCodeSplit: false`: one stylesheet, which no chunk lists */
+const single: Manifest = {
+  [ENTRY]: { ...split[ENTRY]!, css: undefined },
+  "src/pages/about.tsx": { ...split["src/pages/about.tsx"]!, css: undefined },
+  "src/pages/index.tsx": { ...split["src/pages/index.tsx"]!, css: undefined },
+  "style.css": { file: "assets/style-1.css", src: "style.css" },
+}
+
+const pages = new Map([
+  ["component---src-pages-index-tsx", "/site/src/pages/index.tsx"],
+  ["component---src-pages-about-tsx", "/site/src/pages/about.tsx"],
+])
+
+describe("AssetResolver", () => {
+  it("gives a page the CSS of the client entry and of its component's chunks", () => {
+    const assets = new AssetResolver(split, "/site", "/")
+    expect(assets.forComponents(["/site/src/pages/index.tsx"])).toEqual({
+      scripts: ["/assets/app-1.js"],
+      modulePreloads: ["/assets/pages-1.js"],
+      stylesheets: ["/assets/app-1.css", "/assets/pages-1.css", "/assets/shared-1.css"],
+    })
+    expect(assets.chunkMap(pages)).toEqual({
+      "component---src-pages-index-tsx": [
+        "/assets/pages-1.js",
+        "/assets/pages-1.css",
+        "/assets/shared-1.css",
+      ],
+      "component---src-pages-about-tsx": [
+        "/assets/about-1.js",
+        "/assets/about-1.css",
+        "/assets/shared-1.css",
+      ],
+    })
+  })
+
+  it("links the one stylesheet of a build without CSS code splitting on every page", () => {
+    expect(cssBundle(single)).toBe("assets/style-1.css")
+    const assets = new AssetResolver(single, "/site", "/docs/")
+    for (const component of ["/site/src/pages/index.tsx", "/site/src/pages/about.tsx"])
+      expect(assets.forComponents([component]).stylesheets).toEqual(["/docs/assets/style-1.css"])
+    // also a page whose component has no chunk of its own
+    expect(assets.forComponents([]).stylesheets).toEqual(["/docs/assets/style-1.css"])
+    // (every page has it already: nothing to prefetch)
+    expect(assets.chunkMap(pages)).toEqual({
+      "component---src-pages-index-tsx": ["/docs/assets/pages-1.js"],
+      "component---src-pages-about-tsx": ["/docs/assets/about-1.js"],
+    })
+  })
+
+  it("takes a style.css in the manifest of a build with code splitting for a file of the site", () => {
+    expect(cssBundle(split)).toBeUndefined()
+    // e.g. `import url from "./style.css?url"` at the site's root
+    const withAsset: Manifest = { ...split, "style.css": single["style.css"]! }
+    expect(cssBundle(withAsset)).toBeUndefined()
+    expect(
+      new AssetResolver(withAsset, "/site", "/").forComponents(["/site/src/pages/index.tsx"])
+        .stylesheets,
+    ).toEqual(["/assets/app-1.css", "/assets/pages-1.css", "/assets/shared-1.css"])
+    // not the bundle either: another file under that key, or a site without CSS
+    expect(
+      cssBundle({ ...single, "style.css": { file: "assets/style-1.js", src: "style.css" } }),
+    ).toBeUndefined()
+    const { "style.css": _, ...noCss } = single
+    expect(cssBundle(noCss)).toBeUndefined()
+  })
+})

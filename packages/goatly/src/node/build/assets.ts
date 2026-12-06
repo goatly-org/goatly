@@ -52,6 +52,24 @@ export function manifestFingerprint(manifest: Manifest): string {
   return `[${chunks.sort().join(",")}]`
 }
 
+/** Vite's name for the stylesheet of a build without CSS code splitting, and its manifest key */
+const CSS_BUNDLE = "style.css"
+
+/**
+ * The stylesheet of a build without CSS code splitting (Vite's `build.cssCodeSplit: false`, set in
+ * gatsby-config's `vite` or by `onCreateViteConfig`): all of the site's CSS in one file, as Gatsby
+ * builds it. No chunk lists it as its CSS; Vite's manifest has it as an asset named `style.css`,
+ * and Vite links it in the HTML it builds itself. `undefined` for a build with code splitting,
+ * where chunks list their CSS (a `style.css` in the manifest is then a file of the site).
+ */
+export function cssBundle(manifest: Manifest): string | undefined {
+  const asset = manifest[CSS_BUNDLE]
+  if (!asset || asset.src !== CSS_BUNDLE || asset.isEntry || !asset.file.endsWith(".css"))
+    return undefined
+  for (const key in manifest) if (manifest[key]!.css?.length) return undefined
+  return asset.file
+}
+
 /** entries of AssetResolver's cache (MDX pages have a component path each: bounded) */
 const CACHE_ENTRIES = 1000
 
@@ -59,6 +77,8 @@ const CACHE_ENTRIES = 1000
 export class AssetResolver {
   private cache = new Map<string, PageAssets>()
   private entryKey: string
+  /** the one stylesheet of a build without CSS code splitting: every page links it */
+  private cssBundle: string | undefined
   constructor(
     private manifest: Manifest,
     private root: string,
@@ -66,6 +86,7 @@ export class AssetResolver {
   ) {
     this.entryKey = Object.keys(manifest).find((k) => manifest[k]!.isEntry) ?? ""
     if (!this.entryKey) throw new Error("Client entry not found in the Vite manifest")
+    this.cssBundle = cssBundle(manifest)
   }
 
   private url(file: string) {
@@ -99,6 +120,7 @@ export class AssetResolver {
     const entryJs = new Set<string>()
     const css = new Set<string>()
     const seen = new Set<string>()
+    if (this.cssBundle) css.add(this.cssBundle)
     this.collect(this.entryKey, entryJs, css, seen)
     const pageJs = new Set<string>()
     for (const c of componentPaths) {
@@ -120,7 +142,8 @@ export class AssetResolver {
   /**
    * Gatsby's chunk-map.json: the JS and CSS files each page component needs beyond the client entry,
    * by component chunk name. The client prefetches them (`<link rel=prefetch>`) for visible links,
-   * without running page code.
+   * without running page code. (Not the stylesheet of a build without CSS code splitting: every
+   * page has it already.)
    */
   chunkMap(components: Map<string, string>): Record<string, string[]> {
     const entryJs = new Set<string>()
