@@ -123,6 +123,77 @@ describe("onCreatePage", () => {
     expect(paths()).toEqual([])
   })
 
+  it("a page that a plugin replaces at the same path reaches the later plugins once, as the new page", async () => {
+    // gatsby-plugin-i18n: deletePage(page), then createPage with the same path and more context
+    const calls: string[] = []
+    const record = (name: string) => ({
+      name,
+      module: {
+        onCreatePage: ({ page }: any) => void calls.push(`${name} ${JSON.stringify(page.context)}`),
+      },
+    })
+    const replacer = (wait: boolean) => ({
+      name: "replacer",
+      module: {
+        onCreatePage: async ({ page, actions }: any) => {
+          if (wait) await new Promise((resolve) => setTimeout(resolve, 5))
+          actions.deletePage(page)
+          actions.createPage({ ...page, context: { ...page.context, langKey: "en" } })
+        },
+      },
+    })
+    for (const wait of [false, true]) {
+      calls.length = 0
+      setup([record("earlier"), replacer(wait), record("later")])
+      create("/a/")
+      await waitForCascade()
+      // (the new page is the replacer's: it goes to all the others, the earlier one included)
+      expect(calls).toEqual(["earlier {}", 'earlier {"langKey":"en"}', 'later {"langKey":"en"}'])
+      expect(store.getState().pages.get("/a/")!.context).toEqual({ langKey: "en" })
+      expect(cascadeIdle()).toBe(true)
+    }
+  })
+
+  it("a page that a plugin creates again without deleting it still reaches the later plugins, like Gatsby", async () => {
+    const later: unknown[] = []
+    setup([
+      {
+        name: "updater",
+        module: {
+          onCreatePage: ({ page, actions }: any) =>
+            actions.createPage({ ...page, context: { ...page.context, house: "Gryffindor" } }),
+        },
+      },
+      { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.context) } },
+    ])
+    create("/a/")
+    await waitForCascade()
+    expect(later).toEqual([{ house: "Gryffindor" }, {}])
+  })
+
+  it("deleting another page, or a page whose run has ended, stops no run", async () => {
+    const later: string[] = []
+    setup([
+      {
+        name: "deleter",
+        module: {
+          onCreatePage: ({ page, actions }: any) => {
+            if (page.path === "/b/") actions.deletePage({ path: "/a/" })
+          },
+        },
+      },
+      { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.path) } },
+    ])
+    create("/a/")
+    await waitForCascade()
+    create("/b/")
+    await waitForCascade()
+    // /a/ is created again after it was deleted: a run of its own, which nothing stops
+    create("/a/")
+    await waitForCascade()
+    expect(later).toEqual(["/a/", "/b/", "/a/"])
+  })
+
   it("a page doesn't reach the plugin that created it (pluginSource)", async () => {
     const calls: string[] = []
     setup([
