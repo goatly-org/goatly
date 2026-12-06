@@ -259,13 +259,17 @@ describe("e2e: require() in develop and in the build", () => {
     await started
     expect(await rows()).toEqual(expectedCommonJs)
     // the first save changes the form and the page is requested, then the second save changes it
-    // back: the dev server finds that when it reads the file again
+    // back: the dev server finds that when it reads the file again. (Both saves get the same
+    // time, as on a file system that keeps whole seconds: the file's time doesn't tell either.)
     await pause()
+    const time = new Date(Math.floor(Date.now() / 1000) * 1000)
     started = waitForOutput(child!, "hot update: started", "the hot update")
     fs.writeFileSync(file, `${changing.esModule}// edited\n`)
+    fs.utimesSync(file, time, time)
     await started
     expect(await rows()).toEqual(expected)
     fs.writeFileSync(file, changing.commonJs)
+    fs.utimesSync(file, time, time)
     await expect.poll(rows).toEqual(expectedCommonJs)
     // (as the site was)
     await pause()

@@ -316,10 +316,12 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         const invalidateRequirers = () => {
           // (its time may be the same as before on a file system with coarse times)
           esModuleSourceCache.delete(file)
+          let required = false
           for (const environment of Object.values(server.environments)) {
             const key = requiredKey(environment.name, file)
             const requirers = requirersOf.get(key)
             if (!requirers) continue
+            required = true
             // (the next transform of each records it again)
             requirersOf.delete(key)
             for (const id of requirers.keys()) {
@@ -327,8 +329,10 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
               if (requirer) environment.moduleGraph.invalidateModule(requirer)
             }
           }
+          return required
         }
-        invalidateRequirers()
+        // (a file that no module requires: nothing to wait for)
+        if (!invalidateRequirers()) return
         // Caught while it is being written (still empty): a request in the meantime has the calls
         // rewritten for an empty file, which is an ES module. Once more when it has its content.
         try {
@@ -407,12 +411,19 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           })
         // This file as one that code requires, read by the dev server: the modules whose calls
         // were rewritten for its other form are transformed again (see `requirersOf`)
-        const requirers = isServe ? requirersOf.get(requiredKey(environment, file)) : undefined
+        // (not what `?raw` or `?url` make of it: `resolvesToEsModule` doesn't record those)
+        const requirers =
+          isServe && !ASSET_QUERY_RE.test(id)
+            ? requirersOf.get(requiredKey(environment, file))
+            : undefined
         if (requirers?.size) {
           const graph = (this as any).environment?.moduleGraph
           const esModule = !isCommonJsSource(code)
           for (const [requirerId, was] of requirers) {
             if (was === esModule) continue
+            // (read again for the new call: the file's time may be the same as when the old one
+            // was written, on a file system with coarse times)
+            esModuleSourceCache.delete(file)
             requirers.delete(requirerId)
             const requirer = graph?.getModuleById(requirerId)
             if (requirer) graph.invalidateModule(requirer)
