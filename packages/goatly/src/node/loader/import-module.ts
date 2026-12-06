@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
 import type { Rolldown } from "vite"
 import { isBun } from "../utils/runtime"
-import { threadId } from "node:worker_threads"
+import { isMainThread, threadId } from "node:worker_threads"
 
 const TS_EXT = /\.(ts|mts|cts|tsx|jsx)$/
 const ID_RE = /^[\w@][\w./@-]*$/
@@ -25,10 +25,86 @@ export function resolveApiFile(dir: string, base: string): string | undefined {
 }
 
 /**
- * The temp modules `importModule` writes next to a file: removed once imported, but left behind by
- * a thread terminated meanwhile (e.g. a query worker still starting when the queries are done)
+ * The temp modules `importModule` writes next to a file (`<file>.goatly-<hash>-<pid>-<thread>.mjs`):
+ * removed once imported, and when the process exits meanwhile (see `pendingTempModules`). One is
+ * left behind by a process killed during the import, or by a thread terminated then (e.g. a query
+ * worker still starting when the queries are done): a later run removes it (see
+ * `removeStaleTempModules`).
  */
-export const TEMP_MODULE = /\.goatly-[0-9a-f]{8}-\d+-\d+\.mjs$/
+export const TEMP_MODULE = /\.goatly-[0-9a-f]{8}-(\d+)-\d+\.mjs$/
+
+/**
+ * The temp modules this thread is importing. `process.exit()` while one is imported (in a
+ * gatsby-config, e.g. after it printed what to run instead) skips the `finally` that removes it, so
+ * they are removed when the process exits.
+ */
+const pendingTempModules = new Set<string>()
+let removesOnExit = false
+
+function removeOnExit(tmpFile: string) {
+  pendingTempModules.add(tmpFile)
+  if (removesOnExit) return
+  removesOnExit = true
+  process.on("exit", () => {
+    for (const file of pendingTempModules) {
+      try {
+        fs.rmSync(file, { force: true })
+      } catch {
+        // (held open, or gone with its directory: a later run removes what is left)
+      }
+    }
+  })
+}
+
+/** whether a process with this id is running (any process: ids are reused) */
+function isProcessRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    // EPERM: it runs, as another user
+    return (e as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+/** how much older than this process a file is at least when its time says so (coarse clocks) */
+const START_MARGIN_MS = 5000
+/** the directories checked by `removeStaleTempModules` */
+const sweptDirs = new Set<string>()
+
+/**
+ * Removes the temp modules in `dir` that the process that wrote them can't be importing any more:
+ * the ones of processes that no longer run, and the ones under this process's id that are older
+ * than this process (ids are reused, in a container often by every run). The others stay, also
+ * those of a running process that has nothing to do with them (until a run after it ended). Once
+ * per directory, and on the main thread only: workers load files from the directories it loaded
+ * from, and the main thread's start is the process's.
+ */
+export function removeStaleTempModules(dir: string): void {
+  if (!isMainThread || sweptDirs.has(dir)) return
+  sweptDirs.add(dir)
+  let names: string[]
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return
+  }
+  const started = Date.now() - process.uptime() * 1000
+  for (const name of names) {
+    const pid = Number(TEMP_MODULE.exec(name)?.[1])
+    if (!pid) continue
+    const file = path.join(dir, name)
+    try {
+      const stale =
+        pid === process.pid
+          ? fs.statSync(file).mtimeMs < started - START_MARGIN_MS
+          : !isProcessRunning(pid)
+      if (stale) fs.rmSync(file, { force: true })
+    } catch {
+      // (removed meanwhile, or held open: a later run removes what is left)
+    }
+  }
+}
 
 function isInNodeModules(file: string) {
   return file.split(path.sep).includes("node_modules")
@@ -67,11 +143,14 @@ export async function importModule<T = any>(
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
   // Write next to the original so that bare specifiers resolve exactly like in the source.
   const tmpFile = `${file}.goatly-${hash}-${process.pid}-${threadId}.mjs`
-  await fs.promises.writeFile(tmpFile, code)
+  removeStaleTempModules(path.dirname(tmpFile))
+  removeOnExit(tmpFile)
   try {
+    await fs.promises.writeFile(tmpFile, code)
     return (await import(pathToFileURL(tmpFile).href)) as T
   } finally {
     await fs.promises.rm(tmpFile, { force: true })
+    pendingTempModules.delete(tmpFile)
   }
 }
 
