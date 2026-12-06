@@ -34,6 +34,7 @@ const input = (
     sample: { availMb, ownMb: 2000, limitMb: 16384, ageMs: 0 },
     pending: 40000,
     queriedPerSec: 1000,
+    bundlesReady: true,
     workers,
     ...more,
   }) satisfies GovernorInput
@@ -96,6 +97,13 @@ describe("memory governor rules", () => {
     expect(learned.initialCount({ availMb: 1600, ownMb: 300, limitMb: 2048, ageMs: 0 })).toBe(6)
     // (a 1 GB container: 128 MB floor, as much margin)
     expect(learned.initialCount({ availMb: 650, ownMb: 300, limitMb: 1024, ageMs: 0 })).toBe(2)
+    // (… and a worker took 160 MB beside its heap then: seats of 128 + 160 – within bounds)
+    const beside = (overheadMb: number) =>
+      createMemoryGovernor({ runtime: "node", maxWorkers: 8, needMb: 100, overheadMb })
+    expect(beside(160).overheadMb).toBe(160)
+    expect(beside(160).initialCount({ availMb: 650, ownMb: 300, limitMb: 1024, ageMs: 0 })).toBe(1)
+    expect(beside(5000).overheadMb).toBe(256)
+    expect(beside(1).overheadMb).toBe(32)
     const fixed = createMemoryGovernor({
       runtime: "node",
       maxWorkers: 5,
@@ -224,6 +232,16 @@ describe("memory governor rules", () => {
     expect(one.step(input(250, 200, [worker(0, { heapMb: 900 })])).shed).toEqual([
       { id: 0, own: false },
     ])
+    // (a worker on a page's last try is never stopped, and goes on building: the other one may go)
+    const lastTry = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    expect(
+      lastTry.step(
+        input(0, 400, [
+          worker(0, { heapMb: 3000, unit: "query", finalAttempt: true }),
+          worker(1, { heapMb: 900, unit: "query" }),
+        ]),
+      ).shed,
+    ).toEqual([{ id: 1, own: false }])
   })
 
   it("stops the workers that retire anyway first: the others go on building", () => {
@@ -478,6 +496,87 @@ describe("memory governor rules", () => {
     expect(retired).toBeGreaterThan(0)
   })
 
+  it("starts no worker while macOS says that memory is tight – and lets none go for it", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 5, needMb: 512 })
+    const ws = [0, 1].map((id) => worker(id, { heapMb: 150, liveMb: 120, unit: "query" }))
+    const at = (pressureLevel: "normal" | "warn") => (t: number) => ({
+      ...input(t, 6000, ws),
+      sample: { availMb: 6000, ownMb: 2000, limitMb: 16384, ageMs: 0, pressureLevel },
+    })
+    // (the level "warn" lasts for as long as memory is tight: a minute here)
+    let started = 0
+    let retired = 0
+    for (let t = 0; t <= 60_000; t += 250) {
+      const d = g.step(at("warn")(t))
+      started += d.spawn
+      retired += d.retire.length
+    }
+    expect(started).toBe(0)
+    expect(retired).toBe(0)
+    expect(g.state!.pressureMb).toBe(0)
+    expect(g.state!.stalled).toBe(0)
+    // normal again: the seats that are free are taken
+    expect(hold(g, 60_250, 5, at("normal")).spawn).toBe(3)
+  })
+
+  it("keeps the margin it assumes while the bundles are built", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 1, needMb: 512 })
+    const ws = [worker(0, { unit: "query" })]
+    // (the bundler's process is sure to take memory: as much as the floor stays on top of it)
+    hold(g, 0, 30, (t) => input(t, 12000, ws, { bundlesReady: false }))
+    expect(g.state!.marginMb).toBe(512)
+    // built: given up within seconds (half of it after every 10 s)
+    hold(g, 30_250, 9.75, (t) => input(t, 12000, ws))
+    expect(g.state!.marginMb).toBeGreaterThan(250)
+    expect(g.state!.marginMb).toBeLessThan(262)
+  })
+
+  it("measures what a worker takes beside its heap when workers are added – within bounds", () => {
+    // one worker runs (300 MB of heap), two more start and are ready a second later; meanwhile
+    // the main thread's memory changes by `main` MB – which is in the sample, too
+    const measured = (main: number) => {
+      const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+      const own = (t: number, ownMb: number, ws: WorkerView[]) => ({
+        ...input(t, 6000, ws),
+        sample: { availMb: 6000, ownMb, limitMb: 16384, ageMs: 0 },
+      })
+      const one = [worker(0, { unit: "query" })]
+      g.step(own(0, 2000, one))
+      const starting = [1, 2].map((id) => worker(id, { starting: true, heapMb: 0, liveMb: 0 }))
+      hold(g, 250, 0.75, (t) => own(t, 2000, [...one, ...starting]))
+      const three = [0, 1, 2].map((id) => worker(id, { unit: "query" }))
+      // (each of the two: 300 MB of heap and 100 MB beside it)
+      hold(g, 1250, 5, (t) => own(t, 2000 + 2 * 400 + main, three))
+      return g.overheadMb
+    }
+    // (half of the sample, half of what was assumed: 64 MB)
+    expect(measured(0)).toBe(82)
+    // the main thread gave 1 GB back, or took 4 GB: no less than 32 MB, no more than 256 MB
+    expect(measured(-1000)).toBe(48)
+    expect(measured(4000)).toBe(160)
+  })
+
+  it("starts a later run of the workers anew, with what it learned", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    const own = (t: number, ownMb: number, ws: WorkerView[]) => ({
+      ...input(t, 6000, ws),
+      sample: { availMb: 6000, ownMb, limitMb: 16384, ageMs: 0 },
+    })
+    // the first run: one worker, which told what it needs
+    for (let t = 0; t <= 5000; t += 250)
+      g.step(own(t, 2000, [worker(0, { needMb: 100, unit: "query" })]))
+    // the second one starts 15 s later with three (seats by that need: 128 + 64 MB, where three
+    // of the 704 MB assumed at first would not fit) – the main thread grew by 600 MB meanwhile
+    expect(g.initialCount({ availMb: 1500, ownMb: 2600, limitMb: 16384, ageMs: 0 })).toBe(3)
+    const three = [0, 1, 2].map((id) => worker(id, { unit: "query" }))
+    g.step(own(20_000, 3200, three))
+    // (the time between the runs is no late tick)
+    expect(g.state!.reactS).toBe(0.5)
+    hold(g, 20_250, 5, (t) => own(t, 3200, three))
+    // (… and the main thread's growth is not what the two workers more take beside their heaps)
+    expect(g.overheadMb).toBe(64)
+  })
+
   it("remembers what other processes took, for a while – but never keeps more than half for them", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 1, needMb: 512 })
     const ws = [worker(0, { unit: "query" })]
@@ -508,6 +607,16 @@ describe("memory governor rules", () => {
     // (no worker left: one starts when its seat is free beyond the floor)
     expect(admits(1300, [])).toBe(true)
     expect(admits(900, [])).toBe(false)
+    // the replacement, under the same id, is followed anew – also when the worker it replaces
+    // never got ready: a start takes the 2 s the replacement took, not the 6 s of both
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 2, needMb: 512 })
+    const first = worker(0, { unit: "query" })
+    const starting = worker(1, { starting: true, heapMb: 0, liveMb: 0 })
+    hold(g, 0, 4, (t) => input(t, 8000, [first, starting]))
+    expect(g.admitRespawn(input(4100, 8000, [first]))).toBe(true)
+    hold(g, 4250, 1.75, (t) => input(t, 8000, [first, starting]))
+    g.step(input(6250, 8000, [first, worker(1, { unit: "query" })]))
+    expect(g.state!.startS).toBe(2.25)
   })
 
   it("learns what a worker's heap has to hold, for the next build", () => {
@@ -669,6 +778,7 @@ function simulate(options: PlantOptions) {
       sample: sample(t),
       pending,
       queriedPerSec: 300 * ws.filter((w) => t >= w.startsAt + STARTS_IN).length,
+      bundlesReady: true,
       workers: views,
     })
     decisions.push(d)

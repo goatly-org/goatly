@@ -286,26 +286,53 @@ export const WORKER_NEED_FILE = "worker-need.json"
 const MAX_LEARNED_NEED_MB = 4096
 
 /**
- * What the heap of the site's query workers had to hold in the last build (MB, see the governor's
- * learnedNeedMb): the prior of this build's planning. Undefined when there is no (valid)
- * measurement.
+ * the version of the file: 2 holds what a worker's heap had to hold (`needMb`) and what a worker
+ * took beside its heap (`overheadMb`); before, `needMb` was a budget – 1.25 × that need
  */
-export function readWorkerNeed(cacheDir: string): number | undefined {
+const WORKER_NEED_VERSION = 2
+
+/** what the site's query workers needed in the last build (MB): the file, undefined when invalid */
+function readWorkerNeedFile(cacheDir: string): { needMb: number; overheadMb?: number } | undefined {
   try {
-    const { needMb } = JSON.parse(fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"))
+    const { version, needMb, overheadMb } = JSON.parse(
+      fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"),
+    )
     if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
-    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(1, needMb)))
+    return {
+      needMb: version === WORKER_NEED_VERSION ? needMb : needMb / 1.25,
+      overheadMb:
+        typeof overheadMb === "number" && Number.isFinite(overheadMb) && overheadMb > 0
+          ? overheadMb
+          : undefined,
+    }
   } catch {
     return undefined
   }
 }
 
-/** keeps what the site's query workers needed for the next build (see readWorkerNeed) */
-export function writeWorkerNeed(cacheDir: string, needMb: number) {
+/**
+ * What the heap of the site's query workers had to hold in the last build (MB, see the governor's
+ * learnedNeedMb): the prior of this build's planning. Undefined when there is no (valid)
+ * measurement.
+ */
+export function readWorkerNeed(cacheDir: string): number | undefined {
+  const file = readWorkerNeedFile(cacheDir)
+  return file && Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(1, file.needMb)))
+}
+
+/**
+ * keeps what the site's query workers needed for the next build (see readWorkerNeed) – and what a
+ * worker took beside its heap (`overheadMb`, see the governor's overheadMb)
+ */
+export function writeWorkerNeed(cacheDir: string, needMb: number, overheadMb?: number) {
   try {
     writeFileIfChanged(
       path.join(cacheDir, WORKER_NEED_FILE),
-      JSON.stringify({ needMb: Math.round(needMb) }) + "\n",
+      JSON.stringify({
+        version: WORKER_NEED_VERSION,
+        needMb: Math.round(needMb),
+        ...(overheadMb === undefined ? {} : { overheadMb: Math.round(overheadMb) }),
+      }) + "\n",
       { atomic: true },
     )
   } catch {}
@@ -331,6 +358,8 @@ export function createAdaptivePool(
     runtime: RUNTIME,
     maxWorkers,
     needMb: plan.perWorkerMb,
+    // (what a worker took beside its heap in the last build)
+    overheadMb: cacheDir ? readWorkerNeedFile(cacheDir)?.overheadMb : undefined,
     reserveMb: reserve > 0 ? reserve : undefined,
     timeScale,
   })
@@ -376,7 +405,7 @@ export function createAdaptivePool(
       sampler.close()
       // (what the workers needed: the next build's prior – only when they reported)
       const learned = governor.learnedNeedMb
-      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned)
+      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned, governor.overheadMb)
     },
   }
 }
@@ -875,6 +904,7 @@ export function createQueryWorkers(
           sample,
           pending: pending(),
           queriedPerSec: queriedPerSec(now),
+          bundlesReady: !!job,
           workers: live().map(view),
         })
         const setBudget = (s: Slot, mb: number) => {

@@ -483,6 +483,9 @@ async function runBuild(
     clearSlimNodes()
     ds.trimCache?.()
     releaseCaches()
+    // (2 CPUs: whether both workers fit is decided now – by the memory that is free without the
+    // garbage of sourcing)
+    if (allOrNone) collectGarbage()
   }
   // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
   setHeapGrowing()

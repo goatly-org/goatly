@@ -14,10 +14,11 @@
  * - **What is left free.** T = Φ + σ. The floor Φ is never given up: 4·√limit MB (256 MB of 4 GB,
  *   512 MB of 16 GB, 1 GB of 64 GB) or `reserveMb`. The margin σ is the disturbance that was
  *   measured: the most other processes took within the time workers need to answer (a lower
- *   budget, a retirement). Before anything is measured it is Φ; either is given up within seconds
- *   (a half-life of 10 s: memory is used again soon after others took some – when they take it
- *   time and again, starts that had to be undone make the next ones wait). It never takes more
- *   than half of what the workers could have.
+ *   budget, a retirement). Before anything is measured it is Φ – and it stays Φ while the renderer
+ *   bundles are built: the bundler's process is sure to take memory, and no budget holds it back;
+ *   either is given up within seconds (a half-life of 10 s: memory is used again soon after others
+ *   took some – when they take it time and again, starts that had to be undone make the next ones
+ *   wait). It never takes more than half of what the workers could have.
  * - **Budgets.** The pool is shared out as heap budgets (water filling: equal shares, but no
  *   worker gets less than it needs nor more than its cap). A worker measures its heap against its
  *   budget and drops its caches when it fills up – the budgets are the continuous backpressure,
@@ -32,7 +33,9 @@
  *   moments (the patience: twice the time a start takes, doubled whenever a start had to be undone
  *   soon after, halved again when one lasted) covers what the workers need plus a seat for each
  *   new one (a worker's need and the memory it takes beside its heap: by how much the build grew
- *   when workers were added), and the time they save is at least the time they take to start.
+ *   when workers were added – within bounds, the main thread's own growth is in it –, until then
+ *   what the previous build measured), and the time they save is at least the time they take to
+ *   start.
  *   When one more is wanted and only the caches of workers whose need is not known are in the way,
  *   one of them is asked to drop them (a probe: its budget at its live heap) – then it is known.
  *   Workers retire (they finish what they hold, then stop) when what the workers need no longer
@@ -45,13 +48,14 @@
  *   takes to stay above it (their pages are built again) – those that retire anyway, then the
  *   largest, and the last worker that builds pages only when half the floor is gone.
  * - **Memory pressure.** When the system keeps stalling for memory (Linux' PSI, macOS's pressure
- *   level), the memory counted as available is not there for the taking: the pool is capped at
- *   what the workers hold (no lower than what they need), and every second the cap loses the
- *   stalled share of it; without stalls it doubles every 10 s until it is out of the way. Stalls
- *   count once they last – more than 7% of the last 10 s, where losing and doubling meet: they
- *   take the build down to one worker within seconds (a worker retires once the cap is half a
- *   worker short). Stalls that pass, like those of a container that reclaims file cache at its
- *   limit, do nothing.
+ *   level "critical"), the memory counted as available is not there for the taking: the pool is
+ *   capped at what the workers hold (no lower than what they need), and every second the cap
+ *   loses the stalled share of it; without stalls it doubles every 10 s until it is out of the
+ *   way. Stalls count once they last – more than 7% of the last 10 s, where losing and doubling
+ *   meet: they take the build down to one worker within seconds (a worker retires once the cap is
+ *   half a worker short). Stalls that pass, like those of a container that reclaims file cache at
+ *   its limit, do nothing. macOS's level "warn" – memory is tight, for as long as it is – only
+ *   keeps more workers from starting.
  *
  * Pure: no I/O, no timers – the inputs carry the time (deterministic, tested against a model).
  */
@@ -130,6 +134,8 @@ export interface GovernorInput {
   pending: number
   /** pages queried per second (recently) */
   queriedPerSec: number
+  /** the renderer bundles are built (until then the bundler's process takes memory, too) */
+  bundlesReady: boolean
   workers: WorkerView[]
 }
 
@@ -159,6 +165,8 @@ export interface GovernorOptions {
    * datastore: what the site's workers needed in the previous build, else 512)
    */
   needMb: number
+  /** the memory a worker takes beside its heap (MB) until it is measured: the previous build's */
+  overheadMb?: number
   /** memory (MB) always left free (default: 4·√limit) */
   reserveMb?: number
   /** scales every duration (tests: 0.1 runs ten times as fast); rates are per scaled second */
@@ -185,8 +193,11 @@ const START = 1
 const OVERHEAD = MIN_BUDGET / 2
 /** the patience doubles at most this often */
 const MAX_BACKOFF = 64
-/** the stalled share macOS's pressure levels stand for */
-const PRESSURE_SHARE = { normal: 0, warn: 0.1, critical: 0.5 } as const
+/**
+ * the stalled share macOS's pressure levels stand for ("warn" is no stall: the system compresses
+ * memory, for as long as it is tight – it only keeps workers from starting)
+ */
+const PRESSURE_SHARE = { normal: 0, warn: 0, critical: 0.5 } as const
 
 const ceil64 = (mb: number) => Math.ceil(mb / BUDGET_STEP) * BUDGET_STEP
 const floor64 = (mb: number) => Math.floor(mb / BUDGET_STEP) * BUDGET_STEP
@@ -315,7 +326,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
   /** since when pages are queried (s) */
   let querying: number | undefined
   /** the memory a worker takes beside its heap (MB), and the build's own memory without workers */
-  let overhead = OVERHEAD
+  let overhead = clamp(options.overheadMb ?? OVERHEAD, OVERHEAD / 2, 4 * OVERHEAD)
   let baseOwn: number | undefined
   /** the build's own memory beyond the workers' heaps (MB), when it had `n` ready workers */
   let anchor: { n: number; rest: number } | undefined
@@ -570,15 +581,27 @@ export function createMemoryGovernor(options: GovernorOptions) {
       return most > 0 ? Math.ceil(most) : undefined
     },
 
+    /** the memory a worker takes beside its heap (MB), as measured so far: the next build's prior */
+    get overheadMb(): number {
+      return overhead
+    },
+
     /**
      * how many workers to start with (0: none fits – the main thread builds): those whose seats fit
-     * into the free memory now; more start during the run as memory turns out to be there
+     * into the free memory now; more start during the run as memory turns out to be there. Asked
+     * when a run of the workers starts: what the governor followed of an earlier run's workers and
+     * ticks ends here (what it learned stays: needs, a worker's start and overhead, the patience)
      */
     initialCount(sample: GovernorSample): number {
-      baseOwn = sample.ownMb
       const floorMb = floorFor(sample.limitMb)
-      const t = lastT
-      const room = sample.availMb - floorMb - marginFor(floorMb, sample.availMb - floorMb, t)
+      const room = sample.availMb - floorMb - marginFor(floorMb, sample.availMb - floorMb, lastT)
+      baseOwn = sample.ownMb
+      anchor = undefined
+      overSince = undefined
+      querying = undefined
+      lastT = undefined
+      lagPeak = 0
+      tracks.clear()
       const needMb = state?.needMb ?? options.needMb
       return clamp(Math.floor(room / (seatHeap(needMb) + overhead)), 0, options.maxWorkers)
     },
@@ -586,6 +609,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
     /** whether a worker that ran out of memory may be replaced now */
     admitRespawn(input: GovernorInput): boolean {
       const t = secs(input.t)
+      // (the worker to replace is gone: its replacement, under its id, is followed anew – also
+      // when the one it replaces never got ready)
+      const ids = new Set(input.workers.map((w) => w.id))
+      for (const id of tracks.keys()) if (!ids.has(id)) tracks.delete(id)
       const { assessment: s, seatHeapMb } = assess(input, t)
       if (s.zone === "red") return false
       const n = input.workers.filter((w) => !w.retiring && !w.finished).length
@@ -608,7 +635,9 @@ export function createMemoryGovernor(options: GovernorOptions) {
 
       // σ: the most other processes took within the time the workers need to answer – a lower
       // budget at their next heap check, a retirement after a moment –, forgotten within seconds
-      watching ??= t
+      // (nothing of the margin that is only assumed is given up while the bundles are built: the
+      // bundler's process is sure to take memory, and no budget holds it back)
+      if (watching === undefined || !input.bundlesReady) watching = t
       const answer = RESPONSE + 2 * reactS(input.sample)
       let took = 0
       for (const h of history) if (h.t >= t - answer - 1e-9) took = Math.max(took, h.c - c)
@@ -646,7 +675,13 @@ export function createMemoryGovernor(options: GovernorOptions) {
       else if (!anyStarting) {
         if (!anchor || ready <= anchor.n) anchor = { n: ready, rest }
         else if (t - lastReady >= settleS() - 1e-9) {
-          const measured = Math.max(0, (rest - anchor.rest) / (ready - anchor.n))
+          // (within bounds: what the main thread took or gave back meanwhile is in the sample,
+          // too)
+          const measured = clamp(
+            (rest - anchor.rest) / (ready - anchor.n),
+            OVERHEAD / 2,
+            4 * OVERHEAD,
+          )
           overhead = 0.5 * overhead + 0.5 * measured
           anchor = { n: ready, rest }
         }
@@ -697,7 +732,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
               relief(y) - relief(x) ||
               x.bufferedMb - y.bufferedMb,
           )
-        let building = candidates.filter((w) => !w.retiring).length
+        // (the workers that go on building pages: also one on a page's last try, which is never
+        // stopped)
+        let building = workers.filter(
+          (w) => w.unit !== "finish" && !w.finished && !w.retiring,
+        ).length
         let missing = floorMb - s.forecastMb
         let stopped = 0
         for (const victim of candidates) {
@@ -783,6 +822,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
         !active.some((x) => !x.settled) &&
         t - Math.max(lastReady, lastSpawn) >= settleS() - 1e-9 &&
         t - lastDown >= patience - 1e-9 &&
+        // (macOS: memory is tight – the workers that run stay, no more start)
+        input.sample.pressureLevel !== "warn" &&
         (watched || n === 0)
       let seats = 0
       if (mayStart) {

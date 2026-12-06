@@ -423,6 +423,12 @@ async function main(data: QueryWorkerData) {
     /** what the guard measured against at its last check */
     let guardBudget = measuredAgainst()
     /**
+     * the results (bytes) this worker held for rendering when the guard measured what the heap has
+     * to hold (its `need`), and when it last dropped the caches: they were in those heaps
+     */
+    let heldAtNeed = 0
+    let heldAtRelease = 0
+    /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: what the
      * guard knows about the heap follows a budget the adaptive pool changed (a lower one applies
      * with this check); the slim nodes follow it, too
@@ -435,7 +441,14 @@ async function main(data: QueryWorkerData) {
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
       const releases = guard.releases
+      const needed = guard.need
       guard.afterBatch()
+      if (guard.releases !== releases) heldAtRelease = bufferedBytes
+      // (measured now: by a release, or by a heap that came back – else what the last release left
+      // counts again)
+      if (guard.need !== needed)
+        heldAtNeed =
+          guard.releases !== releases || guard.need > needed ? bufferedBytes : heldAtRelease
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
       if (control) {
         const used = Math.round(heapUsedMb())
@@ -444,9 +457,9 @@ async function main(data: QueryWorkerData) {
         // (the caches were dropped and the memory went back to the OS: what the heap takes from
         // the machine starts here again)
         if (guard.releases !== releases) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
-        // what the heap has to hold, as the releases told – without the results held for
-        // rendering, which come and go
-        const need = guard.need * (now ?? 0) - bufferedBytes / 1048576
+        // what the heap has to hold, as the releases told – without the results it held for
+        // rendering then, which come and go (those held now are no measure of that heap)
+        const need = guard.need * (now ?? 0) - heldAtNeed / 1048576
         if (need > 0) Atomics.store(control, WorkerControl.NEED, Math.max(1, Math.round(need)))
       }
       publish()

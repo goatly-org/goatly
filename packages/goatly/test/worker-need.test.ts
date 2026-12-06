@@ -20,6 +20,20 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     expect(readWorkerNeed(dir)).toBeUndefined()
     writeWorkerNeed(dir, 383.4)
     expect(readWorkerNeed(dir)).toBe(383)
+    // (with what a worker took beside its heap, once that is known)
+    writeWorkerNeed(dir, 383.4, 96.2)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, WORKER_NEED_FILE), "utf8"))).toEqual({
+      version: 2,
+      needMb: 383,
+      overheadMb: 96,
+    })
+    expect(readWorkerNeed(dir)).toBe(383)
+  })
+
+  it("reads the file of an earlier version, which held a budget: 1.25 × the need", () => {
+    const dir = tmp()
+    fs.writeFileSync(path.join(dir, WORKER_NEED_FILE), JSON.stringify({ needMb: 640 }))
+    expect(readWorkerNeed(dir)).toBe(512)
   })
 
   it("ignores a broken file and trusts no value above 4 GB", () => {
@@ -27,13 +41,13 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     const file = path.join(dir, WORKER_NEED_FILE)
     fs.writeFileSync(file, "{")
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: "big" }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: "big" }))
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: 0 }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 0 }))
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: 100 }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 100 }))
     expect(readWorkerNeed(dir)).toBe(100)
-    fs.writeFileSync(file, JSON.stringify({ needMb: 99999 }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 99999 }))
     expect(readWorkerNeed(dir)).toBe(4096)
   })
 })
