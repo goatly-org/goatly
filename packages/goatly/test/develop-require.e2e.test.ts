@@ -39,6 +39,8 @@ const files: Record<string, string | Buffer> = {
         name: "virtual-thing",
         resolveId: (id) => (id === "virtual:thing" ? "\\0virtual:thing" : null),
         load: (id) => (id === "\\0virtual:thing" ? "export default { v: 1 }" : null),
+        // (a hook that waits, as plugins have that look at the changed file)
+        hotUpdate: async ({ read }) => void (await read()),
       },
     ],
   },
@@ -193,12 +195,21 @@ describe("e2e: require() in develop and in the build", () => {
     // (the page that requires it is not touched: the dev server made its code for the other form)
     const rows = async () =>
       rowsOf(await (await fetch(url("/"), { headers: { accept: "text/html" } })).text())
-    for (const [content, want] of [
-      [changing.commonJs, expectedCommonJs],
-      [changing.esModule, expected],
+    for (const [content, was, want] of [
+      [changing.commonJs, expected, expectedCommonJs],
+      [changing.esModule, expectedCommonJs, expected],
     ] as const) {
       fs.writeFileSync(path.join(dir, "src/lib/changing.js"), content)
-      await expect.poll(rows).toEqual(want)
+      // (never the file's new content with the call that was written for its other form)
+      const seen = new Set<string>()
+      await expect
+        .poll(async () => {
+          const now = await rows()
+          seen.add(now.at(-1)!)
+          return now
+        })
+        .toEqual(want)
+      expect([...seen].filter((row) => row !== was.at(-1) && row !== want.at(-1))).toEqual([])
       if (chromium)
         expect(await rowsInBrowser()).toEqual({
           rows: want,

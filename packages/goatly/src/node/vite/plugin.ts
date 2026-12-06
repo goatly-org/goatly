@@ -212,7 +212,8 @@ const esModuleSourceCache = new Map<string, { mtimeMs: number; esModule: boolean
  * its own (see `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a
  * production build. That is a file that is no script (an image or another asset, CSS, what a plugin
  * compiles to a module) or one with a query such as `?raw`, a module that a Vite plugin provides
- * (a virtual module), and an ES module among the source files (the site's and its plugins').
+ * under an id that starts with `\0` (a virtual module, by Rollup's convention), and an ES module
+ * among the source files (the site's and its plugins').
  * Not JSON and CommonJS modules, whose `require()` returns the value itself, nor dependencies: Vite
  * pre-bundles them for the browser and Node loads them for server rendering, and the interop of
  * `require()` covers both forms.
@@ -287,26 +288,34 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
      * modules whose calls were written for the other form are transformed again: Vite keeps what it
      * made of the modules that import a changed one.
      */
-    async hotUpdate({ type, file, read }) {
+    async hotUpdate({ type, file, read, server }) {
       if (type === "delete") return
       // (its time may be the same as before on a file system with coarse times)
       esModuleSourceCache.delete(file)
-      const requirers = requiredAsEsModule.get(requiredKey(this.environment.name, file))
-      if (!requirers) return
+      // In every environment at once, and without waiting: Vite has only soft-invalidated the
+      // requiring modules, so until they are invalidated here a request gets their old code with
+      // the file's new content (this hook runs for the client first, and other plugins' hooks
+      // may wait before it runs for server rendering).
+      const affected = Object.values(server.environments).flatMap((environment) => {
+        const requirers = requiredAsEsModule.get(requiredKey(environment.name, file))
+        return requirers?.size ? [{ graph: environment.moduleGraph, requirers }] : []
+      })
+      if (!affected.length) return
       let esModule: boolean
       try {
-        esModule = !isCommonJsSource(await read())
+        // (empty: caught while it is being written, which Vite's `read` waits for)
+        esModule = !isCommonJsSource(fs.readFileSync(file, "utf8") || (await read()))
       } catch {
         return
       }
-      const graph = this.environment.moduleGraph
-      for (const [id, was] of requirers) {
-        if (was === esModule) continue
-        // (its next transform records the form it then finds)
-        requirers.delete(id)
-        const requirer = graph.getModuleById(id)
-        if (requirer) graph.invalidateModule(requirer)
-      }
+      for (const { graph, requirers } of affected)
+        for (const [id, was] of requirers) {
+          if (was === esModule) continue
+          // (its next transform records the form it then finds)
+          requirers.delete(id)
+          const requirer = graph.getModuleById(id)
+          if (requirer) graph.invalidateModule(requirer)
+        }
     },
     resolveId(id) {
       // the renderer's runtime modules are real files (see node/renderer.ts)
