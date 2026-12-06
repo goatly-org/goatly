@@ -7,7 +7,6 @@ import { createMemorySampler } from "../utils/memory-signals"
 import {
   CONTROL_SLOTS,
   createMemoryGovernor,
-  MIN_BUDGET,
   WorkerControl,
   type GovernorInput,
   type GovernorSample,
@@ -18,6 +17,7 @@ import { fileURLToPath } from "node:url"
 import path from "node:path"
 import {
   availableMemoryMb,
+  DEFAULT_WORKER_NEED_MB,
   RUNTIME,
   type QueryWorkerPlan,
   outOfMemoryHint,
@@ -287,25 +287,56 @@ export const WORKER_NEED_FILE = "worker-need.json"
 const MAX_LEARNED_NEED_MB = 4096
 
 /**
- * What the site's query workers needed in the last build (MB, see the governor's learnedNeedMb):
- * the prior of this build's planning. Undefined when there is no (valid) measurement.
+ * the version of the file: with 2, `needMb` is what a worker's heap had to hold – the most of what
+ * the workers told or, for those that never had to drop their caches, of their live heaps – and
+ * `toldMb` the most of what they told (left out: none did). A file without a version holds a
+ * budget: 1.25 × a live heap, which no worker told
  */
-export function readWorkerNeed(cacheDir: string): number | undefined {
+const WORKER_NEED_VERSION = 2
+
+/**
+ * What the heap of the site's query workers had to hold in the last build (MB, see the governor's
+ * learnedNeedMb): the prior of this build's planning. Undefined when there is no (valid)
+ * measurement.
+ *
+ * `allOrNone`: for a build that starts all of its workers or none. The live heap of a worker that
+ * never had to drop its caches is an upper bound of what it needs, with the caches in it: here it
+ * counts for no more than what a build without a file assumes (unless the workers told more) – a
+ * build that starts no worker measures nothing, writes no file and would be kept from starting by
+ * the same bound every time.
+ */
+export function readWorkerNeed(cacheDir: string, allOrNone = false): number | undefined {
   try {
-    const { needMb } = JSON.parse(fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"))
+    const { version, needMb, toldMb } = JSON.parse(
+      fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"),
+    )
     if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
-    return Math.round(Math.min(MAX_LEARNED_NEED_MB, Math.max(MIN_BUDGET, needMb)))
+    if (version !== undefined && version !== WORKER_NEED_VERSION) return undefined
+    // (rounded down: 1.25 × the result is no more than the budget it was)
+    let need = version === undefined ? Math.floor(needMb / 1.25) : Math.round(needMb)
+    if (allOrNone) {
+      const told = typeof toldMb === "number" && toldMb > 0 ? toldMb : 0
+      need = Math.min(need, Math.max(Math.round(told), DEFAULT_WORKER_NEED_MB))
+    }
+    return Math.min(MAX_LEARNED_NEED_MB, Math.max(1, need))
   } catch {
     return undefined
   }
 }
 
-/** keeps what the site's query workers needed for the next build (see readWorkerNeed) */
-export function writeWorkerNeed(cacheDir: string, needMb: number) {
+/**
+ * keeps what the site's query workers needed for the next build (see readWorkerNeed): the most of
+ * all (`needMb`), and of what they told (`toldMb`, when a worker did)
+ */
+export function writeWorkerNeed(cacheDir: string, needMb: number, toldMb?: number) {
   try {
     writeFileIfChanged(
       path.join(cacheDir, WORKER_NEED_FILE),
-      JSON.stringify({ needMb: Math.round(needMb) }) + "\n",
+      JSON.stringify({
+        version: WORKER_NEED_VERSION,
+        needMb: Math.round(needMb),
+        ...(toldMb ? { toldMb: Math.round(toldMb) } : {}),
+      }) + "\n",
       { atomic: true },
     )
   } catch {}
@@ -313,7 +344,11 @@ export function writeWorkerNeed(cacheDir: string, needMb: number) {
 
 /**
  * The adaptive pool of a build (see AdaptivePool): `maxWorkers` is the most query workers, the
- * plan's heap limits stay their hard limits (budgets are kept below them).
+ * heap limits planned for a run of the workers stay their hard limits (budgets are kept below
+ * them).
+ * `planHeap`: the workers' heaps for the memory (MB) that is free when a run of them starts and
+ * the `pages` whose queries that run runs (the build's, when not given) – else the plan's, made
+ * when the build planned (the main thread's garbage counted as memory in use).
  * GOATLY_MEMORY_RESERVE_MB: the memory always left free; internal (tests):
  * GOATLY_GOVERNOR_TIME_SCALE, GOATLY_GOVERNOR_TRACE=<file>, GOATLY_TEST_MEMORY.
  * `cacheDir`: where what the workers needed is kept for the next build's plan (on close).
@@ -323,6 +358,7 @@ export function createAdaptivePool(
   plan: QueryWorkerPlan,
   env: NodeJS.ProcessEnv = process.env,
   cacheDir?: string,
+  planHeap: (availableMb: number, pages?: number) => WorkerHeap = () => plan.heap,
 ) {
   const sampler = createMemorySampler({ env })
   const reserve = Number(env.GOATLY_MEMORY_RESERVE_MB)
@@ -336,7 +372,7 @@ export function createAdaptivePool(
   })
   const { heap } = plan
   // (Node: below the hard limit, where V8 would stop the worker; Bun: a budget the user set, else
-  // up to 4 GB)
+  // up to 4 GB – what this reads of the plan's heap does not change with the memory)
   const capMb = (limitMb: number | undefined) =>
     heap.soft
       ? heap.source === "default"
@@ -344,12 +380,24 @@ export function createAdaptivePool(
         : (heap.limitMb ?? 4096)
       : Math.floor(0.9 * (limitMb ?? 4096))
   const sample = (progress: { queried: number }) => sampler.sample(progress)
-  const first = sample({ queried: 0 })
-  // (at least one: with little memory a worker that renders as it goes, on a small budget, needs
-  // less than the main thread, which holds every result until it renders – and more workers can
-  // start once memory frees up; when even that one has to stop, the main thread builds the rest a
-  // render batch at a time)
-  const initialCount = Math.max(1, Math.min(maxWorkers, governor.initialCount(first)))
+  /**
+   * How many workers a run starts with – those whose seats fit into the memory that is free now,
+   * `atLeast` or more –, with which heaps (`pages`: see planHeap), and how to say so. At least
+   * one: with little memory a worker that renders as it goes, on a small budget, needs less than
+   * the main thread, which holds every result until it renders – and more workers can start once
+   * memory frees up; when even that one has to stop, the main thread builds the rest a render
+   * batch at a time
+   */
+  const startPlan = (atLeast = 1, pages?: number) => {
+    const now = sample({ queried: 0 })
+    const count = Math.max(atLeast, 1, Math.min(maxWorkers, governor.initialCount(now)))
+    return {
+      count,
+      // (by the memory that is free now, like their number)
+      heap: planHeap(Math.max(0, Math.floor(now.availMb)), pages),
+      text: `query workers follow the free memory: ${count} of at most ${maxWorkers} to start (${formatMb(now.availMb)} free of ${formatMb(now.limitMb)}, this build uses ${formatMb(now.ownMb)})${count < maxWorkers ? " – more start when memory frees up" : ""}`,
+    }
+  }
   const pool: AdaptivePool = {
     governor,
     sample,
@@ -360,16 +408,14 @@ export function createAdaptivePool(
   }
   return {
     pool,
-    initialCount,
-    /** the count to start a later run with (the memory free now) */
-    countNow: () =>
-      Math.max(1, Math.min(maxWorkers, governor.initialCount(sample({ queried: 0 }), true))),
-    startText: `query workers follow the free memory: ${initialCount} of at most ${maxWorkers} to start (${formatMb(first.availMb)} free of ${formatMb(first.limitMb)}, this build uses ${formatMb(first.ownMb)})${initialCount < maxWorkers ? " – more start when memory frees up" : ""}`,
+    /** the workers that fit now, before the build decided how to run its queries */
+    initialCount: startPlan().count,
+    startPlan,
     close: () => {
       sampler.close()
       // (what the workers needed: the next build's prior – only when they reported)
       const learned = governor.learnedNeedMb
-      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned)
+      if (cacheDir && learned !== undefined) writeWorkerNeed(cacheDir, learned, governor.toldNeedMb)
     },
   }
 }
@@ -838,7 +884,7 @@ export function createQueryWorkers(
         const pending = () => items.length - next + requeue.reduce((n, q) => n + q.length, 0)
         const view = (s: Slot): WorkerView => {
           const heapMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.HEAP) : 0
-          // (its heap after its last heap check)
+          // (its heap after the last collection of its old generation)
           const checkedMb = s.ctl ? Atomics.load(s.ctl, WorkerControl.LIVE) : 0
           const unit = s.unit
           return {
@@ -846,7 +892,10 @@ export function createQueryWorkers(
             starting: !s.ready,
             retiring: !!s.retiring,
             heapMb,
-            liveMb: checkedMb || heapMb,
+            // (a collection since the heap was published: the heap in use is the newer number)
+            liveMb: checkedMb ? Math.min(checkedMb, heapMb || checkedMb) : heapMb,
+            paidMb: s.ctl ? Atomics.load(s.ctl, WorkerControl.PEAK) : heapMb,
+            needMb: s.ctl ? Atomics.load(s.ctl, WorkerControl.NEED) : 0,
             bufferedMb: s.bufferedBytes / MB,
             budgetMb: s.budgetMb ?? adaptive!.capMb(s.limitMb),
             capMb: adaptive!.capMb(s.limitMb),
@@ -863,9 +912,9 @@ export function createQueryWorkers(
         const governorInput = (now: number, sample: GovernorSample): GovernorInput => ({
           t: now,
           sample,
-          bundlesReady: !!job,
           pending: pending(),
           queriedPerSec: queriedPerSec(now),
+          bundlesReady: !!job,
           workers: live().map(view),
         })
         const setBudget = (s: Slot, mb: number) => {
@@ -911,12 +960,11 @@ export function createQueryWorkers(
             const s = byId.get(id)
             if (s) setBudget(s, budget)
           }
-          if (d.shed) {
-            const victim = byId.get(d.shed.id)
-            if (victim) {
-              const failure = shed(victim, d.shed.own, sample)
-              if (failure) return fail(failure)
-            }
+          for (const { id, own } of d.shed) {
+            const victim = byId.get(id)
+            if (!victim || victim.dead) continue
+            const failure = shed(victim, own, sample)
+            if (failure) return fail(failure)
           }
           for (const id of d.retire) {
             const s = byId.get(id)
@@ -935,7 +983,7 @@ export function createQueryWorkers(
             if (s && !s.dead && s.ready && !s.unit && !s.finished)
               post(s, "query", [], { type: "query", id: messageId++, items: [] })
           }
-          if (d.spawn) {
+          for (let k = 0; k < d.spawn; k++) {
             // (the rung of the pages that wait for a retry, one worker at the highest at a time)
             let rung = 0
             for (let level = requeue.length - 1; level > 0; level--)
@@ -947,17 +995,7 @@ export function createQueryWorkers(
             const used = new Set(live().map((o) => o.id))
             let id = 0
             while (used.has(id)) id++
-            const n = live().filter((o) => !o.retiring).length + 1
-            const added = spawn(
-              id,
-              rung,
-              adaptive.governor.initialBudget(
-                sample,
-                n,
-                adaptive.capMb(workerLimitMb(heap, rung)),
-                !!job,
-              ),
-            )
+            const added = spawn(id, rung, d.spawnBudgetMb)
             added.added = true
             stats.added++
           }
@@ -970,7 +1008,7 @@ export function createQueryWorkers(
               .filter((o) => !o.retiring)
               .map((o) => o.budgetMb ?? 0)
             reporter.verbose(
-              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, leaving ${mb(state.freeTargetMb)}, ${d.note}${
+              `query workers: ${before} → ${after} (${mb(sample.availMb)} free, leaving ${mb(state.freeTargetMb)}, a worker needs ${mb(state.needMb)}, ${d.note}${
                 budgets.length ? `; budgets ${mb(Math.min(...budgets))}` : ""
               })`,
             )
@@ -990,10 +1028,21 @@ export function createQueryWorkers(
               d.zone,
               queriedTotal,
               live()
-                .map((o) => `${o.id}:${o.budgetMb}:${view(o).heapMb}${o.retiring ? "r" : ""}`)
+                .map((o) => {
+                  const w = view(o)
+                  return `${o.id}:${o.budgetMb}:${w.heapMb}:${w.paidMb}:${w.needMb}${o.retiring ? "r" : ""}`
+                })
                 .join(" "),
               Math.round(state.freeTargetMb),
               d.note,
+              // (what the governor measured: the margin, what pressure took back, the forecast, a
+              // worker's overhead and seat, the patience)
+              Math.round(state.marginMb),
+              Math.round(state.pressureMb),
+              Math.round(state.forecastMb),
+              Math.round(state.overheadMb),
+              Math.round(state.seatMb),
+              state.patienceS.toFixed(1),
             ]
             try {
               fs.appendFileSync(adaptive.traceFile, `${row.join(",")}\n`)

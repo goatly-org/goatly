@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { actionsFor, freshState } from "./helpers"
 import { normalizeConfig } from "../src/node/config"
 import { createProd404Plugin } from "../src/node/internal-plugins/data-bridge"
-import { cascadeIdle, waitForCascade } from "../src/node/api-runner"
+import { cascadeIdle, pageRunsInProgress, waitForCascade } from "../src/node/api-runner"
 import { getActionsForApi } from "../src/node/actions"
 import { store } from "../src/node/redux"
 import type { FlattenedPlugin } from "../src/node/types"
@@ -121,6 +121,112 @@ describe("onCreatePage", () => {
     expect(later).not.toHaveBeenCalled()
     // (prod-404-500 ran first: its copy reached both)
     expect(paths()).toEqual([])
+  })
+
+  it("a page that a plugin replaces at the same path reaches the later plugins once, as the new page", async () => {
+    // gatsby-plugin-i18n: deletePage(page), then createPage with the same path and more context
+    const calls: string[] = []
+    const record = (name: string) => ({
+      name,
+      module: {
+        onCreatePage: ({ page }: any) => void calls.push(`${name} ${JSON.stringify(page.context)}`),
+      },
+    })
+    const replacer = (wait: boolean) => ({
+      name: "replacer",
+      module: {
+        onCreatePage: async ({ page, actions }: any) => {
+          if (wait) await new Promise((resolve) => setTimeout(resolve, 5))
+          actions.deletePage(page)
+          actions.createPage({ ...page, context: { ...page.context, langKey: "en" } })
+        },
+      },
+    })
+    for (const wait of [false, true]) {
+      calls.length = 0
+      setup([record("earlier"), replacer(wait), record("later")])
+      create("/a/")
+      await waitForCascade()
+      // (the new page is the replacer's: it goes to all the others, the earlier one included)
+      expect(calls).toEqual(["earlier {}", 'earlier {"langKey":"en"}', 'later {"langKey":"en"}'])
+      expect(store.getState().pages.get("/a/")!.context).toEqual({ langKey: "en" })
+      expect(cascadeIdle()).toBe(true)
+    }
+  })
+
+  it("a page that a plugin creates again without deleting it still reaches the later plugins, like Gatsby", async () => {
+    const later: unknown[] = []
+    setup([
+      {
+        name: "updater",
+        module: {
+          onCreatePage: ({ page, actions }: any) =>
+            actions.createPage({ ...page, context: { ...page.context, house: "Gryffindor" } }),
+        },
+      },
+      { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.context) } },
+    ])
+    create("/a/")
+    await waitForCascade()
+    expect(later).toEqual([{ house: "Gryffindor" }, {}])
+  })
+
+  it("deleting another page, or a page whose run has ended, stops no run", async () => {
+    const later: string[] = []
+    setup([
+      {
+        name: "deleter",
+        module: {
+          onCreatePage: ({ page, actions }: any) => {
+            if (page.path === "/b/") actions.deletePage({ path: "/a/" })
+          },
+        },
+      },
+      { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.path) } },
+    ])
+    create("/a/")
+    await waitForCascade()
+    create("/b/")
+    await waitForCascade()
+    // /a/ is created again after it was deleted: a run of its own, which nothing stops
+    create("/a/")
+    await waitForCascade()
+    expect(later).toEqual(["/a/", "/b/", "/a/"])
+  })
+
+  it("a plugin that moves the page it gets (assigns page.path) ends the page's run", async () => {
+    // gatsby-plugin-remove-trailing-slashes: the path is changed on the page object the run has
+    const later: string[] = []
+    const mover = {
+      name: "mover",
+      module: {
+        onCreatePage: ({ page, actions }: any) => {
+          if (!page.path.endsWith("/")) return
+          const oldPage = { ...page }
+          page.path = page.path.slice(0, -1)
+          actions.deletePage(oldPage)
+          actions.createPage(page)
+        },
+      },
+    }
+    setup(
+      [
+        mover,
+        { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.path) } },
+      ],
+      { trailingSlash: "ignore" },
+    )
+    const before = pageRunsInProgress()
+    for (const round of [1, 2]) {
+      create("/a/")
+      create("/b/")
+      await waitForCascade()
+      expect(cascadeIdle()).toBe(true)
+      // the runs of /a/ and /b/ stopped where they were deleted, and none is left behind
+      expect([round, later]).toEqual([round, ["/a", "/b"]])
+      expect(pageRunsInProgress()).toBe(before)
+      later.length = 0
+    }
   })
 
   it("a page doesn't reach the plugin that created it (pluginSource)", async () => {

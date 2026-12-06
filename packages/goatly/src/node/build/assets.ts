@@ -52,6 +52,34 @@ export function manifestFingerprint(manifest: Manifest): string {
   return `[${chunks.sort().join(",")}]`
 }
 
+/** Vite's name for the stylesheet of a build without CSS code splitting, and its manifest key */
+const CSS_BUNDLE = "style.css"
+
+/**
+ * The stylesheet of a build without CSS code splitting (Vite's `build.cssCodeSplit: false`, set in
+ * gatsby-config's `vite` or by `onCreateViteConfig`): all of the site's CSS in one file, as Gatsby
+ * builds it. No chunk lists it as its CSS; Vite's manifest has it as an asset named `style.css`,
+ * and Vite links it in the HTML it builds itself. For the manifest of such a build only: with code
+ * splitting a `style.css` in the manifest is a file of the site (see `AssetResolver`).
+ *
+ * `undefined` when the `style.css` of the manifest is a file of the site here too: Vite gives a
+ * `style.css` at the site's root that code refers to by URL
+ * (`new URL("./style.css", import.meta.url)`) the same key. The chunk that refers to it lists the
+ * file among its assets, which Vite's stylesheet is for no chunk: that is a site that bundles no
+ * CSS, where Vite writes no stylesheet of its own. (And when chunks list their CSS, which a build
+ * without code splitting doesn't have.)
+ */
+export function cssBundle(manifest: Manifest): string | undefined {
+  const asset = manifest[CSS_BUNDLE]
+  if (!asset || asset.src !== CSS_BUNDLE || asset.isEntry || !asset.file.endsWith(".css"))
+    return undefined
+  for (const key in manifest) {
+    const chunk = manifest[key]!
+    if (chunk.css?.length || chunk.assets?.includes(asset.file)) return undefined
+  }
+  return asset.file
+}
+
 /** entries of AssetResolver's cache (MDX pages have a component path each: bounded) */
 const CACHE_ENTRIES = 1000
 
@@ -59,13 +87,23 @@ const CACHE_ENTRIES = 1000
 export class AssetResolver {
   private cache = new Map<string, PageAssets>()
   private entryKey: string
+  /** the one stylesheet of a build without CSS code splitting: every page links it */
+  private cssBundle: string | undefined
   constructor(
     private manifest: Manifest,
     private root: string,
     private base: string,
+    /**
+     * Vite's `build.cssCodeSplit` as the client build resolved it. With code splitting (the
+     * default) chunks list their CSS and Vite writes no stylesheet of its own. The manifest alone
+     * doesn't tell: a root `style.css` that the site only imports on demand (`import("./style.css")`)
+     * is in it like Vite's stylesheet, with either setting.
+     */
+    cssCodeSplit: boolean,
   ) {
     this.entryKey = Object.keys(manifest).find((k) => manifest[k]!.isEntry) ?? ""
     if (!this.entryKey) throw new Error("Client entry not found in the Vite manifest")
+    this.cssBundle = cssCodeSplit ? undefined : cssBundle(manifest)
   }
 
   private url(file: string) {
@@ -99,6 +137,7 @@ export class AssetResolver {
     const entryJs = new Set<string>()
     const css = new Set<string>()
     const seen = new Set<string>()
+    if (this.cssBundle) css.add(this.cssBundle)
     this.collect(this.entryKey, entryJs, css, seen)
     const pageJs = new Set<string>()
     for (const c of componentPaths) {
@@ -120,7 +159,8 @@ export class AssetResolver {
   /**
    * Gatsby's chunk-map.json: the JS and CSS files each page component needs beyond the client entry,
    * by component chunk name. The client prefetches them (`<link rel=prefetch>`) for visible links,
-   * without running page code.
+   * without running page code. (Not the stylesheet of a build without CSS code splitting: every
+   * page has it already.)
    */
   chunkMap(components: Map<string, string>): Record<string, string[]> {
     const entryJs = new Set<string>()
@@ -173,7 +213,10 @@ export class AssetResolver {
       visit(key, new Set())
       return [...files, ...assets]
     }
-    const assetsByChunkName: Record<string, string[]> = { app: groupFiles(this.entryKey) }
+    const app = groupFiles(this.entryKey)
+    // (the one stylesheet of a build without CSS code splitting goes with the app, as in Gatsby)
+    if (this.cssBundle && !app.includes(this.cssBundle)) app.push(this.cssBundle)
+    const assetsByChunkName: Record<string, string[]> = { app }
     for (const [chunkName, componentPath] of components) {
       const key = this.keyFor(componentPath)
       if (key) assetsByChunkName[chunkName] = groupFiles(key)
