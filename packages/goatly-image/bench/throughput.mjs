@@ -7,11 +7,12 @@
 //   photo page   full width, breakpoints [480, 960]: 480 and 960 px, JPEG and WebP
 //
 //   node bench/throughput.mjs --impl sharp|libvips --photos <dir> [--formats jpg,webp,avif]
-//                             [--out <dir>] [--json <file>] [--keep]
+//                             [--split] [--out <dir>] [--json <file>] [--keep]
 //
 // --formats: the formats of the index page's images (the photo pages' are JPEG and WebP, unless
-// --formats leaves them out). Prints a JSON summary: wall and CPU time, peak RSS, outputs. The
-// outputs are deleted at the end, unless --keep (for quality.mjs).
+// --formats leaves them out). --split: a job per output, as develop runs them when the browser
+// requests them (both plugins), instead of a job per format. Prints a JSON summary: wall and CPU
+// time, peak RSS, outputs. The outputs are deleted at the end, unless --keep (for quality.mjs).
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -23,6 +24,7 @@ const { values } = parseArgs({
     impl: { type: "string" },
     photos: { type: "string" },
     formats: { type: "string", default: "jpg,webp,avif" },
+    split: { type: "boolean", default: false },
     out: { type: "string" },
     json: { type: "string" },
     keep: { type: "boolean", default: false },
@@ -135,7 +137,10 @@ const photos = fs
 const jobs = []
 for (const [index, file] of photos.entries()) {
   const { width, height } = await impl.size(file)
-  for (const transforms of jobsOf(width, height)) jobs.push({ file, index, transforms })
+  for (const transforms of jobsOf(width, height)) {
+    if (values.split) for (const t of transforms) jobs.push({ file, index, transforms: [t] })
+    else jobs.push({ file, index, transforms })
+  }
 }
 
 const concurrency = Math.max(1, os.availableParallelism())
