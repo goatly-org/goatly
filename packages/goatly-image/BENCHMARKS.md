@@ -1,0 +1,394 @@
+# Benchmarks: @goatly/image and gatsby-plugin-image
+
+`@goatly/image` compared with the plugins it replaces, `gatsby-plugin-image`, `gatsby-plugin-sharp`
+and `gatsby-transformer-sharp` (on [sharp](https://sharp.pixelplumbing.com)), on the same site:
+image processing alone, cold and warm builds, the develop server's images and peak memory, on
+Node and Bun, with and without AVIF, by format, and the size and quality of the outputs. Both run
+on goatly: the numbers compare the image plugins, not goatly with Gatsby (that is
+[docs/benchmarks.md](../../docs/benchmarks.md)).
+
+## Contents
+
+- [Summary](#summary)
+- [Setup](#setup)
+- [Image processing alone](#image-processing-alone)
+- [Builds](#builds)
+- [Develop](#develop)
+- [Bun](#bun)
+- [Without AVIF](#without-avif)
+- [By format](#by-format)
+- [Output size and quality](#output-size-and-quality)
+- [Where the difference comes from](#where-the-difference-comes-from)
+- [Caveats](#caveats)
+- [Reproducing](#reproducing)
+
+## Summary
+
+104 photos (camera-sized JPEGs), a gallery site's queries (16 outputs per photo in JPEG, WebP and
+AVIF; 12 without AVIF), Node 22, median of 3 runs on a 4-core Linux VM:
+
+|                                               | gatsby-plugin-image (sharp) |   @goatly/image (libvips) |
+| --------------------------------------------- | --------------------------: | ------------------------: |
+| **Cold build**                                |                     231.1 s | **176.8 s** (1.3× faster) |
+| **Cold build without AVIF**                   |   **37.0 s** (1.17× faster) |                    43.3 s |
+| Cold build, peak memory (PSS)                 |                     1550 MB |     **788 MB** (49% less) |
+| … without AVIF                                |                      887 MB |     **572 MB** (36% less) |
+| Warm build (nothing changed)                  |                       2.2 s |                 **1.5 s** |
+| **develop**: an image's first request, median |                     3294 ms | **1427 ms** (2.3× faster) |
+| … without AVIF (a WebP instead of an AVIF)    |                      203 ms | **173 ms** (1.17× faster) |
+| develop, peak memory (PSS)                    |                     1202 MB |     **647 MB** (46% less) |
+| Images written                                |               1680, 59.1 MB |             1680, 58.2 MB |
+
+- **AVIF decides the build times.** Encoding AVIF is most of the work (87% of sharp's CPU time in
+  the [by-format](#by-format) runs). The addon's AVIF encoder, Ubuntu 24.04's libheif and aom
+  (older versions than those sharp bundles), takes 28% less CPU time with the same settings, and
+  writes files 10% smaller, with the same PSNR and a slightly lower SSIM.
+- **Without AVIF, sharp is faster in builds**: 1.33× in image processing alone, 1.17× in a cold
+  build. Its JPEGs and WebPs are the addon's (byte for byte, when an output is processed on its
+  own), but the addon spends 5–13% more CPU time on them, and a build's jobs (one per format, with
+  several outputs each) keep fewer cores busy with it.
+- **develop is faster with the addon in every format.** A request processes one output, and with
+  one output at a time the addon keeps more cores busy than gatsby-plugin-sharp.
+- **Memory is lower everywhere**: 20–52% less peak memory in builds, in develop and in image
+  processing alone, on Node and Bun, and 2–24% less in the by-format runs.
+- **Bun** gives the same picture.
+
+## Setup
+
+**Machine**: a 4-core VM (Intel Xeon @ 2.10 GHz), 15 GB RAM, Ubuntu 24.04.5 (glibc 2.39), ext4.
+Node 22.23.5 and Bun 1.4.4 (`bun --bun`). Nothing else ran during the benchmarks.
+
+**Plugins**:
+
+|                  | gatsby-plugin-image (sharp)                                                                           | @goatly/image (libvips)                                                        |
+| ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Packages         | gatsby-plugin-image 3.16.0, gatsby-plugin-sharp 5.16.0, gatsby-transformer-sharp 5.16.0, sharp 0.35.6 | @goatly/image (this repository), its addon built with `build:native` (release) |
+| libvips          | 8.18.8, bundled with sharp                                                                            | 8.15.1, Ubuntu's (`libvips42t64`)                                              |
+| JPEG, WebP, AVIF | mozjpeg (0826579), libwebp 1.6.0, libheif 1.23.7 with aom 3.15.3                                      | libjpeg-turbo 2.1.5, libwebp 1.3.2, libheif 1.17.6 with aom 3.8.2              |
+
+Both use their defaults: quality 50, progressive JPEGs with optimized Huffman tables (no MozJPEG
+settings), and AVIF with 4:4:4 chroma at effort 4.
+
+**Site**: [`examples/gallery`](../../examples/gallery) (Gatsby's three plugins) and
+[`examples/gallery-libvips`](../../examples/gallery-libvips) (`@goatly/image`), identical but for
+the plugins, with the same photos: 100 generated by [`bench/generate.mjs`](bench/generate.mjs) and
+the example's own 4. The generated photos are camera-sized JPEGs (quality 90, 4:2:0): 12 MP
+(4032×3024, landscape and portrait), 24 MP (6000×4000) and 6 MP (3000×2000), 3.5 MB on average.
+They have the statistics of photos (detail at every scale: fractal noise with a 1/f spectrum,
+over the shapes of the example's photos), are all different, and are the same on every machine.
+
+The site's queries, as a gallery has them:
+
+- the index page: every photo with
+  `gatsbyImageData(width: 600, placeholder: BLURRED, formats: [AUTO, WEBP, AVIF])`: 150, 300,
+  600 and 1200 px wide in JPEG, WebP and AVIF, and a blurred placeholder;
+- a page per photo: `gatsbyImageData(layout: FULL_WIDTH, placeholder: DOMINANT_COLOR, breakpoints: [480, 960])`:
+  480 and 960 px in JPEG and WebP.
+
+That is 16 outputs per photo, in 5 jobs (one per format and query), and with the site's two
+`StaticImage`s, 1680 images in a build. [Without AVIF](#without-avif), the index page has
+`formats: [AUTO, WEBP]`: 12 outputs per photo, 1264 images.
+
+**Measurements**: each scenario runs 3 times, the plugins alternating which goes first; the tables
+show the median and, in brackets, the range. Memory is the peak of the whole process tree, sampled
+from `/proc` every 100 ms ([`examples/benchmark/measure.mjs`](../../examples/benchmark/measure.mjs)):
+PSS (resident memory, shared pages split between the processes that share them), or RSS for the
+single process of [Image processing alone](#image-processing-alone). CPU time is user plus system
+time of all processes. The site's `node_modules` holds a copy of `@goatly/image` as a package
+manager installs it (not the workspace link, which goatly would hash into its cache key as a local
+plugin).
+
+## Image processing alone
+
+[`bench/throughput.mjs`](bench/throughput.mjs): the jobs that the site's queries create for the
+100 generated photos (1600 outputs), run by each plugin's own job function (gatsby-plugin-sharp's
+`IMAGE_PROCESSING` and `@goatly/image`'s), as many at once as goatly runs jobs (one per CPU),
+without a site. The time is that of the jobs (not of starting the process or reading the photos'
+sizes).
+
+|           | gatsby-plugin-image (sharp) | @goatly/image (libvips) |
+| --------- | --------------------------: | ----------------------: |
+| wall time |       211.1 s (199.4–216.6) |   175.6 s (172.3–176.3) |
+| outputs/s |               7.6 (7.4–8.0) |           9.1 (9.1–9.3) |
+| CPU time  |       782.0 s (738.8–802.8) |   629.3 s (613.9–630.6) |
+| peak RSS  |            802 MB (801–892) |        630 MB (607–633) |
+
+## Builds
+
+`goatly build` without `.cache` and `public` (cold), then again with nothing changed (warm).
+
+|                     | gatsby-plugin-image (sharp) | @goatly/image (libvips) |
+| ------------------- | --------------------------: | ----------------------: |
+| cold build          |       231.1 s (222.6–239.1) |   176.8 s (174.4–183.6) |
+| cold build CPU time |       827.8 s (799.6–856.1) |   631.1 s (624.5–655.2) |
+| cold build peak PSS |         1550 MB (1526–1818) |        788 MB (748–803) |
+| warm build          |             2.2 s (2.0–2.3) |         1.5 s (1.5–1.6) |
+| warm build peak PSS |            410 MB (402–411) |        310 MB (308–312) |
+| images written      |                        1680 |                    1680 |
+| image bytes         |                     59.1 MB |                 58.2 MB |
+
+## Develop
+
+`goatly develop` processes images when the browser requests them (both plugins: gatsby-plugin-sharp's
+lazy images, and `@goatly/image`'s), one output per request. The benchmark starts the server
+without `.cache`, requests the index page's page data, and then the images as a browser shows the
+page at 1x: the 600 px AVIF of each of the 104 photos, six requests at a time (a browser's
+connections per host); then the same again (now written), and then the index page's other 1144
+outputs, also six at a time.
+
+|                                      | gatsby-plugin-image (sharp) | @goatly/image (libvips) |
+| ------------------------------------ | --------------------------: | ----------------------: |
+| start (no `.cache`)                  |             1.8 s (1.8–1.9) |         1.5 s (1.4–1.5) |
+| index page data                      |          2.26 s (2.07–2.30) |      2.20 s (2.06–3.33) |
+| the shown images, first request: all |          62.2 s (60.5–64.0) |      26.7 s (24.2–27.9) |
+| … per image, median                  |         3294 ms (3274–3317) |     1427 ms (1304–1492) |
+| … per image, p95                     |         5007 ms (4951–5341) |     2470 ms (2323–2572) |
+| again (written): per image, median   |            3.2 ms (1.9–3.7) |        1.9 ms (1.9–3.1) |
+| the page's other outputs: all        |       209.9 s (206.4–223.4) |   124.0 s (119.2–127.5) |
+| peak PSS while serving images        |         1202 MB (1193–1297) |        647 MB (623–663) |
+
+## Bun
+
+The same benchmarks, with goatly and [`bench/throughput.mjs`](bench/throughput.mjs) run by Bun
+(`bun --bun`):
+
+|                                               | gatsby-plugin-image (sharp) | @goatly/image (libvips) |
+| --------------------------------------------- | --------------------------: | ----------------------: |
+| image processing alone: wall time             |       208.4 s (195.6–209.1) |   173.9 s (170.4–179.6) |
+| … CPU time                                    |       786.6 s (740.3–790.4) |   623.9 s (612.0–639.2) |
+| … peak RSS                                    |            797 MB (730–872) |        584 MB (569–593) |
+| cold build                                    |       223.6 s (213.1–227.4) |   182.3 s (177.2–190.5) |
+| … CPU time                                    |       839.8 s (800.9–853.0) |   648.0 s (633.5–679.1) |
+| … peak PSS                                    |         1075 MB (1022–1096) |        797 MB (735–807) |
+| warm build                                    |             2.1 s (2.1–2.3) |         1.4 s (1.4–1.5) |
+| … peak PSS                                    |            387 MB (387–396) |        300 MB (297–303) |
+| develop: start (no `.cache`)                  |             2.0 s (1.9–2.1) |         1.5 s (1.5–1.7) |
+| develop: the shown images, first request: all |          60.3 s (60.2–67.1) |      25.4 s (23.9–26.0) |
+| … per image, median                           |         3219 ms (3205–3619) |     1335 ms (1253–1435) |
+| … per image, p95                              |         4957 ms (4787–5365) |     2372 ms (2162–2401) |
+| develop: the page's other outputs: all        |       193.5 s (193.3–202.9) |   120.6 s (117.2–124.6) |
+| develop: peak PSS while serving images        |            882 MB (846–960) |        649 MB (615–650) |
+
+The times are within 8% of Node's (most within 5%). gatsby-plugin-image's peak memory is lower
+than on Node in a cold build (1075 instead of 1550 MB) and in develop (882 instead of 1202 MB);
+the addon's is about the same as on Node.
+
+## Without AVIF
+
+The index page with `formats: [AUTO, WEBP]` (Node): JPEG and WebP only, 1200 outputs in image
+processing alone, 1264 images in a build; develop requests the 600 px WebP of each photo first,
+then the page's other 728 outputs.
+
+|                                               | gatsby-plugin-image (sharp) | @goatly/image (libvips) |
+| --------------------------------------------- | --------------------------: | ----------------------: |
+| image processing alone: wall time             |          28.6 s (28.6–30.7) |      38.1 s (37.7–38.7) |
+| … CPU time                                    |       102.9 s (102.2–110.7) |   119.3 s (117.2–119.4) |
+| … peak RSS                                    |            507 MB (502–510) |        408 MB (407–411) |
+| cold build                                    |          37.0 s (35.5–37.5) |      43.3 s (43.0–44.3) |
+| … CPU time                                    |       131.6 s (125.7–132.8) |   135.3 s (134.1–138.0) |
+| … peak PSS                                    |            887 MB (878–934) |        572 MB (556–598) |
+| warm build                                    |             2.2 s (2.0–2.3) |         1.4 s (1.3–1.5) |
+| … peak PSS                                    |            398 MB (396–406) |        315 MB (300–317) |
+| image bytes                                   |                     47.3 MB |                 47.6 MB |
+| develop: start (no `.cache`)                  |             1.8 s (1.7–1.9) |         1.5 s (1.4–1.6) |
+| develop: the shown images, first request: all |          3.56 s (3.52–3.75) |      2.98 s (2.94–2.99) |
+| … per image, median                           |            203 ms (197–208) |        173 ms (169–180) |
+| … per image, p95                              |            291 ms (276–310) |        232 ms (228–241) |
+| develop: the page's other outputs: all        |          24.1 s (23.3–24.6) |      20.4 s (20.2–20.7) |
+| develop: peak PSS while serving images        |            828 MB (819–855) |        394 MB (381–409) |
+
+Without AVIF, a cold build takes a sixth (sharp) to a quarter (the addon) of the time, and
+gatsby-plugin-sharp builds faster than the addon; develop is still faster with the addon, and
+memory still lower. [By format](#by-format) shows why.
+
+## By format
+
+Image processing alone ([`bench/throughput.mjs`](bench/throughput.mjs)), one format at a time, on 20
+of the generated photos (Node). The jobs are those of the site's queries, in two ways:
+
+- **a job per format**, as a build runs them: `gatsbyImageData` creates one job per format and
+  query (the index page's 4 widths, the photo page's 2), which processes all of its outputs;
+- **a job per output** (`--split`), as develop runs them: a request processes one output.
+
+| format, jobs                   |   wall time: sharp | wall time: libvips |       CPU time: sharp |     CPU time: libvips |
+| ------------------------------ | -----------------: | -----------------: | --------------------: | --------------------: |
+| JPEG (120 outputs), per format | 2.36 s (2.36–2.62) | 3.04 s (2.94–3.12) |    8.57 s (8.53–9.43) |    9.66 s (9.50–9.67) |
+| JPEG, per output               | 3.09 s (3.00–3.10) | 2.82 s (2.79–3.02) |    8.80 s (8.60–8.87) |    9.80 s (9.63–10.6) |
+| WebP (120 outputs), per format | 3.76 s (3.72–3.77) | 4.40 s (4.30–4.52) |    13.4 s (13.3–13.6) |    14.5 s (13.8–14.6) |
+| WebP, per output               | 4.85 s (4.72–5.04) | 4.03 s (3.97–4.09) |    13.8 s (13.4–14.1) |    14.5 s (14.3–14.9) |
+| AVIF (80 outputs), per format  | 39.6 s (39.0–42.1) | 26.7 s (26.6–28.4) | 142.6 s (138.1–149.3) | 102.1 s (101.4–107.5) |
+| AVIF, per output               | 51.1 s (48.1–51.3) | 26.3 s (25.1–27.7) | 144.5 s (137.5–147.0) |  103.5 s (98.4–109.0) |
+
+Cores kept busy (CPU time divided by wall time, of 4):
+
+|                           | JPEG | WebP | AVIF |
+| ------------------------- | ---: | ---: | ---: |
+| sharp, a job per format   | 3.61 | 3.57 | 3.55 |
+| sharp, a job per output   | 2.87 | 2.85 | 2.86 |
+| libvips, a job per format | 3.18 | 3.21 | 3.80 |
+| libvips, a job per output | 3.48 | 3.60 | 3.93 |
+
+- AVIF is 87% of sharp's CPU time per format (142.6 of 164.6 s) and 81% of the addon's (102.1 of
+  126.3 s): with AVIF, the AVIF encoder decides.
+- For JPEG and WebP, the addon spends 5–13% more CPU time. With a job per format, as in a build,
+  sharp is 1.29× faster for JPEG and 1.17× for WebP; with a job per output, as in develop, the
+  addon is 1.10× and 1.20× faster.
+- The addon takes the same CPU time either way (within 1.5%), but its jobs per format keep fewer
+  cores busy than its jobs per output. gatsby-plugin-sharp keeps fewer cores busy with a job per
+  output.
+
+## Output size and quality
+
+[`bench/quality.mjs`](bench/quality.mjs) compares each output of the 20 photos' jobs (a job per
+format, as in a build) with a reference made from the source by sharp without shortcuts: the same
+size and crop, Lanczos 3 without shrink-on-load, uncompressed. PSNR is over the RGB pixels, SSIM
+over the luma (8×8 windows, every 4 pixels); both are the mean over the outputs.
+
+| format | outputs | size: sharp | size: libvips | PSNR: sharp | PSNR: libvips | SSIM: sharp | SSIM: libvips |
+| ------ | ------: | ----------: | ------------: | ----------: | ------------: | ----------: | ------------: |
+| JPEG   |     120 |     5.30 MB |       5.32 MB |    32.32 dB |      32.32 dB |      0.9069 |        0.9075 |
+| WebP   |     120 |     4.15 MB |       4.20 MB |    31.72 dB |      31.74 dB |      0.8841 |        0.8860 |
+| AVIF   |      80 |     2.35 MB |       2.12 MB |    32.52 dB |      32.52 dB |      0.9071 |        0.9035 |
+
+- **JPEG and WebP**: with a job per output, all 240 JPEG and WebP files of the 20 photos are byte
+  for byte sharp's: the same shrink-on-load, resize and encoder settings give the same pixels and
+  the same bytes. With a job per format, the largest output of each job is still sharp's; the
+  smaller ones are resized from the job's single decode (a larger image) rather than from a
+  decode of their own, and differ a little: 0.4% (JPEG) and 1.1% (WebP) larger in all, with the
+  same or a slightly higher PSNR and SSIM.
+- **AVIF**: the encoders differ. At the same settings, the addon's files are 10% smaller, with the
+  same PSNR and an SSIM 0.004 lower. Which of the two is more efficient (smaller at the same
+  quality) would take a comparison at several qualities, which wasn't made.
+
+## Where the difference comes from
+
+**AVIF: the encoder's versions.** The addon encodes AVIF with Ubuntu 24.04's libheif 1.17.6 and
+aom 3.8.2, sharp with the libheif 1.23.7 and aom 3.15.3 it bundles, both with the same settings
+(quality 50, effort 4, 4:4:4). The addon's takes 28% less CPU time, whether a job has one output
+or several. With AVIF, this outweighs everything else: in image processing alone, the addon's CPU
+time is 20% lower (629 instead of 782 s), although it spends more on JPEG and WebP. Which changes
+between the versions make the difference wasn't investigated.
+
+**JPEG and WebP: the same work, older libraries.** With a job per output, the outputs are the same
+bytes, so the work is the same; the addon spends 11% more CPU time on JPEGs and 5% more on WebPs
+on it. Its libraries are Ubuntu's builds of older versions (libvips 8.15.1, libjpeg-turbo 2.1.5,
+libwebp 1.3.2, against sharp's libvips 8.18.8, mozjpeg and libwebp 1.6.0).
+
+**Jobs: decoding once doesn't pay off.** gatsby-plugin-sharp reads a job's file into a buffer,
+makes one sharp pipeline of it and `clone()`s that for every output: each output decodes the JPEG
+again, at the size that output needs (libjpeg's shrink-on-load), and the outputs run side by side,
+each streamed from the decoder to the encoder. The addon decodes a job's image once, at the
+shrink-on-load of its largest output, into memory, and then resizes every output from it, side by
+side. The decodes it skips are the cheap ones (at a quarter or an eighth of the size), and the
+smaller outputs are resized from a larger image instead: it saves no CPU time (the addon's jobs per
+format and per output take the same, within 1.5%). And the decode into memory is one thread's
+work before a job's outputs start, so its jobs per format keep 3.2 cores busy for JPEG and WebP
+where sharp's keep 3.6. With the libraries' extra CPU time, this is why sharp builds faster
+without AVIF.
+
+**One output at a time: the addon keeps the cores busier.** With a job per output, gatsby-plugin-sharp
+keeps 2.9 cores of 4 busy, the addon 3.5–3.9, which makes the addon faster in develop for every
+format, although it spends more CPU time for JPEG and WebP. gatsby-plugin-sharp runs its
+pipelines on libuv's thread pool (4 threads, sharp's concurrency set to 1), which also does the
+jobs' file reads and writes; the addon runs them on a thread pool of its own (one thread per CPU,
+libvips with one thread per operation). Where sharp's jobs per output lose the time wasn't
+investigated further.
+
+**Memory.** On glibc, the addon fixes malloc's mmap threshold at 1 MiB (and its trim threshold at
+2 MiB) for the process. glibc raises both to the largest block freed so far, so freed image
+buffers (tens of MB each) stay in the heaps of the threads that used them. The addon used more
+memory than sharp before it did that:
+
+|                                  | gatsby-plugin-image (sharp) | @goatly/image, glibc's thresholds | @goatly/image, 1 MiB |
+| -------------------------------- | --------------------------: | --------------------------------: | -------------------: |
+| Image processing alone, peak RSS |                      801 MB |                           1192 MB |               630 MB |
+| Cold build, peak PSS             |                     1570 MB |                           1193 MB |               788 MB |
+| develop, peak PSS                |                     1168 MB |                           1242 MB |               647 MB |
+
+The first two columns are an earlier run of the same benchmarks (Node, 3 runs), before the
+change; their times were within 5% of those above, and sharp's memory within 3%. The last column
+is from the runs above.
+
+## Caveats
+
+- **Generated photos.** They have the statistics of camera photos, but they aren't photos: real
+  photos compress differently (encoding time and file sizes depend on the content). Their sizes
+  are those of phone and camera photos, the most expensive case for a site; smaller sources make
+  decoding a smaller share of the work.
+- **Different library versions.** sharp bundles newer versions of libvips, libheif, aom and
+  libwebp (and mozjpeg) than Ubuntu 24.04's, which the addon links. Much of the difference is
+  theirs: AVIF's encoding time and file sizes, and the CPU time for JPEG and WebP. The addon with
+  another system's libvips (newer libheif and aom, or a libvips built with mozjpeg) would give
+  other numbers.
+- **AVIF quality** is compared at the same settings, with PSNR and SSIM; not at the same file size,
+  and not with a perceptual metric made for AVIF's artifacts.
+- **One machine**: a 4-core VM. With more cores, both use more threads (one job per CPU); the
+  ranges in brackets show the spread between runs (a few percent).
+- **By format** runs are short for JPEG and WebP (2 to 5 seconds of jobs); their ranges are within
+  a few percent too.
+- **The same framework.** Both columns are goatly builds: the image plugins differ, nothing else.
+  Gatsby's own build runs gatsby-plugin-sharp in its own job queue, and isn't measured here.
+- **develop** is measured with a script that requests the images, not with a browser: six
+  requests at a time, as a browser's HTTP/1.1 connections per host.
+
+## Reproducing
+
+On Linux (memory is read from `/proc`), from the repository root:
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm build
+```
+
+```bash
+pnpm --filter @goatly/image build:native
+```
+
+Then, in `packages/goatly-image` (each takes about an hour on 4 cores; `--runs 1` for a quick
+look):
+
+```bash
+node bench/bench.mjs --photos 100 --runs 3
+```
+
+```bash
+node bench/bench.mjs --photos 100 --runs 3 --runtime bun
+```
+
+```bash
+node bench/bench.mjs --photos 100 --runs 3 --avif no
+```
+
+[`bench/bench.mjs`](bench/bench.mjs) generates the photos once (into `bench/work`, with sharp from
+`examples/gallery`), prints the tables, and writes the logs to `bench/work/logs`
+(`--scenarios` picks some of `throughput`, `build` and `develop`). By format, on 20 photos:
+
+```bash
+node bench/generate.mjs --photos 20
+```
+
+```bash
+for impl in sharp libvips; do
+  for format in jpg webp avif; do
+    node bench/throughput.mjs --impl $impl --photos bench/work/photos-20 --formats $format
+    node bench/throughput.mjs --impl $impl --photos bench/work/photos-20 --formats $format --split
+  done
+done
+```
+
+Output size and quality (all formats, a job per format):
+
+```bash
+node bench/throughput.mjs --impl sharp --photos bench/work/photos-20 --keep
+```
+
+```bash
+node bench/throughput.mjs --impl libvips --photos bench/work/photos-20 --keep
+```
+
+```bash
+node bench/quality.mjs --photos bench/work/photos-20 sharp=bench/work/throughput-sharp libvips=bench/work/throughput-libvips
+```
