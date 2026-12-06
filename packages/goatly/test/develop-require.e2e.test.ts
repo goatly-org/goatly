@@ -229,19 +229,47 @@ describe("e2e: require() in develop and in the build", () => {
     }
   })
 
+  /** (a save of its own: the watcher reports one change of a file per 50 ms) */
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 300))
+
   it("follows a required file that a save empties before it writes it", async () => {
     const file = path.join(dir, "src/lib/changing.js")
     for (const [content, want] of [
       [changing.commonJs, expectedCommonJs],
       [changing.esModule, expected],
     ] as const) {
-      // (a save of its own: the watcher drops changes within 50 ms of the one before)
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await pause()
       fs.writeFileSync(file, "")
       // (a request in between: the call is rewritten for the empty file, which is an ES module)
       await fetch(url("/"), { headers: { accept: "text/html" } })
       fs.writeFileSync(file, content)
       await expect.poll(rows).toEqual(want)
     }
+  })
+
+  it("follows two saves of which the watcher reports the first", async () => {
+    const file = path.join(dir, "src/lib/changing.js")
+    // the first save keeps the file's form, the second one changes it: the dev server doesn't go
+    // by what the file contains when it hears of the change
+    await pause()
+    let started = waitForOutput(child!, "hot update: started", "the hot update")
+    fs.writeFileSync(file, `${changing.esModule}// edited\n`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    fs.writeFileSync(file, changing.commonJs)
+    await started
+    expect(await rows()).toEqual(expectedCommonJs)
+    // the first save changes the form and the page is requested, then the second save changes it
+    // back: the dev server finds that when it reads the file again
+    await pause()
+    started = waitForOutput(child!, "hot update: started", "the hot update")
+    fs.writeFileSync(file, `${changing.esModule}// edited\n`)
+    await started
+    expect(await rows()).toEqual(expected)
+    fs.writeFileSync(file, changing.commonJs)
+    await expect.poll(rows).toEqual(expectedCommonJs)
+    // (as the site was)
+    await pause()
+    fs.writeFileSync(file, changing.esModule)
+    await expect.poll(rows).toEqual(expected)
   })
 })
