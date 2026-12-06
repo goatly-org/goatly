@@ -1,0 +1,175 @@
+# @goatly/image
+
+`gatsby-plugin-image`, `gatsby-plugin-sharp` and `gatsby-transformer-sharp` for
+[goatly](../goatly), in one plugin and without [sharp](https://sharp.pixelplumbing.com). Images are
+processed by [libvips](https://www.libvips.org), the library sharp is built on, through a Rust
+Node-API addon that uses the [`libvips` crate](https://crates.io/crates/libvips).
+
+Sites keep their code. The GraphQL API is gatsby-transformer-sharp's: `childImageSharp` with
+`gatsbyImageData`, `fixed`, `fluid`, `resize` and `original`, with the same arguments, enums and
+results. The components and helpers are gatsby-plugin-image's: `GatsbyImage`, `StaticImage`,
+`getImage`, `getSrc`, `getSrcSet`, `getImageData`, `withArtDirection`, `generateImageData`,
+`getLowResolutionImageURL`, `Placeholder` and `MainImage`.
+
+```ts
+// gatsby-config.ts
+export default {
+  plugins: [
+    { resolve: "gatsby-source-filesystem", options: { name: "images", path: "./src/images" } },
+    "@goatly/image", // instead of gatsby-plugin-image, gatsby-plugin-sharp, gatsby-transformer-sharp
+  ],
+}
+```
+
+```tsx
+import { GatsbyImage, StaticImage, getImage } from "@goatly/image" // or "gatsby-plugin-image"
+
+export default function Page({ data }) {
+  return (
+    <>
+      <StaticImage src="../images/logo.png" alt="" width={48} placeholder="none" />
+      <GatsbyImage image={getImage(data.file)!} alt="A photo" />
+    </>
+  )
+}
+
+export const query = graphql(`
+  query Page {
+    file(name: { eq: "photo" }) {
+      childImageSharp {
+        gatsbyImageData(width: 600, placeholder: BLURRED, formats: [AUTO, WEBP, AVIF])
+      }
+    }
+  }
+`)
+```
+
+It is experimental, and not published to npm yet: there are no prebuilt addons, so it is built
+from source (see [Installation](#installation)). [`examples/gallery-libvips`](../../examples/gallery-libvips)
+is a site that uses it.
+
+- [Installation](#installation)
+- [Usage](#usage)
+- [Plugin options](#plugin-options)
+- [How it works](#how-it-works)
+- [Differences to Gatsby's plugins](#differences-to-gatsbys-plugins)
+
+## Installation
+
+Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and to build
+the addon, [Rust](https://rustup.rs) and libvips 8.15 or later with its development files:
+
+| System        | libvips                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian/Ubuntu | `apt install libvips-dev libheif-plugin-aomenc` (the second: AVIF output on Ubuntu 24.04+)                                                            |
+| Alpine        | `apk add vips-dev vips-heif`                                                                                                                          |
+| macOS         | `brew install vips pkg-config`                                                                                                                        |
+| Windows       | a [libvips build](https://github.com/libvips/build-win64-mxe/releases) (`-dev` archive); set `LIB` to its `lib` directory and put its `bin` on `PATH` |
+
+```bash
+pnpm --filter @goatly/image build:native           # release build: native/goatly-image.<platform>.node
+pnpm --filter @goatly/image build:native --debug   # faster to compile, slower images
+```
+
+At runtime the addon links libvips dynamically: the machine that builds the site needs libvips
+(not its development files). `GOATLY_IMAGE_NATIVE=/path/to/addon.node` loads an addon from
+elsewhere. Without an addon, the first image fails with a message that says how to build one.
+
+Only Linux (glibc, x64) is built and tested in CI. macOS and Windows builds use the same code, but
+CI doesn't build them yet.
+
+## Usage
+
+**Imports of `gatsby-plugin-image`** (in the site, a theme or another plugin) resolve to this
+package in the site's bundles, so code written for Gatsby works unchanged. For TypeScript, map the
+name in tsconfig.json:
+
+```json
+{
+  "compilerOptions": {
+    "paths": { "gatsby-plugin-image": ["./node_modules/@goatly/image/types/index.d.ts"] }
+  }
+}
+```
+
+The real gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp must not be in
+gatsby-config with it (the build stops if they are: both would define `ImageSharp`).
+
+**`graphql()` types**: goatly types the `GatsbyImageData` scalar with this package's
+`IGatsbyImageData` when gatsby-plugin-image isn't installed.
+
+**Plugins that call gatsby-plugin-sharp** (e.g. `gatsby-remark-images` with `fluid`):
+`@goatly/image/sharp` has the same functions (`fluid`, `fixed`, `resize`/`queueImageResizing`,
+`base64`, `generateImageData`, `getImageSizeAsync`, `getDominantColor`, `traceSVG`,
+`getPluginOptions`, `setPluginOptions`), with the options of `@goatly/image` in gatsby-config.
+Such plugins run in Node, where the bundles' alias doesn't apply: make their
+`require("gatsby-plugin-sharp")` load it, e.g. with a local package of that name that re-exports
+`@goatly/image/sharp`.
+
+**Source plugins with their own images** (image CDNs) keep using
+`gatsby-plugin-image/graphql-utils`: `@goatly/image/graphql-utils` has `getGatsbyImageResolver`,
+`getGatsbyImageFieldConfig` and the enum types.
+
+**StaticImage** props must be known at build time, as in Gatsby: literals, template literals,
+arrays and objects, arithmetic, and `const` variables of the module or the enclosing blocks.
+`src` is a path relative to the file, or an `http(s)` URL (downloaded once into
+`.cache/caches/@goatly/image`). Other props are left as they are, with a warning.
+
+## Plugin options
+
+The options of gatsby-plugin-sharp and gatsby-transformer-sharp:
+
+| Option                     | Default         |                                                                                                                                                                                                                                  |
+| -------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defaults`                 |                 | default arguments of `gatsbyImageData` and `StaticImage` (`formats`, `placeholder`, `quality`, `breakpoints`, `backgroundColor`, `transformOptions`, `blurredOptions`, `jpgOptions`, `pngOptions`, `webpOptions`, `avifOptions`) |
+| `defaultQuality`           | `50`            |                                                                                                                                                                                                                                  |
+| `failOn`                   | `"warning"`     | `"none"`, `"truncated"`, `"error"` or `"warning"`: how invalid an image may be                                                                                                                                                   |
+| `failOnError`              | `true`          | `false` is `failOn: "none"`                                                                                                                                                                                                      |
+| `stripMetadata`            | `true`          | EXIF, XMP and IPTC are left out                                                                                                                                                                                                  |
+| `base64Width`              | `20`            | the width of `fixed` and `fluid`'s base64 placeholders                                                                                                                                                                           |
+| `forceBase64Format`        | the image's own | `"png"`, `"jpg"` or `"webp"`                                                                                                                                                                                                     |
+| `useMozJpeg`               | `false`         | MozJPEG's settings for JPEGs, when libvips was built with MozJPEG (`GATSBY_JPEG_ENCODER=MOZJPEG` turns it on)                                                                                                                    |
+| `checkSupportedExtensions` | `true`          | warn about `childImageSharp` on files that aren't images                                                                                                                                                                         |
+
+`GOATLY_IMAGE_THREADS` sets the number of images processed at the same time (default: the number
+of CPUs).
+
+## How it works
+
+- **The addon** (`native/`): a napi-rs addon built on the `libvips` crate. Each call loads the
+  source image once and writes all of its outputs (sizes and formats) from it on a thread pool of
+  its own, not on libuv's (whose threads also do Node's file system work). libvips' operation cache
+  is off: each image is processed once. Resizing uses `vips_thumbnail_image` on the decoded image
+  (images with an embedded ICC profile are converted to sRGB, as sharp does), and the savers get
+  sharp's settings: progressive JPEGs with optimized Huffman
+  tables, palette PNGs whenever a quality is set, AVIF with 4:4:4 chroma and effort 4.
+- **GraphQL** (`gatsby-node`): `ImageSharp` nodes are children of image `File` nodes, as in
+  gatsby-transformer-sharp. The resolvers compute the sizes as gatsby-plugin-sharp does (its code,
+  ported) and read image sizes and dominant colors once (kept in the plugin cache). The images
+  themselves are `createJobV2` jobs (`IMAGE_PROCESSING`, in `gatsby-worker`), so a build waits for
+  them, and they run in the query workers too.
+- **develop**: images are processed when the browser first requests them (like gatsby-plugin-sharp:
+  not on CI, unless `GATSBY_ENABLE_LAZY_IMAGES_IN_CI` is set).
+- **StaticImage**: a Vite transform (instead of gatsby-plugin-image's Babel plugin) parses each
+  module that imports `StaticImage` with oxc, evaluates the props, processes the images and adds
+  the image data as a prop. In a build this runs in the bundler's process, which processes the
+  images there and then.
+- **The components**: a port of gatsby-plugin-image's. The browser's `GatsbyImage` renders the
+  image outside React after hydration, as gatsby-plugin-image does, but without loading
+  `react-dom/server` in the browser (a small HTML serializer instead).
+
+## Differences to Gatsby's plugins
+
+- The generated files have other names (`/static/<content digest>/<10 hex digits>/<name>.<ext>`):
+  the digest covers the libvips operation.
+- Output bytes differ a little from sharp's: JPEG and WebP sizes are within a few bytes of sharp's
+  for the same settings. AVIF files depend on the libheif and aom versions of the system's libvips:
+  Ubuntu 24.04's (libheif 1.17) maps `quality` lower than the one sharp bundles (1.23), so the same
+  `quality` gives smaller files of lower quality (about the quality sharp gives for 15 less).
+- Sizes are those of the upright image (EXIF orientation applied), also for `original`.
+- `jpgOptions.progressive: false` and `avifOptions.lossless` / `speed` are applied (gatsby-plugin-sharp
+  ignored them in `gatsbyImageData`).
+- `TRACED_SVG` placeholders are dominant color placeholders, and `tracedSVG` fields hold the
+  base64 placeholder, as in gatsby-plugin-sharp 5.
+- MozJPEG is only used when the system's libvips was built with it (sharp bundles it).
+- No `sharp` dependency: nothing is downloaded at install time.

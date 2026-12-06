@@ -1,0 +1,270 @@
+//! libvips through the libvips crate: setup, error messages, and the few calls whose generated
+//! `*_with_opts` functions can't be used.
+//!
+//! The crate is generated from libvips 8.18, and each `*_with_opts` function passes *every*
+//! optional argument that 8.18 knows. libvips rejects an argument it doesn't have, so an operation
+//! that gained or renamed an argument after the oldest libvips this addon supports (8.15, Ubuntu
+//! 24.04 and Debian 13) must not be called that way:
+//!
+//! - `thumbnail_image_with_opts` passes `input-profile` and `output-profile` (named
+//!   `import-profile` and `export-profile` before 8.16): `thumbnail_image` here calls libvips'
+//!   variadic function from the crate's `bindings` with only the arguments it sets.
+//! - `find_trim_with_opts` passes `line_art` (8.16): trimming is built from older operations (see
+//!   `trim_box`).
+//!
+//! Savers and loaders take their options as a string (`.jpg[Q=80]`), which names only the options
+//! given and works with every version.
+//!
+//! Two more things to keep in mind with this crate: `VipsImage` derives `Clone` without taking a
+//! reference (a clone unrefs the same object twice when both are dropped), so images are never
+//! cloned here; and the `Default` of the option structs that hold a `VipsInterpolate` takes one of
+//! libvips' static interpolators, which their `Drop` then unrefs: those structs are built by hand.
+
+use libvips::bindings;
+use libvips::ops::{self, Interesting, Interpretation, OperationBoolean, OperationRelational, Size};
+use libvips::{VipsApp, VipsImage};
+use std::ffi::{c_char, c_int, CStr};
+use std::ptr::{null, null_mut};
+use std::sync::{Mutex, OnceLock};
+
+pub type VResult<T> = Result<T, String>;
+
+static APP: OnceLock<Result<VipsApp, String>> = OnceLock::new();
+/// libvips' error buffer is one per process: reading and clearing it is one step
+static ERRORS: Mutex<()> = Mutex::new(());
+
+/// Starts libvips once (on the first call, from any thread)
+pub fn init() -> VResult<&'static VipsApp> {
+  APP
+    .get_or_init(|| {
+      let app = VipsApp::new("goatly-image", false)
+        .map_err(|e| format!("Could not start libvips: {e:?}"))?;
+      // jobs run side by side on our own threads (see lib.rs), each image's pipeline on one
+      app.concurrency_set(1);
+      // the operation cache keeps references to images (and their memory) for reuse: images are
+      // processed once here
+      app.cache_set_max(0);
+      app.cache_set_max_mem(0);
+      app.cache_set_max_files(0);
+      Ok(app)
+    })
+    .as_ref()
+    .map_err(|e| e.clone())
+}
+
+pub fn version() -> String {
+  init()
+    .ok()
+    .and_then(|app| app.version_string().ok().map(str::to_owned))
+    .unwrap_or_default()
+}
+
+/// The message in libvips' error buffer (cleared), for an operation that failed
+pub fn take_error() -> String {
+  let _guard = ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+  unsafe {
+    let ptr = bindings::vips_error_buffer();
+    let message = if ptr.is_null() {
+      String::new()
+    } else {
+      CStr::from_ptr(ptr).to_string_lossy().trim().to_owned()
+    };
+    bindings::vips_error_clear();
+    message
+  }
+}
+
+/// `.ctx("resize")?`: an error of the crate becomes "resize: <libvips' message>"
+pub trait Ctx<T> {
+  fn ctx(self, what: &str) -> VResult<T>;
+}
+
+impl<T> Ctx<T> for libvips::Result<T> {
+  fn ctx(self, what: &str) -> VResult<T> {
+    self.map_err(|e| {
+      let message = take_error();
+      if message.is_empty() {
+        format!("{what}: {e:?}")
+      } else {
+        format!("{what}: {message}")
+      }
+    })
+  }
+}
+
+/// An image that several threads read. libvips images are immutable once built and their
+/// reference counts are atomic, so reading one from many threads is what libvips is made for;
+/// the crate only lacks the marker traits.
+pub struct Shared(pub VipsImage);
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Shared {
+  /// (a method: a closure that used `.0` would capture the image itself, which isn't Sync)
+  pub fn get(&self) -> &VipsImage {
+    &self.0
+  }
+}
+
+/// The values of the pixel at (x, y), one per band
+pub fn pixel(image: &VipsImage, x: i32, y: i32) -> VResult<Vec<f64>> {
+  let area = ops::extract_area(image, x, y, 1, 1).ctx("extract_area")?;
+  let doubles = ops::cast(&area, ops::BandFormat::Double).ctx("cast")?;
+  let bytes = doubles.image_write_to_memory();
+  Ok(
+    bytes
+      .chunks_exact(8)
+      .map(|c| f64::from_ne_bytes(c.try_into().unwrap()))
+      .collect(),
+  )
+}
+
+/// The area that differs from the top-left pixel by more than `threshold` (like sharp's `trim`),
+/// as (left, top, width, height), or None when every pixel is like it. `find_trim` with its
+/// defaults (background 255, threshold 10) runs on a mask of the differing pixels, so the call
+/// passes no optional argument.
+pub fn trim_box(image: &VipsImage, threshold: f64) -> VResult<Option<(i32, i32, i32, i32)>> {
+  let colour_bands = if image.image_hasalpha() {
+    image.get_bands() - 1
+  } else {
+    image.get_bands()
+  };
+  let colour = if colour_bands == image.get_bands() {
+    ops::copy(image).ctx("copy")?
+  } else {
+    ops::extract_band_with_opts(image, 0, &ops::ExtractBandOptions { n: colour_bands })
+      .ctx("extract_band")?
+  };
+  let background = pixel(&colour, 0, 0)?;
+  let mut ones = vec![1.0; background.len()];
+  let mut offsets: Vec<f64> = background.iter().map(|b| -b).collect();
+  let difference = ops::abs(&ops::linear(&colour, &mut ones, &mut offsets).ctx("linear")?)
+    .ctx("abs")?;
+  let differs = ops::relational_const(
+    &difference,
+    OperationRelational::More,
+    &mut vec![threshold; background.len()],
+  )
+  .ctx("relational_const")?;
+  let any = if background.len() > 1 {
+    ops::bandbool(&differs, OperationBoolean::Or).ctx("bandbool")?
+  } else {
+    differs
+  };
+  // the pixels to keep 0, the others 255 (find_trim's default background)
+  let mask = ops::invert(&any).ctx("invert")?;
+  let (left, top, width, height) = ops::find_trim(&mask).ctx("find_trim")?;
+  Ok(if width > 0 && height > 0 { Some((left, top, width, height)) } else { None })
+}
+
+/// The image in 8-bit sRGB (or 8-bit grey, with its alpha), what web formats and the background
+/// colours here expect
+pub fn to_srgb8(image: VipsImage) -> VResult<VipsImage> {
+  let interpretation = image.get_interpretation().unwrap_or(Interpretation::Srgb);
+  let mut image = match interpretation {
+    Interpretation::Srgb | Interpretation::BW => image,
+    Interpretation::Grey16 => ops::colourspace(&image, Interpretation::BW).ctx("colourspace")?,
+    // (CMYK with the image's profile, else libvips' built-in one)
+    _ => ops::colourspace(&image, Interpretation::Srgb).ctx("colourspace")?,
+  };
+  if !matches!(image.get_format(), Ok(ops::BandFormat::Uchar)) {
+    image = ops::cast(&image, ops::BandFormat::Uchar).ctx("cast")?;
+  }
+  Ok(image)
+}
+
+/// Whether the image has an embedded ICC profile
+pub fn has_profile(image: &VipsImage) -> bool {
+  let found = image.get_as_string("icc-profile-data").is_ok();
+  if !found {
+    // (the failed lookup left a message)
+    take_error();
+  }
+  found
+}
+
+// The crate's `VipsImage` is a struct with one field, the `*mut bindings::VipsImage` it owns (a
+// reference it unrefs on drop), and has no way to hand it out or to take one: these two convert,
+// for the calls that go to `bindings` directly.
+const _: () = assert!(
+  std::mem::size_of::<VipsImage>() == std::mem::size_of::<*mut bindings::VipsImage>()
+);
+
+fn raw(image: &VipsImage) -> *mut bindings::VipsImage {
+  // SAFETY: the struct's only field is the pointer (see above); the image keeps its reference
+  unsafe { *(image as *const VipsImage as *const *mut bindings::VipsImage) }
+}
+
+fn from_raw(image: *mut bindings::VipsImage) -> VipsImage {
+  // SAFETY: as above; the new `VipsImage` owns the reference the operation returned
+  unsafe { std::mem::transmute::<*mut bindings::VipsImage, VipsImage>(image) }
+}
+
+/// libvips' `thumbnail_image` with only the arguments given (see the top of this file): to
+/// `width` × `height` (`Size::Force`: exactly), cropped to it at what `crop` finds interesting,
+/// and with `srgb`, converted from the image's embedded profile to sRGB
+pub fn thumbnail_image(
+  image: &VipsImage,
+  width: i32,
+  height: i32,
+  size: Size,
+  crop: Interesting,
+  srgb: bool,
+) -> VResult<VipsImage> {
+  let call = |profile_option: Option<&CStr>| {
+    let mut out: *mut bindings::VipsImage = null_mut();
+    // SAFETY: a NULL-terminated list of (name, value) pairs of the types libvips reads them as
+    let status = unsafe {
+      match profile_option {
+        Some(name) => bindings::vips_thumbnail_image(
+          raw(image),
+          &mut out,
+          width as c_int,
+          c"height".as_ptr(),
+          height as c_int,
+          c"size".as_ptr(),
+          size as c_int,
+          c"crop".as_ptr(),
+          crop as c_int,
+          c"no-rotate".as_ptr(),
+          1 as c_int,
+          name.as_ptr(),
+          c"srgb".as_ptr(),
+          null::<c_char>(),
+        ),
+        None => bindings::vips_thumbnail_image(
+          raw(image),
+          &mut out,
+          width as c_int,
+          c"height".as_ptr(),
+          height as c_int,
+          c"size".as_ptr(),
+          size as c_int,
+          c"crop".as_ptr(),
+          crop as c_int,
+          c"no-rotate".as_ptr(),
+          1 as c_int,
+          null::<c_char>(),
+        ),
+      }
+    };
+    if status == 0 && !out.is_null() {
+      Ok(from_raw(out))
+    } else {
+      Err(take_error())
+    }
+  };
+  let result = if srgb {
+    // (8.16 and later; before, `export-profile`, which they still take but may drop)
+    call(Some(c"output-profile")).or_else(|message| {
+      if message.contains("no property named") {
+        call(Some(c"export-profile"))
+      } else {
+        Err(message)
+      }
+    })
+  } else {
+    call(None)
+  };
+  result.map_err(|message| format!("thumbnail_image: {message}"))
+}

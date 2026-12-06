@@ -453,7 +453,7 @@ function Seo() {
   include it), and `gqlTada: true` generates it in any case. Its header turns off ESLint, oxlint,
   Biome, Prettier and oxfmt for it. A TypeScript program can only include the file of one site.
 - Custom scalars: `Date` is a `string`, `JSON` is `any`, `GatsbyImageData` is gatsby-plugin-image's
-  `IGatsbyImageData` when the plugin is installed, and others are `any` (as in Gatsby's typegen). Declare or override types
+  `IGatsbyImageData` when the plugin is installed (or [`@goatly/image`](packages/goatly-image)'s), and others are `any` (as in Gatsby's typegen). Declare or override types
   in the global `GatsbyGraphQLScalars` interface:
 
   ```ts
@@ -888,12 +888,15 @@ again. More in [`docs/`](docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
+  gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
+  [`examples/gallery-libvips`](examples/gallery-libvips) (the gallery with `@goatly/image`),
   [`examples/benchmark`](examples/benchmark), [`examples/benchmark-api`](examples/benchmark-api)
   and [`examples/benchmark-graphql`](examples/benchmark-graphql).
 
