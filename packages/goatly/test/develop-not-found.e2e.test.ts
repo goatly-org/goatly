@@ -191,6 +191,34 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
     await other.page.close()
   })
 
+  it.skipIf(!chromium)("shows a page that data created while the 404 page loaded", async () => {
+    // (the update is announced before the client entry has run: the 404 page asks when it starts)
+    const { page, errors } = await open()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(/\/runtime\/client-entry\.js/, async (route: any) => {
+      await held
+      await route.continue()
+    })
+    const announced = new Promise<void>((resolve) => {
+      page.on("websocket", (socket: any) =>
+        socket.on("framereceived", (frame: any) => {
+          if (String(frame.payload).includes("goatly:data-update")) resolve()
+        }),
+      )
+    })
+    const response = await page.goto(url("/data/five/"), { waitUntil: "commit" })
+    expect(response.status()).toBe(404)
+    fs.writeFileSync(path.join(dir, "data/five"), "")
+    expect((await fetch(url("/__refresh"), { method: "POST" })).status).toBe(200)
+    await announced
+    release()
+    await page.waitForSelector("h1:text-is('data five')", { timeout: 20_000 })
+    expect(page.url()).toBe(url("/data/five/"))
+    expect(errors()).toEqual([])
+    await page.close()
+  })
+
   it.skipIf(!chromium)("shows the page of the URL once its file is added", async () => {
     // (Vite's client reloads the 404 page, as it reloads the site's pages)
     const { page, errors } = await open()

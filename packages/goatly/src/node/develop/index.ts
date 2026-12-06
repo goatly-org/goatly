@@ -160,8 +160,8 @@ const DEV_FOUND_EVENT = "goatly:dev-found"
  * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
  * document. The open page is loaded again once the URL has a page: Vite's client reloads it when
  * the site's page components change (a page file was added), as it reloads the site's pages, and
- * after a data update the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a
- * page that createPages created from data).
+ * the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a page that
+ * createPages created from data), when it starts and after every data update.
  */
 function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
