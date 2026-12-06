@@ -309,8 +309,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
   /** capacity, own memory, pool and PSI by time (s) */
   const history: Array<{ t: number; c: number; u: number; p: number; psi?: number }> = []
   const tracks = new Map<number, Track>()
-  /** worker id → what its heap had to hold (MB), also of workers that are gone */
-  const needs = new Map<number, number>()
+  /**
+   * what the heap of each worker had to hold (MB), also of workers that are gone (by track: a
+   * worker's id is taken again – by its replacement, a worker that starts later, the next run)
+   */
+  const needs = new Map<Track, number>()
   let lastT: number | undefined
   let lagPeak = 0
   /** when the governor began to watch the machine (s), and whether the bundles are built yet */
@@ -413,7 +416,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       k.known = (w.needMb ?? 0) > 0
       k.needMb = k.known ? w.needMb! : Math.max(0, w.liveMb - w.bufferedMb)
       if (k.known) k.probeUntil = undefined
-      if (settled(k, t)) needs.set(w.id, k.needMb)
+      if (settled(k, t)) needs.set(k, k.needMb)
     }
     for (const id of tracks.keys()) if (!ids.has(id)) tracks.delete(id)
   }
@@ -572,9 +575,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
     },
 
     /**
-     * what a worker's heap of this site had to hold in this run (MB): the most of what the workers
-     * told – or of their live heaps, where they never had to drop their caches. The prior of the
-     * next build (undefined: no worker ran for long enough)
+     * what a worker's heap of this site had to hold in this build (MB): the most of what its
+     * workers told – or of their live heaps, where they never had to drop their caches –, those
+     * that are gone and those of earlier runs included. The prior of the next build (undefined: no
+     * worker ran for long enough)
      */
     get learnedNeedMb(): number | undefined {
       let most = 0
@@ -598,6 +602,10 @@ export function createMemoryGovernor(options: GovernorOptions) {
       lastT = undefined
       lagPeak = 0
       tracks.clear()
+      // (the cap was on what that run's workers held, and the stalls were under them: those that
+      // last from here on put a new one on this run's)
+      pressureCap = Infinity
+      for (const h of history) h.psi = undefined
       const needMb = state?.needMb ?? options.needMb
       return clamp(Math.floor(room / (seatHeap(needMb) + overhead)), 0, options.maxWorkers)
     },

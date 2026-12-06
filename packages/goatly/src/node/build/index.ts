@@ -483,9 +483,10 @@ async function runBuild(
     clearSlimNodes()
     ds.trimCache?.()
     releaseCaches()
-    // (2 CPUs: whether both workers fit is decided now – by the memory that is free without the
-    // garbage of sourcing)
-    if (allOrNone) collectGarbage()
+    // (a number of workers that is decided now – a fixed one (GOATLY_WORKERS), with its budgets,
+    // or both workers on 2 CPUs – is decided by the memory that is free without the garbage of
+    // sourcing)
+    if (allOrNone || fixedWorkers !== undefined) collectGarbage()
   }
   // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
   setHeapGrowing()
@@ -722,6 +723,8 @@ async function runBuild(
       if (again) {
         // (the first pass's plugin cache writes become permanent with these nodes, as above)
         await commitCacheRun(() => ds.persist!())
+        // (… and these workers start with the main thread's garbage collected, too)
+        collectGarbage()
         res = mergeRunResults(res, await runWorkers(res.deferred, true))
       }
       adaptive?.close()

@@ -142,8 +142,9 @@ flowchart LR
   heaps hold doesn't change the pool – what other processes and the rest of the build take does.
   `--verbose` logs every change.
   `GOATLY_WORKERS=<n>` starts a fixed number of workers instead (for the queries and the
-  HTML; fewer, with a warning, when not that many fit at the start): their number and budgets stay
-  as they were at the start, and `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
+  HTML; fewer, with a warning, when not that many fit at the start, into the memory that is free
+  without the garbage of sourcing): their number and budgets stay as they were at the start, and
+  `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
 
   Measured in containers ([Little memory: the adaptive pool](benchmarks.md#little-memory-the-adaptive-pool)):
   the 30,000 pages of the GraphQL benchmark site build with 3 workers in 1 GB (budgets of 128 MB

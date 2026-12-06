@@ -577,6 +577,36 @@ describe("memory governor rules", () => {
     expect(g.state!.overheadMb).toBe(64)
   })
 
+  it("puts no cap of an earlier run on the next one's workers", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
+    const ws = [0, 1, 2].map((id) =>
+      worker(id, { heapMb: 80, liveMb: 60, needMb: 50, unit: "query" }),
+    )
+    let psi = 0
+    const at = (t: number, share: number) => {
+      psi += share * 250_000
+      return {
+        ...input(t, 600, ws),
+        sample: { availMb: 600, ownMb: 600, limitMb: 1024, ageMs: 0, psiSomeUs: psi },
+      }
+    }
+    // the first run ends while the system keeps stalling for memory: the pool is capped
+    hold(g, 0, 5, (t) => at(t, 0))
+    for (let t = 5250; t <= 10_000; t += 250) g.step(at(t, 0.4))
+    expect(g.state!.pressureMb).toBeGreaterThan(0)
+    // the next one starts a second later: a stall that passes is no lasting one, also with the
+    // earlier run's just behind it
+    g.initialCount({ availMb: 600, ownMb: 600, limitMb: 1024, ageMs: 0 })
+    g.step(at(11_000, 0))
+    expect(g.state!.pressureMb).toBe(0)
+    g.step(at(11_250, 1))
+    g.step(at(11_500, 0))
+    expect(g.state!.pressureMb).toBe(0)
+    // (when it keeps stalling again, this run's workers get a cap of their own)
+    for (let t = 11_750; t <= 14_500; t += 250) g.step(at(t, 0.4))
+    expect(g.state!.pressureMb).toBeGreaterThan(0)
+  })
+
   it("remembers what other processes took, for a while – but never keeps more than half for them", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 1, needMb: 512 })
     const ws = [worker(0, { unit: "query" })]
@@ -634,6 +664,26 @@ describe("memory governor rules", () => {
       ]),
     )
     expect(g.learnedNeedMb).toBe(180)
+    // worker 1 is gone (stopped, retired) and a worker that starts later takes its id: what the
+    // one before it needed still counts
+    const kept = worker(0, { liveMb: 900, needMb: 150 })
+    for (let t = 8000; t <= 9000; t += 250) g.step(input(t, 9000, [kept]))
+    for (let t = 9250; t <= 15_000; t += 250)
+      g.step(input(t, 9000, [kept, worker(1, { liveMb: 900, needMb: 120 })]))
+    expect(g.learnedNeedMb).toBe(180)
+    // a later run of the workers (the pages that read SitePage nodes: few, with small heaps) takes
+    // their ids again – what the workers of the first run needed stays the most
+    g.initialCount({ availMb: 9000, ownMb: 2000, limitMb: 16384, ageMs: 0 })
+    expect(g.learnedNeedMb).toBe(180)
+    hold(g, 20_000, 5, (t) =>
+      input(t, 9000, [worker(0, { liveMb: 900, needMb: 60 }), worker(1, { liveMb: 120 })]),
+    )
+    expect(g.state?.needMb).toBe(60)
+    expect(g.learnedNeedMb).toBe(180)
+    // (… and a run that needed more counts)
+    g.initialCount({ availMb: 9000, ownMb: 2000, limitMb: 16384, ageMs: 0 })
+    hold(g, 40_000, 5, (t) => input(t, 9000, [worker(0, { liveMb: 900, needMb: 210 })]))
+    expect(g.learnedNeedMb).toBe(210)
   })
 })
 
