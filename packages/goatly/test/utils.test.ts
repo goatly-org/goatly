@@ -34,6 +34,7 @@ import {
   parseVmStatAvailableMb,
   planQueryWorkers,
   planRenderWorkers,
+  planRenderWorkersFreed,
   planWorkerHeap,
   setHeapGrowing,
   threadCpuMs,
@@ -770,6 +771,66 @@ describe("worker heap limits", () => {
     expect(plan(3, 600, 12500)).toBe(3)
     expect(plan(3, 600, 1400)).toBe(1)
     expect(plan(1, 600, 12500)).toBe(1)
+  })
+
+  it("plans render workers without what the main thread holds for nothing, when that adds one", () => {
+    /** `capacity` MB of which this process holds `own`; `back`: what it gives back when asked */
+    const plan = (
+      capacity: number,
+      own: number,
+      back = 0,
+      options: Partial<Parameters<typeof planRenderWorkersFreed>[0]> = {},
+    ) => {
+      let freed = 0
+      let samples = 0
+      const { count, heap } = planRenderWorkersFreed(
+        { ...machine, runtime: "node", wanted: 3, batches: 300, pages: 9600, ...options },
+        () => {
+          freed++
+          own -= back
+        },
+        () => {
+          samples++
+          return { availMb: capacity - own, ownMb: own }
+        },
+      )
+      return { count, youngMb: heap.youngMb, limitMb: heap.limitMb, freed, samples }
+    }
+    // memory to spare: the first plan stands – nothing is freed, the memory is read once
+    expect(plan(14000, 1100, 900)).toEqual({
+      count: 3,
+      youngMb: 192,
+      limitMb: 2969,
+      freed: 0,
+      samples: 1,
+    })
+    // 2 GB of which the main thread holds 1.1 GB, 0.9 GB of it for nothing: three workers, where
+    // none fits beside it
+    expect(planRenderWorkers({ ...machine, wanted: 3, batches: 300, availableMb: 948 }).count).toBe(
+      1,
+    )
+    expect(plan(2048, 1100, 900)).toEqual({
+      count: 3,
+      youngMb: undefined,
+      limitMb: 2096,
+      freed: 1,
+      samples: 2,
+    })
+    // (as many as fit into what really came back)
+    expect(plan(2048, 1100, 300)).toMatchObject({ count: 1, freed: 1 })
+    expect(plan(2048, 1100, 600)).toMatchObject({ count: 2, freed: 1 })
+    expect(plan(2048, 1100, 900, { env: { GOATLY_WORKER_HEAP_MB: "700" } }).count).toBe(3)
+    // too little whatever came back (a container of 1 GB): nothing is freed
+    expect(plan(1024, 600, 500)).toMatchObject({ count: 1, freed: 0 })
+    expect(plan(1535, 600, 500).freed).toBe(0)
+    expect(plan(1536, 600, 500).freed).toBe(1)
+    // only the number of workers decides: not a larger young generation, nor (Bun) a larger budget
+    expect(plan(9900, 900, 800)).toMatchObject({ count: 3, youngMb: 96, freed: 0 })
+    expect(plan(9900, 900, 800, { runtime: "bun" })).toMatchObject({ count: 3, freed: 0 })
+    // (the most there can be: as many as wanted, one per batch)
+    expect(plan(2600, 1000, 800, { wanted: 8, batches: 2 })).toMatchObject({ count: 2, freed: 0 })
+    expect(plan(2400, 1000, 800, { wanted: 8, batches: 2 })).toMatchObject({ count: 2, freed: 1 })
+    expect(plan(2048, 300, 200, { wanted: 2 })).toMatchObject({ count: 2, freed: 0 })
   })
 
   it("explains how to change the limit that was too small", () => {

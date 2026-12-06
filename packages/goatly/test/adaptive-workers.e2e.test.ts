@@ -40,6 +40,11 @@ export const createResolvers = ({ createResolvers }) => {
   })
 }
 export const createPages = ({ actions }) => {
+  // (GARBAGE_MB: memory that is garbage by the time the build plans its workers)
+  let garbage = []
+  for (let k = 0; k < 128 * (Number(process.env.GARBAGE_MB) || 0); k++)
+    garbage.push(new Array(1024).fill(k))
+  garbage = undefined
   for (let i = 1; i <= ${PAGES}; i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
 }
@@ -179,6 +184,16 @@ describe("adaptive query workers", () => {
     expectAllPages(dir)
   })
 
+  it("plan the workers' heaps by the memory that is free when they start", () => {
+    // (the garbage of sourcing is collected by then: their limit – a budget on Bun – is a share of
+    // the memory that the line with their number names)
+    const r = build(dir, { GOATLY_TEST_MEMORY: "0:64000", GARBAGE_MB: "200" })
+    expect(r.code, r.out).toBe(0)
+    const limit = Number(/query workers: 3, heap (?:limit|budget) (\d+) MB/.exec(r.out)?.[1])
+    const uses = Number(/this build uses (\d+) MB/.exec(r.out)?.[1])
+    expect(Math.abs(limit - (64000 - uses - 1024) / 4), r.out).toBeLessThan(2)
+  })
+
   it("stop workers when memory runs out, and build every page once more at most", () => {
     // (at page 150 only 1.9 GB more than the build uses: red with a reserve of 1 GB)
     const r = build(dir, { GOATLY_TEST_MEMORY: `0:64000,150:${own + 1900}` })
@@ -220,5 +235,29 @@ describe("adaptive query workers", () => {
     expect(r.out).toMatch(/query workers: 2,/)
     expect(r.counts).toHaveLength(0)
     expect(r.queried).toHaveLength(PAGES)
+  })
+})
+
+describe("render workers of a build whose main thread ran the page queries", () => {
+  const dir = createSite()
+  const env = { GOATLY_PARALLEL_QUERIES: "false", QUERY_MS: "0", GARBAGE_MB: "800" }
+
+  it("are planned as they are while there is memory to spare: nothing is released", () => {
+    const r = build(dir, { ...env, GOATLY_TEST_MEMORY: "0:64000" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/render workers: 3,/)
+    expect(r.out).not.toMatch(/releasing its caches and garbage/)
+    expectAllPages(dir)
+  })
+
+  it("fit once the main thread gave back what it held for nothing", () => {
+    // (2.1 GB, of which sourcing left 0.8 GB as garbage in the main thread: no worker fits beside
+    // it. Bun has collected that by then: all three fit at once)
+    const r = build(dir, { ...env, GOATLY_TEST_MEMORY: "2100" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/releasing its caches and garbage|render workers: 3,/)
+    // (where it was measured: elsewhere the system may not count the memory as free at once)
+    if (process.platform === "linux") expect(r.out).toMatch(/render workers: [23],/)
+    expectAllPages(dir)
   })
 })

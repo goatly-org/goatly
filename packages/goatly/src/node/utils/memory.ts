@@ -424,6 +424,35 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
   return { count, heap: planWorkerHeap({ ...options, availableMb, workers: count }) }
 }
 
+/**
+ * The render workers of a build whose main thread ran the page queries (see planRenderWorkers),
+ * planned without what that thread holds for nothing – when that adds a worker. `free` gives it
+ * back (caches dropped, garbage collected): that takes time, and what was dropped is read again
+ * by whoever asks next, so it is called only when the memory that is free now allows fewer
+ * workers than it would with all the memory of this process (`ownMb`: no thread gives back more
+ * than the process has – its heap numbers say less: `heapUsed` leaves out a heap's free pages
+ * and its buffers, and Bun counts differently). With memory to spare the first plan stands, and
+ * so it does where even that would not be enough (a container of 1 GB).
+ *
+ * Only the number of workers decides. Nothing else of the plan is worth a collection to a render
+ * worker: its heap limit is a ceiling, it has no budget (on Bun every MB changes that one), and a
+ * larger young generation gains it no more than the collection takes.
+ */
+export function planRenderWorkersFreed(
+  options: HeapInputs & { wanted: number; batches: number },
+  free: () => void,
+  memory: () => { availMb: number; ownMb: number } = sampleMemoryOnce,
+): { count: number; heap: WorkerHeap } {
+  const now = memory()
+  // (as availableMemoryMb counts it)
+  const availableMb = Math.max(0, Math.floor(now.availMb))
+  const plan = planRenderWorkers({ ...options, availableMb })
+  if (planRenderWorkers({ ...options, availableMb: availableMb + now.ownMb }).count === plan.count)
+    return plan
+  free()
+  return planRenderWorkers({ ...options, availableMb: Math.max(0, Math.floor(memory().availMb)) })
+}
+
 /** V8's heap growth (percent) of a build: by default, and while memory is plentiful */
 const HEAP_GROWING_PERCENT = 50
 const HEAP_GROWING_PLENTY_PERCENT = 100
