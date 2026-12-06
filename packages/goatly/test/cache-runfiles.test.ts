@@ -933,11 +933,16 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
     const first = build("1")
     expect(first.status, first.output).toBe(0)
     // (importModule's temp module, as a query worker terminated while it imported the plugin
-    // leaves it: it must not change the cache key)
-    const temp = path.join(site, "plugins/cache-writer/gatsby-node.js.goatly-0123abcd-4242-1.mjs")
+    // leaves it: it must not change the cache key. Under the id of this process, which runs: the
+    // build removes the temp modules of processes that have ended before it computes the key)
+    const temp = path.join(
+      site,
+      `plugins/cache-writer/gatsby-node.js.goatly-0123abcd-${process.pid}-1.mjs`,
+    )
     fs.writeFileSync(temp, "export {}\n")
     const next = build("2")
     expect(next.status, next.output).toBe(0)
+    expect(fs.existsSync(temp)).toBe(true)
     expect(next.output).not.toContain("deleting the cache")
     expect(trace("2").find((e) => e.api === "onPluginInit")?.pages).toBe("1")
   })

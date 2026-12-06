@@ -43,6 +43,8 @@ declare global {
     ___push?: (to: string) => void
     ___replace?: (to: string) => void
     ___swUpdated?: boolean
+    /** develop's own 404 page: the URL has no page, and the site no 404 page */
+    ___devNotFound?: boolean
   }
 }
 
@@ -143,8 +145,13 @@ function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation 
  * The first render (e.g. after a reload): scrolls to the hash target or restores the saved position,
  * if `shouldUpdateScroll` agrees. Like Gatsby's ScrollHandler on mount, plugins are only asked when
  * there is something to scroll to, without `prevRouterProps`.
+ *
+ * When the browser restored the position of this load itself (see `setUpScrollRestoration`) and
+ * the page is no longer at the top, it is left where it is: scrolling to the saved position again
+ * would undo any scrolling during the load.
  */
-function initialScroll(location: HistoryLocation) {
+function initialScroll(location: HistoryLocation, restoredByBrowser: boolean) {
+  if (restoredByBrowser && (window.scrollX !== 0 || window.scrollY !== 0)) return
   const target = findHashTarget(location.hash)
   const saved = location.hash
     ? undefined
@@ -169,6 +176,38 @@ function updateScroll(location: HistoryLocation) {
     }
   }
   if (!scrollToHash(location.hash)) window.scrollTo(0, 0)
+}
+
+/**
+ * Client-side navigation scrolls itself, so `history.scrollRestoration` is "manual" while the page is
+ * open (like Gatsby). The browser keeps that setting with the history entry, though: after a reload
+ * or a back/forward navigation to another document it would not restore the position, the page
+ * would be painted at the top and only jump to the saved position after hydration. So when the page
+ * is left, the setting goes back to "auto" and the browser restores the position natively while the
+ * document loads, before the first paint.
+ *
+ * Not with a `shouldUpdateScroll` plugin: it decides about the initial scroll position after
+ * hydration (and may keep the page at the top), so the runtime restores it as before.
+ *
+ * Returns whether the browser restored the position of this load (the setting was still "auto").
+ */
+function setUpScrollRestoration(): boolean {
+  if (!("scrollRestoration" in window.history)) return false
+  const native = !runner.hasApi("shouldUpdateScroll")
+  // ("auto" is also the default of a new history entry: with a shouldUpdateScroll plugin, the
+  // browser may have scrolled to a hash target, but the plugin is asked all the same)
+  const restoredByBrowser = native && window.history.scrollRestoration === "auto"
+  window.history.scrollRestoration = "manual"
+  if (native) {
+    window.addEventListener("pagehide", () => {
+      window.history.scrollRestoration = "auto"
+    })
+    // back from the back/forward cache: the page runs on, its navigation scrolls itself again
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.history.scrollRestoration = "manual"
+    })
+  }
+  return restoredByBrowser
 }
 
 async function resolveResources(location: HistoryLocation): Promise<PageResources | null> {
@@ -202,6 +241,11 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
       window.location.assign(to)
       return
     }
+  }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page renders no router (see startClient): navigation loads the document
+    window.location[options.replace ? "replace" : "assign"](to)
+    return
   }
   if (window.___swUpdated) {
     window.location.href = pathname + search + hash
@@ -294,13 +338,30 @@ export async function startClient() {
   window.___replace = (to) => void navigateImpl(to, { replace: true })
   setNavigateImplementation((to, options) => navigateImpl(to, options))
   loader.setBuildHash(window.___buildHash ?? runtimeConfig.buildHash)
-  if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual"
+  const restoredByBrowser = setUpScrollRestoration()
 
   runner.apiRunner("onClientEntry")
 
   const redirect = findRedirect(window.location.pathname)
   if (redirect) {
     window.location.replace(redirect.toPath)
+    return
+  }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
+    // There is no page to render, and no router: navigate() loads the document (navigateImpl).
+    // Data may create a page for the URL (createPages): the dev server is asked now (an update
+    // that ended while this page was loading was announced before anything listened) and after
+    // every update, and the URL is loaded again when it has a document. (Not by a request for the
+    // page's data: "/index" would get the home page's, and a missing one is an error in the
+    // console.)
+    const hot = (import.meta as any).hot
+    if (hot) {
+      const ask = () => hot.send("goatly:dev-not-found", { pathname: window.location.pathname })
+      hot.on("goatly:data-update", ask)
+      hot.on("goatly:dev-found", () => window.location.reload())
+      ask()
+    }
     return
   }
 
@@ -429,7 +490,7 @@ export async function startClient() {
         // a previous location, before onInitialClientRender
         runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
-        initialScroll(loc)
+        initialScroll(loc, restoredByBrowser)
         return
       }
       runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })

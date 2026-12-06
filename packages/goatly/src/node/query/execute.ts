@@ -37,7 +37,17 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from "../gql"
-import { sharesArgs, syncVariantOf } from "../schema/inline-objects"
+import {
+  handedOutOf,
+  isNodeObjectType,
+  isRootFree,
+  sharesArgs,
+  syncVariantOf,
+  trackInlineObjects,
+  tracksResults,
+  type HandedOut,
+} from "../schema/inline-objects"
+import type { Node } from "../types"
 
 /**
  * Executes queries like graphql-js' `execute`, from a plan compiled once per document: the fields
@@ -73,6 +83,11 @@ interface Run {
   args: Map<FieldPlan, Record<string, unknown>> | undefined
   /** result objects with Object.prototype (they are only serialized), else prototype-less ones */
   plainObjects: boolean
+  /**
+   * the nodes handed out through the context's node model, when the nodes of the result are handed
+   * out here (see completeObject)
+   */
+  roots: HandedOut | undefined
 }
 
 /** completes a resolved value of a field (a promise when part of it is asynchronous) */
@@ -103,6 +118,10 @@ interface FieldPlan {
   /** the completion needs the field's path / resolve info (objects, lists, abstract types) */
   needsPath: boolean
   needsInfo: boolean
+  /** the resolver may look up the root node of an object (not `rootFree`) */
+  looksUp: boolean
+  /** the plan of the field's objects, when its type is an object type */
+  object?: ObjectPlan
   complete: Complete
 }
 
@@ -112,6 +131,8 @@ interface ObjectPlan {
   /** the field nodes whose selection sets are collected */
   nodes: readonly FieldNode[]
   fields?: FieldPlan[]
+  /** its objects are nodes that are handed out when they are completed (see completeObject) */
+  handsOut?: boolean
 }
 
 interface Plan {
@@ -130,6 +151,9 @@ export const executeStats = { planned: 0, fallbacks: 0 }
 /** graphql-js' execute, after the plan could not be used */
 function fallback(args: Parameters<typeof execute>[0]) {
   executeStats.fallbacks++
+  // (graphql-js does not hand out the nodes of the result: the resolvers that return them do)
+  const roots = handedOutOf(args.contextValue)
+  if (roots) roots.completion = false
   return execute(args)
 }
 
@@ -171,6 +195,8 @@ export function executeQuery(
   // (graphql-js reports them)
   if (coerced.errors) return fallback(args)
   executeStats.planned++
+  const roots = tracksResults() ? handedOutOf(args.contextValue) : undefined
+  if (roots) roots.completion = true
   const run: Run = {
     schema: args.schema,
     fragments: plan.fragments,
@@ -179,6 +205,7 @@ export function executeQuery(
     context: args.contextValue,
     args: undefined,
     plainObjects: options.plainObjects === true,
+    roots,
   }
   let data: unknown
   try {
@@ -360,6 +387,7 @@ function fieldPlans(
       shareArgs: def.resolve !== undefined && sharesArgs(def.resolve),
       needsPath: def.resolve !== undefined || composite,
       needsInfo: def.resolve !== undefined || typeInfo,
+      looksUp: !isRootFree(def.resolve),
       complete: undefined as unknown as Complete,
     }
     field.complete = completer(plan, field, def.type)
@@ -375,17 +403,20 @@ function settle(values: unknown[]) {
   for (const value of values) if (isPromise(value)) value.then(undefined, () => {})
 }
 
+const fieldsOf = (plan: ObjectPlan): FieldPlan[] =>
+  (plan.fields ??= fieldPlans(
+    plan.plan,
+    plan.type,
+    plan.nodes.flatMap((node) => (node.selectionSet ? [node.selectionSet] : [])),
+  ))
+
 function executeFields(
   run: Run,
   plan: ObjectPlan,
   source: unknown,
   path: Path | undefined,
 ): unknown {
-  const fields = (plan.fields ??= fieldPlans(
-    plan.plan,
-    plan.type,
-    plan.nodes.flatMap((node) => (node.selectionSet ? [node.selectionSet] : [])),
-  ))
+  const fields = fieldsOf(plan)
   const out: Record<string, unknown> = run.plainObjects ? {} : Object.create(null)
   let pending: unknown[] | undefined
   for (let i = 0; i < fields.length; i++) {
@@ -537,11 +568,40 @@ function completer(plan: Plan, field: FieldPlan, type: GraphQLOutputType): Compl
   }
   if (isAbstractType(type)) return abstractCompleter(plan, field, type)
   const object: ObjectPlan = { plan, type: type as GraphQLObjectType, nodes: field.nodes }
+  field.object = object
   return (run, value, path, info) => {
     if (value instanceof Error) throw value
     if (value == null) return null
     return completeObject(run, object, value, path, info)
   }
+}
+
+/**
+ * Whether a resolver that may look up a root node gets an object of the nodes `object` completes:
+ * the node or an object inside it (not the nodes it links to – they are completed themselves).
+ */
+function lookedUpBelow(object: ObjectPlan): boolean {
+  if (!isRootFree(object.type.isTypeOf)) return true
+  for (const field of fieldsOf(object)) {
+    if (field.typename) continue
+    if (field.looksUp) return true
+    const named = getNamedType(field.def.type)
+    if (isAbstractType(named)) {
+      // (inline objects of several types: their plans are made when one is completed)
+      if (
+        !isRootFree(named.resolveType) ||
+        object.plan.schema.getPossibleTypes(named).some((type) => !isNodeObjectType(type))
+      )
+        return true
+    } else if (field.object && !isNodeObjectType(named) && lookedUpBelow(field.object)) return true
+  }
+  return false
+}
+
+/** a node of the result is handed out, like by the node model (see HandedOut.completion) */
+function handOut(roots: HandedOut, value: unknown) {
+  if (typeof (value as any)?.id === "string" && (value as any).internal)
+    trackInlineObjects(value as Node, roots)
 }
 
 function completeItem(
@@ -568,6 +628,14 @@ function completeObject(
   path: Path | undefined,
   info: Info | undefined,
 ): unknown {
+  // The nodes of the result are handed out here, where the query's selection is known: the ones
+  // with a resolver in it that may look up the root of one of their objects. A memoized node that
+  // a plugin's resolver returns is one, too.
+  if (
+    run.roots !== undefined &&
+    (object.handsOut ??= isNodeObjectType(object.type) && lookedUpBelow(object))
+  )
+    handOut(run.roots, value)
   if (object.type.isTypeOf) {
     const matches = object.type.isTypeOf(value, run.context, info!)
     if (isPromise(matches))
@@ -599,6 +667,8 @@ function abstractCompleter(plan: Plan, field: FieldPlan, type: GraphQLAbstractTy
     if (value instanceof Error) throw value
     if (value == null) return null
     const resolveType = type.resolveType ?? defaultTypeResolver
+    // (a plugin's resolveType gets the node model, too)
+    if (run.roots !== undefined && !isRootFree(type.resolveType)) handOut(run.roots, value)
     const name = resolveType(value, run.context, info!, type)
     if (isPromise(name))
       return name.then((resolved) =>

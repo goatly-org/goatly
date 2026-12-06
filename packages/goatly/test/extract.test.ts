@@ -194,10 +194,10 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       transformHtmlBodyJsx(code.split("\n").slice(0, 2).join("\n"), "/a.jsx", "/rt/h.js"),
     ).toBeNull()
   })
-  it("converts CommonJS modules to ESM with named exports for the names found statically", () => {
-    const convert = (code: string) =>
-      transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js")!
-    const listed = convert(
+  it("converts CommonJS modules to ESM with named exports for the names found statically", async () => {
+    const convert = async (code: string) =>
+      (await transformCommonJsApiFile(code, "/x/node_modules/p/helpers.js"))!
+    const listed = await convert(
       `function localizedPath() { return "/de/" }\nconst lang = "de"\nmodule.exports = { localizedPath, lang, "not-an-identifier": 1 }`,
     )
     expect(listed).toContain("export default module.exports;")
@@ -206,17 +206,19 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(listed).toContain(
       "export { __goatly_export_0 as localizedPath, __goatly_export_1 as lang };",
     )
-    const assigned = convert(
+    const assigned = await convert(
       `"use strict"\nexports.__esModule = true\nexports.onRouteUpdate = exports.a = void 0\nexports.onRouteUpdate = () => "ok"\nexports.default = 1`,
     )
     expect(assigned).toContain(
       "export { __goatly_export_0 as onRouteUpdate, __goatly_export_1 as a };",
     )
     expect(assigned.match(/export default/g)).toHaveLength(1)
-    expect(transformCommonJsApiFile(`module.exports = function () {}`)).not.toContain("export {")
+    expect(await transformCommonJsApiFile(`module.exports = function () {}`)).not.toContain(
+      "export {",
+    )
   })
-  it("rewrites static require() calls in ES modules to imports", () => {
-    const out = transformRequireInEsm(
+  it("rewrites static require() calls in ES modules to imports", async () => {
+    const out = (await transformRequireInEsm(
       [
         `import React from "react"`,
         `require("./global.css")`,
@@ -228,7 +230,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
         `export const r = require.resolve`,
       ].join("\n"),
       "/site/src/components/x.tsx",
-    )!
+    ))!
     expect(out.code).toContain(`import * as __goatly_esm_req_0__ns from "./global.css";`)
     expect(out.code).toContain(`import * as __goatly_esm_req_1__ns from "./logo.png";`)
     expect(out.code).toContain(
@@ -244,27 +246,111 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(out.code).not.toContain('in-a-comment";')
     expect(out.code).toContain("require.resolve")
   })
-  it("leaves CommonJS files and scopes that bind require alone", () => {
+  it("gives require() of an ES module what a production build gives: an object with its exports", async () => {
+    // (the dev server tells which specifiers resolve to an ES module: an image, a component)
+    const esModule = async (spec: string) => /\.(png|mjs)$/.test(spec)
+    const esm = (await transformRequireInEsm(
+      [
+        `export const logo = require("./logo.png")`,
+        `export const again = require("./logo.png").default`,
+        `export const data = require("./data.json")`,
+      ].join("\n"),
+      "/site/src/components/x.tsx",
+      undefined,
+      esModule,
+    ))!
+    expect(esm.code).toContain(
+      `const __goatly_esm_req_0 = __goatly_es_module(__goatly_esm_req_0__ns);`,
+    )
+    expect(esm.code.match(/from "\.\/logo\.png"/g)).toHaveLength(1)
+    expect(esm.code).toContain(
+      `const __goatly_esm_req_1 = __goatly_interop(__goatly_esm_req_1__ns);`,
+    )
+    expect(esm.code.match(/^function __goatly_es_module\(/gm)).toHaveLength(1)
+    const cjs = (await transformCommonJsApiFile(
+      `exports.Layout = require("./layout.mjs").default\nexports.data = require("./data.json")`,
+      "/site/gatsby-ssr.js",
+      undefined,
+      esModule,
+    ))!
+    expect(cjs).toContain(`const __goatly_req_0 = __goatly_es_module(__goatly_req_0__ns);`)
+    expect(cjs).toContain(`const __goatly_req_1 = __goatly_interop(__goatly_req_1__ns);`)
+    // without ES modules among them, the code is what it was
+    const plain = (await transformRequireInEsm(
+      `export const data = require("./data.json")`,
+      "/site/src/x.js",
+      undefined,
+      esModule,
+    ))!
+    expect(plain.code).not.toContain("__goatly_es_module")
+    expect(plain.code).toBe(
+      (await transformRequireInEsm(`export const data = require("./data.json")`, "/site/src/x.js"))!
+        .code,
+    )
+  })
+  it("require() of an ES module returns its exports with __esModule, of a CommonJS module the exports", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-"))
+    try {
+      const write = (name: string, code: string) => {
+        fs.writeFileSync(path.join(dir, name), code)
+        return JSON.stringify(pathToFileURL(path.join(dir, name)).href)
+      }
+      // (as Vite serves an image: a module whose default export is its URL)
+      const image = write("logo.mjs", `export default "/assets/logo.png"`)
+      const layout = write("layout.mjs", `export default function Layout() {}`)
+      const counter = write(
+        "counter.mjs",
+        `export let count = 0\nexport const add = () => ++count\nexport default "counter"`,
+      )
+      const fn = write("fn.cjs", `module.exports = function fn() {}`)
+      const out = (await transformRequireInEsm(
+        [
+          `export const image = require(${image})`,
+          `export const layout = require(${layout})`,
+          `export const counter = require(${counter})`,
+          `export const fn = require(${fn})`,
+        ].join("\n"),
+        "/site/src/x.js",
+        undefined,
+        (spec) => spec.endsWith(".mjs"),
+      ))!
+      const mod = await import(
+        /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out.code)}`
+      )
+      expect(mod.image).toEqual({ default: "/assets/logo.png" })
+      expect(mod.image.__esModule).toBe(true)
+      expect(Object.keys(mod.image)).toEqual(["default"])
+      expect(typeof mod.layout.default).toBe("function")
+      expect(Object.keys(mod.counter).sort()).toEqual(["add", "count", "default"])
+      // the exports as they are now (live bindings)
+      mod.counter.add()
+      expect(mod.counter.count).toBe(1)
+      expect(typeof mod.fn).toBe("function")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it("leaves CommonJS files and scopes that bind require alone", async () => {
     const esm = (decl: string) =>
       transformRequireInEsm(`${decl}\nexport const a = require("./a")`, "/site/src/x.js")
-    expect(transformRequireInEsm(`const a = require("./a")\nmodule.exports = a`, "/x.js")).toBe(
-      null,
-    )
     expect(
-      esm(
+      await transformRequireInEsm(`const a = require("./a")\nmodule.exports = a`, "/x.js"),
+    ).toBe(null)
+    expect(
+      await esm(
         `import { createRequire } from "node:module"\nconst require = createRequire(import.meta.url)`,
       ),
     ).toBe(null)
-    expect(esm(`import require from "./req"`)).toBe(null)
-    expect(esm("")).not.toBe(null)
+    expect(await esm(`import require from "./req"`)).toBe(null)
+    expect(await esm("")).not.toBe(null)
     // only the function that binds it
-    const wrapped = esm(`export function wrap(require) { return require("./inner") }`)!.code
+    const wrapped = (await esm(`export function wrap(require) { return require("./inner") }`))!.code
     expect(wrapped).toContain(`from "./a"`)
     expect(wrapped).not.toContain(`from "./inner"`)
     expect(wrapped).toContain(`return require("./inner")`)
   })
-  it("converts only real require() calls of CommonJS modules", () => {
-    const out = transformCommonJsApiFile(
+  it("converts only real require() calls of CommonJS modules", async () => {
+    const out = (await transformCommonJsApiFile(
       [
         `// require("./in-a-comment")`,
         `const s = 'require("./in-a-string")'`,
@@ -273,7 +359,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
         `exports.a = a`,
       ].join("\n"),
       "/x/node_modules/p/index.js",
-    )!
+    ))!
     expect(out).toContain(`import * as __goatly_req_0__ns from "./a";`)
     expect(out).toContain("const a = __goatly_req_0")
     expect(out.match(/^import /gm)).toHaveLength(1)
@@ -282,20 +368,25 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
     expect(out).toContain(`{ require("./bundled") }`)
     // a top-level binding: nothing is a call of the global require
     expect(
-      transformCommonJsApiFile(`var require = window.req\nexports.a = require("./a")`, "/x.js"),
+      await transformCommonJsApiFile(
+        `var require = window.req\nexports.a = require("./a")`,
+        "/x.js",
+      ),
     ).not.toContain("import ")
     // a syntax error is left to Vite's transform, which reports it
-    expect(transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toBe(null)
+    expect(await transformCommonJsApiFile(`require("./a")\nexports.a = (`, "/x.js")).toBe(null)
   })
-  it("converts require() of an identifier that `define` sets to a string (gatsby-plugin-layout)", () => {
+  it("converts require() of an identifier that `define` sets to a string (gatsby-plugin-layout)", async () => {
     const code = `var Layout = require(GATSBY_LAYOUT_COMPONENT_PATH)\nmodule.exports = Layout`
     const defines = { GATSBY_LAYOUT_COMPONENT_PATH: JSON.stringify("/site/src/layouts/index.js") }
-    const out = transformCommonJsApiFile(code, "/x/node_modules/p/wrap-page.js", defines)!
+    const out = (await transformCommonJsApiFile(code, "/x/node_modules/p/wrap-page.js", defines))!
     expect(out).toContain(`import * as __goatly_req_0__ns from "/site/src/layouts/index.js";`)
     expect(out).toContain("var Layout = __goatly_req_0")
     // Windows paths (require.resolve in gatsby-config) get forward slashes
     const win = { GATSBY_LAYOUT_COMPONENT_PATH: JSON.stringify("C:\\site\\src\\layout.js") }
-    expect(transformCommonJsApiFile(code, "/x.js", win)).toContain(`from "C:/site/src/layout.js";`)
+    expect(await transformCommonJsApiFile(code, "/x.js", win)).toContain(
+      `from "C:/site/src/layout.js";`,
+    )
     // undefined, or defined as something other than a string: left as it is
     const others: (Record<string, string> | undefined)[] = [
       undefined,
@@ -304,15 +395,15 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       { GATSBY_LAYOUT_COMPONENT_PATH: "window.layoutPath" },
     ]
     for (const d of others)
-      expect(transformCommonJsApiFile(code, "/x.js", d)).not.toContain("import ")
+      expect(await transformCommonJsApiFile(code, "/x.js", d)).not.toContain("import ")
     expect(
-      transformRequireInEsm(`export const L = require(LAYOUT)`, "/site/src/x.js", {
+      (await transformRequireInEsm(`export const L = require(LAYOUT)`, "/site/src/x.js", {
         LAYOUT: JSON.stringify("./layout.js"),
-      })!.code,
+      }))!.code,
     ).toContain(`from "./layout.js"`)
   })
   it("runs converted CommonJS code like Node.js does (top-level return, this === exports)", async () => {
-    const out = transformCommonJsApiFile(
+    const out = (await transformCommonJsApiFile(
       [
         `exports.self = this === exports`,
         `exports.a = 1`,
@@ -320,7 +411,7 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
         `exports.b = 2`,
       ].join("\n"),
       "/x/node_modules/p/index.js",
-    )!
+    ))!
     const url = `data:text/javascript,${encodeURIComponent(out)}`
     const mod = await import(/* @vite-ignore */ url)
     expect(mod.default).toEqual({ self: true, a: 1 })
@@ -337,10 +428,10 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
         `function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e } }\n` +
           `module.exports = _interopRequireDefault, module.exports.__esModule = true, module.exports["default"] = module.exports`,
       )
-      const out = transformCommonJsApiFile(
+      const out = (await transformCommonJsApiFile(
         `var _interop = require(${JSON.stringify(pathToFileURL(helper).href)})\nexports.wrapped = _interop(1)`,
         "/x/node_modules/p/common.js",
-      )!
+      ))!
       const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out)}`)
       expect(mod.default.wrapped).toEqual({ default: 1 })
     } finally {

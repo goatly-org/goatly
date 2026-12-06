@@ -1,6 +1,6 @@
 {
   "name": "@goatly/datastore-sqlite",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "Disk-backed, lazy node datastore for goatly – bounded memory for sites with 100k+ pages (built-in SQLite, Node.js and Bun)",
   "keywords": [
     "goatly",
@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "goatly": "workspace:*",
-    "tsdown": "^0.23.7"
+    "tsdown": "^0.23.8"
   },
   "peerDependencies": {
     "goatly": "*"

@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
+import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { removeSite } from "./e2e-helpers"
 
@@ -12,6 +13,7 @@ import { removeSite } from "./e2e-helpers"
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
+const nodeApi = path.resolve(import.meta.dirname, "../dist/node/index.js")
 
 /** a local plugin that records in which process each API ran (`calls.log`) */
 const pluginNode = `import fs from "node:fs"
@@ -165,6 +167,32 @@ describe("e2e: bundling in a child process", () => {
     expect(babel).toHaveLength(2)
     expect(babel[0]).toBe(main)
     expect(babel[1]).not.toBe(main)
+  })
+
+  it("builds from `node -e`: the child runs bundle-child.js, not the -e code again", () => {
+    fs.rmSync(path.join(dir, "public"), { recursive: true, force: true })
+    fs.rmSync(path.join(dir, "calls.log"), { force: true })
+    const code = `import(${JSON.stringify(pathToFileURL(nodeApi).href)}).then((m) => m.build({ directory: process.cwd() }))`
+    const res = spawnSync(process.execPath, ["-e", code], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, GOATLY_SILENT: "", BABEL_WITH_CODE: "" },
+      // (were the -e code run in the child, each build would start another: stop it)
+      timeout: 120_000,
+      killSignal: "SIGKILL",
+    })
+    const output = `${res.stdout}${res.stderr}`
+    expect(res.signal, output).toBeNull()
+    expect(res.status, output).toBe(0)
+    expect(fs.readFileSync(path.join(dir, "public/index.html"), "utf8")).toContain(
+      "message via the alias",
+    )
+    // one build: onPreInit ran in one process only
+    const preInit = fs
+      .readFileSync(path.join(dir, "calls.log"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("onPreInit "))
+    expect(preInit).toHaveLength(1)
   })
 
   it("fails the build with the bundler's error", () => {

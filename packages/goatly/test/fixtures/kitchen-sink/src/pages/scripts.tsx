@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { Link, Script, withPrefix } from "gatsby"
+// (develop: CSS of a page, in the server-rendered HTML of its first request)
+import "../components/scripts.css"
 
 // (an idle script also runs after its page was left, like in Gatsby: then the element is gone)
 const set = (id: string, text: string) =>

@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -21,7 +21,10 @@ import { camelCase } from "../src/node/schema/naming"
 import {
   collectGarbage,
   createHeapGuard,
+  followHeapGrowing,
   heapCollectAt,
+  heapGrowingNow,
+  heapGrowingPercent,
   heapRatio,
   heapReleaseAt,
   heapText,
@@ -31,12 +34,16 @@ import {
   parseVmStatAvailableMb,
   planQueryWorkers,
   planRenderWorkers,
+  planRenderWorkersFreed,
   planWorkerHeap,
+  setHeapGrowing,
   threadCpuMs,
   totalMemoryMb,
   userHeapLimit,
   watchGarbageCollections,
   workerLimitMb,
+  workerResourceLimits,
+  workerYoungGenerationMb,
 } from "../src/node/utils/memory"
 
 // real Gatsby packages installed for the example sites
@@ -477,6 +484,7 @@ describe("planQueryWorkers", () => {
       limitMb: 900,
       ladder: [900, 900, 900],
       source: "GOATLY_WORKER_HEAP_MB",
+      youngMb: 192,
     })
   })
 })
@@ -490,6 +498,7 @@ describe("worker heap limits", () => {
       limitMb: 2869,
       ladder: [2869, 5738, 10303],
       source: "default",
+      youngMb: 192,
     })
     expect(heap(2, 12500).limitMb).toBe(3825)
     expect(heap(3, 4000).limitMb).toBe(2096)
@@ -500,6 +509,7 @@ describe("worker heap limits", () => {
       limitMb: 4144,
       ladder: [4144, 8288, 10303],
       source: "default",
+      youngMb: 96,
       budgetMb: 1536,
     })
     // workers that copy the data layer
@@ -517,6 +527,7 @@ describe("worker heap limits", () => {
       limitMb: 3000,
       ladder: [3000, 3000, 3000],
       source: "--max-old-space-size",
+      youngMb: 192,
       budgetMb: 2869,
     })
     expect(
@@ -575,6 +586,162 @@ describe("worker heap limits", () => {
     expect(formula).toBeLessThanOrEqual(4144)
   })
 
+  it("sizes the young generation of workers by their share of the free memory", () => {
+    const heap = (workers: number, availableMb: number, more: object = {}) =>
+      planWorkerHeap({ ...machine, workers, availableMb, ...more })
+    // 2 GB or more to itself: 192 MB, 1 GB: 96 MB, less: V8's default
+    expect(heap(3, 12500).youngMb).toBe(192)
+    expect(heap(3, 1024 + 4 * 2048).youngMb).toBe(192)
+    expect(heap(3, 1024 + 4 * 2047).youngMb).toBe(96)
+    expect(heap(3, 1024 + 4 * 1024).youngMb).toBe(96)
+    expect(heap(3, 1024 + 4 * 1023).youngMb).toBeUndefined()
+    expect(heap(15, 8192).youngMb).toBeUndefined()
+    // (by the memory that is there, not by what a worker that copies the data layer needs)
+    expect(heap(3, 4000, { minMb: 6009 }).youngMb).toBeUndefined()
+    // also with a heap limit the user chose
+    expect(heap(3, 3000, { env: { GOATLY_WORKER_HEAP_MB: "700" } }).youngMb).toBeUndefined()
+    expect(heap(3, 12500, { env: { GOATLY_WORKER_HEAP_MB: "700" } }).youngMb).toBe(192)
+    // GOATLY_WORKER_YOUNG_MB sets it (0: V8's default); a semi-space size chosen for Node stays
+    expect(heap(3, 3000, { env: { GOATLY_WORKER_YOUNG_MB: "128" } }).youngMb).toBe(128)
+    expect(heap(3, 12500, { env: { GOATLY_WORKER_YOUNG_MB: "0" } }).youngMb).toBeUndefined()
+    expect(
+      heap(3, 12500, { env: { NODE_OPTIONS: "--max-semi-space-size=32" } }).youngMb,
+    ).toBeUndefined()
+    expect(heap(3, 12500, { execArgv: ["--max_semi_space_size=32"] }).youngMb).toBeUndefined()
+    expect(workerYoungGenerationMb(4096, {}, [])).toBe(192)
+    expect(workerYoungGenerationMb(1500, {}, [])).toBe(96)
+    expect(workerYoungGenerationMb(900, {}, [])).toBeUndefined()
+    // ... and by the pages a worker builds, when they are known: a small build keeps V8's default
+    expect(workerYoungGenerationMb(4096, {}, [], 2000)).toBe(192)
+    expect(workerYoungGenerationMb(4096, {}, [], 1999)).toBeUndefined()
+    expect(workerYoungGenerationMb(4096, { GOATLY_WORKER_YOUNG_MB: "64" }, [], 10)).toBe(64)
+    expect(heap(3, 12500, { pages: 6000 }).youngMb).toBe(192)
+    expect(heap(3, 12500, { pages: 5999 }).youngMb).toBeUndefined()
+    expect(heap(3, 12500, { pages: 0 }).youngMb).toBeUndefined()
+
+    // the workers' resourceLimits
+    expect(workerResourceLimits(heap(3, 12500), 2869)).toEqual({
+      resourceLimits: { maxOldGenerationSizeMb: 2869, maxYoungGenerationSizeMb: 192 },
+    })
+    expect(workerResourceLimits(heap(3, 3000), 2096)).toEqual({
+      resourceLimits: { maxOldGenerationSizeMb: 2096 },
+    })
+    expect(workerResourceLimits(heap(3, 12500), undefined)).toEqual({})
+    // (Bun ignores them)
+    const bun = planWorkerHeap({ ...machine, runtime: "bun", workers: 3, availableMb: 12500 })
+    expect(bun.youngMb).toBeUndefined()
+    expect(workerResourceLimits(bun, bun.limitMb)).toEqual({})
+    expect(heapText(heap(3, 12500))).toBe("heap limit 2869 MB, young generation 192 MB (default)")
+  })
+
+  it("lets heaps grow further while memory is plentiful", () => {
+    // 4 times what the build uses, and 2 GB: 100%, else 50%
+    expect(heapGrowingPercent(12000, 300, 50, {})).toBe(100)
+    expect(heapGrowingPercent(12000, 3000, 50, {})).toBe(100)
+    expect(heapGrowingPercent(11999, 3000, 50, {})).toBe(50)
+    expect(heapGrowingPercent(2047, 100, 50, {})).toBe(50)
+    expect(heapGrowingPercent(2048, 100, undefined, {})).toBe(100)
+    // back to 50% below 3 times, or 1.5 GB (no flapping in between)
+    expect(heapGrowingPercent(9500, 3000, 100, {})).toBe(100)
+    expect(heapGrowingPercent(8999, 3000, 100, {})).toBe(50)
+    expect(heapGrowingPercent(9500, 3000, 50, {})).toBe(50)
+    expect(heapGrowingPercent(1600, 100, 100, {})).toBe(100)
+    expect(heapGrowingPercent(1535, 100, 100, {})).toBe(50)
+    // GOATLY_HEAP_GROWING_PERCENT fixes it (0: V8's own growth)
+    for (const [setting, percent] of [
+      ["30", 30],
+      ["0", 0],
+      ["200", 200],
+    ] as const) {
+      const env = { GOATLY_HEAP_GROWING_PERCENT: setting }
+      expect(heapGrowingPercent(12000, 300, 50, env)).toBe(percent)
+      expect(heapGrowingPercent(500, 3000, 100, env)).toBe(percent)
+    }
+    expect(heapGrowingPercent(12000, 300, 50, { GOATLY_HEAP_GROWING_PERCENT: " " })).toBe(100)
+  })
+
+  it("follows the free memory with the heap growth for as long as a build runs", () => {
+    const saved = process.env.GOATLY_HEAP_GROWING_PERCENT
+    delete process.env.GOATLY_HEAP_GROWING_PERCENT
+    vi.useFakeTimers()
+    let memory = { availMb: 12000, ownMb: 300 }
+    let clock = 0
+    const changes: number[] = []
+    const follower = followHeapGrowing({
+      intervalMs: 1000,
+      sample: () => memory,
+      now: () => clock,
+      onChange: (percent) => changes.push(percent),
+    })
+    try {
+      // plentiful: heaps may grow by 100%
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(100)
+      // the build grows, with no query workers and no governor (the main thread builds the
+      // pages): 3.2 GB free of 4 GB, the build holds 1.1 GB – back to 50%
+      memory = { availMb: 2900, ownMb: 1100 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      // (and up again only when memory is plentiful)
+      memory = { availMb: 3600, ownMb: 1000 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      memory = { availMb: 9000, ownMb: 1000 }
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(100)
+      expect(changes).toEqual([100, 50, 100])
+
+      // where the governor of the query workers sets it, it has the say: it calls memory short
+      // though the numbers look plentiful
+      expect(setHeapGrowing({ availMb: 9000, ownMb: 1000 }, true)).toBe(50)
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(50)
+      // ... until it has not been heard of for a while (its workers are done)
+      vi.advanceTimersByTime(3000)
+      expect(heapGrowingNow()).toBe(100)
+
+      // a loop that keeps the event loop from its timers (page queries in the main thread) asks
+      // for a look itself: one a second
+      memory = { availMb: 2000, ownMb: 1500 }
+      clock += 999
+      follower.check()
+      expect(heapGrowingNow()).toBe(100)
+      clock += 1
+      follower.check()
+      expect(heapGrowingNow()).toBe(50)
+      expect(changes).toEqual([100, 50, 100, 100, 50])
+    } finally {
+      follower.stop()
+      const timers = vi.getTimerCount()
+      vi.useRealTimers()
+      if (saved !== undefined) process.env.GOATLY_HEAP_GROWING_PERCENT = saved
+      // after the build nothing follows the memory: the default growth
+      expect(timers).toBe(0)
+      expect(heapGrowingNow()).toBe(50)
+    }
+  })
+
+  it("leaves a heap growth the user set alone", () => {
+    const saved = process.env.GOATLY_HEAP_GROWING_PERCENT
+    process.env.GOATLY_HEAP_GROWING_PERCENT = "70"
+    vi.useFakeTimers()
+    const follower = followHeapGrowing({
+      intervalMs: 1000,
+      sample: () => ({ availMb: 100, ownMb: 3000 }),
+    })
+    try {
+      vi.advanceTimersByTime(1000)
+      expect(heapGrowingNow()).toBe(70)
+      expect(setHeapGrowing({ availMb: 100, ownMb: 3000 }, true)).toBeUndefined()
+    } finally {
+      follower.stop()
+      vi.useRealTimers()
+      expect(heapGrowingNow()).toBe(70)
+      if (saved === undefined) delete process.env.GOATLY_HEAP_GROWING_PERCENT
+      else process.env.GOATLY_HEAP_GROWING_PERCENT = saved
+    }
+  })
+
   it("raises the limit of replacement workers, within the free memory", () => {
     const auto = planWorkerHeap({ ...machine, workers: 3, availableMb: 12500 })
     expect(workerLimitMb(auto, 0)).toBe(2869)
@@ -604,6 +771,66 @@ describe("worker heap limits", () => {
     expect(plan(3, 600, 12500)).toBe(3)
     expect(plan(3, 600, 1400)).toBe(1)
     expect(plan(1, 600, 12500)).toBe(1)
+  })
+
+  it("plans render workers without what the main thread holds for nothing, when that adds one", () => {
+    /** `capacity` MB of which this process holds `own`; `back`: what it gives back when asked */
+    const plan = (
+      capacity: number,
+      own: number,
+      back = 0,
+      options: Partial<Parameters<typeof planRenderWorkersFreed>[0]> = {},
+    ) => {
+      let freed = 0
+      let samples = 0
+      const { count, heap } = planRenderWorkersFreed(
+        { ...machine, runtime: "node", wanted: 3, batches: 300, pages: 9600, ...options },
+        () => {
+          freed++
+          own -= back
+        },
+        () => {
+          samples++
+          return { availMb: capacity - own, ownMb: own }
+        },
+      )
+      return { count, youngMb: heap.youngMb, limitMb: heap.limitMb, freed, samples }
+    }
+    // memory to spare: the first plan stands – nothing is freed, the memory is read once
+    expect(plan(14000, 1100, 900)).toEqual({
+      count: 3,
+      youngMb: 192,
+      limitMb: 2969,
+      freed: 0,
+      samples: 1,
+    })
+    // 2 GB of which the main thread holds 1.1 GB, 0.9 GB of it for nothing: three workers, where
+    // none fits beside it
+    expect(planRenderWorkers({ ...machine, wanted: 3, batches: 300, availableMb: 948 }).count).toBe(
+      1,
+    )
+    expect(plan(2048, 1100, 900)).toEqual({
+      count: 3,
+      youngMb: undefined,
+      limitMb: 2096,
+      freed: 1,
+      samples: 2,
+    })
+    // (as many as fit into what really came back)
+    expect(plan(2048, 1100, 300)).toMatchObject({ count: 1, freed: 1 })
+    expect(plan(2048, 1100, 600)).toMatchObject({ count: 2, freed: 1 })
+    expect(plan(2048, 1100, 900, { env: { GOATLY_WORKER_HEAP_MB: "700" } }).count).toBe(3)
+    // too little whatever came back (a container of 1 GB): nothing is freed
+    expect(plan(1024, 600, 500)).toMatchObject({ count: 1, freed: 0 })
+    expect(plan(1535, 600, 500).freed).toBe(0)
+    expect(plan(1536, 600, 500).freed).toBe(1)
+    // only the number of workers decides: not a larger young generation, nor (Bun) a larger budget
+    expect(plan(9900, 900, 800)).toMatchObject({ count: 3, youngMb: 96, freed: 0 })
+    expect(plan(9900, 900, 800, { runtime: "bun" })).toMatchObject({ count: 3, freed: 0 })
+    // (the most there can be: as many as wanted, one per batch)
+    expect(plan(2600, 1000, 800, { wanted: 8, batches: 2 })).toMatchObject({ count: 2, freed: 0 })
+    expect(plan(2400, 1000, 800, { wanted: 8, batches: 2 })).toMatchObject({ count: 2, freed: 1 })
+    expect(plan(2048, 300, 200, { wanted: 2 })).toMatchObject({ count: 2, freed: 0 })
   })
 
   it("explains how to change the limit that was too small", () => {
@@ -920,12 +1147,16 @@ describe("query workers' heap guard", () => {
       const { state, options } = heap({ used: 0.8, live: 0.8, released: 0.3 })
       const guard = createHeapGuard({ ...options, ceiling: () => 2 })
       guard.afterBatch()
+      // (what the heap has to hold, as far as it is known: what the release left)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0])
       // it came back: the next release waits 16 batches, for a heap of 95%
       run(guard, state, 16, 0.8)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0.8])
       run(guard, state, 1, 1)
       expect(guard.releases).toBe(2)
       // this one lasts: the heap stays at 30% for 64 batches
       run(guard, state, 64, 0.3)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0])
       run(guard, state, 1, 0.75)
       expect(guard.releases).toBe(3)
       // (when the next one doesn't last, the one after it waits 16 batches again, not 64)

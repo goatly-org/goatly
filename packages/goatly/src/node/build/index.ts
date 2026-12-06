@@ -34,7 +34,7 @@ import { logicalCpus } from "../utils/cpus"
 import {
   createInProcessPool,
   createWorkerPool,
-  defaultWorkerCount,
+  defaultWorkers,
   fixedWorkerCount,
   type RenderPool,
 } from "./worker-pool"
@@ -58,8 +58,10 @@ import {
 import {
   createAdaptivePool,
   createQueryWorkers,
+  formatMb,
   mergeRunResults,
   readWorkerNeed,
+  WORKER_NEED_FILE,
   type QueryWorkers,
   type WorkerStats,
 } from "./query-workers"
@@ -85,9 +87,13 @@ import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
+  DEFAULT_WORKER_NEED_MB,
+  followHeapGrowing,
+  setHeapGrowing,
+  type HeapGrowingFollower,
   heapText,
   planQueryWorkers,
-  planRenderWorkers,
+  planRenderWorkersFreed,
 } from "../utils/memory"
 import type { Page } from "../types"
 import {
@@ -132,7 +138,7 @@ export interface BuildResult {
 
 type RenderError = { pagePath: string; message: string; stack?: string }
 
-const GENERATOR = "goatly 0.2.0"
+const GENERATOR = "goatly 0.3.1"
 const IN_PROCESS_THRESHOLD = 150
 const BATCH_SIZE = 32
 
@@ -185,6 +191,24 @@ async function writeJson(file: string, value: unknown) {
  * and then render their pages.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
+  // (the heaps' growth follows the free memory while the build runs: see followHeapGrowing)
+  const heapGrowing = followHeapGrowing({
+    onChange: (percent, sample) =>
+      reporter.verbose(
+        `heap growth ${percent}% (${formatMb(sample.availMb)} free, the build uses ${formatMb(sample.ownMb)})`,
+      ),
+  })
+  try {
+    return await runBuild(options, heapGrowing)
+  } finally {
+    heapGrowing.stop()
+  }
+}
+
+async function runBuild(
+  options: BuildOptions,
+  heapGrowing: HeapGrowingFollower,
+): Promise<BuildResult> {
   const t0 = performance.now()
   const timings: Record<string, number> = {}
   const segments = new SegmentClock(t0)
@@ -292,13 +316,14 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       bundleProcess.kill()
       throw e
     }
-    const { ssrOutDir } = await bundleProcess.bundle(input)
+    const { ssrOutDir, cssCodeSplit } = await bundleProcess.bundle(input)
     // (built next to page-ssr: a failed build leaves it as it was, and its unchanged files stay as
     // they are. Unless a site's Vite config builds to page-ssr itself)
     const pageSsrDir = path.join(program.cacheDir, "page-ssr")
     if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
     bundleActivity.end()
+    return cssCodeSplit
   })()
   bundlePromise.catch(() => {})
 
@@ -328,13 +353,15 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         : "none"
   const filesExist = (pagePath: string) =>
     outputFiles === "any" || (outputFiles === "listed" && previous?.pages[pagePath] !== undefined)
-  const prepareRender = () => {
+  const prepareRender = (cssCodeSplit: boolean) => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
     fs.writeFileSync(
       path.join(publicDir, "chunk-map.json"),
       JSON.stringify(
-        new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
+        new AssetResolver(manifest, program.directory, base, cssCodeSplit).chunkMap(
+          getPageComponents(),
+        ),
       ),
     )
     const buildHash = hashString(manifestFingerprint(manifest))
@@ -346,6 +373,8 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
+          cssCodeSplit,
+          generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
         }) +
@@ -360,10 +389,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       inlinePageData: !!config.inlinePageData,
       inlineCss: !!config.inlineCss,
       publicDir,
-      generator: GENERATOR,
+      generator: config.generatorMeta !== false && GENERATOR,
       renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
-    return { manifest, buildHash, ssrHash, rendererOptions }
+    return { manifest, cssCodeSplit, buildHash, ssrHash, rendererOptions }
   }
   type RenderSetup = ReturnType<typeof prepareRender>
 
@@ -434,7 +463,10 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
   // GOATLY_WORKERS=<n>: exactly n workers (as many as fit), fixed at the start; else the
   // adaptive pool starts up to `renderWorkers` / GOATLY_RENDER_WORKERS / the cores − 1
   const fixedWorkers = fixedWorkerCount()
-  const workerCount = fixedWorkers ?? defaultWorkerCount(config.renderWorkers)
+  const workersFor = defaultWorkers(config.renderWorkers)
+  const workerCount = fixedWorkers ?? workersFor(dirty.length)
+  // (2 CPUs, a large build: a worker on each – both, or the main thread as for a smaller build)
+  const allOrNone = fixedWorkers === undefined && workerCount > workersFor(0)
   let wantParallel =
     dirty.length >= parallelQueryThreshold(pages.length) &&
     workerCount > 1 &&
@@ -457,25 +489,48 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     clearSlimNodes()
     ds.trimCache?.()
     releaseCaches()
+    // (a number of workers that is decided now – a fixed one (GOATLY_WORKERS), with its budgets,
+    // or both workers on 2 CPUs – is decided by the memory that is free without the garbage of
+    // sourcing)
+    if (allOrNone || fixedWorkers !== undefined) collectGarbage()
   }
+  // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
+  setHeapGrowing()
   // every query worker rebuilds the data layer: only start as many as fit into memory
-  const workerPlan = planQueryWorkers({
+  const planInputs = {
     wanted: workerCount,
     heapUsedMb: process.memoryUsage().heapUsed / 1048576,
     sharedDatastore: !!ds.sharedAcrossThreads,
-    // (what the site's workers needed in the last build, see createAdaptivePool)
-    learnedNeedMb: fixedWorkers === undefined ? readWorkerNeed(program.cacheDir) : undefined,
-  })
+    // (what the site's workers needed in the last build, see createAdaptivePool; both workers or
+    // none: decided by what they told – see readWorkerNeed)
+    learnedNeedMb:
+      fixedWorkers === undefined ? readWorkerNeed(program.cacheDir, allOrNone) : undefined,
+    pages: dirty.length,
+  }
+  const workerPlan = planQueryWorkers(planInputs)
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
-  // follow the free memory during the run – `workerCount` is the most
+  // follow the free memory during the run – `workerCount` is the most. The heaps of its workers
+  // are planned when a run of them starts, by the memory that is free then and the pages of that
+  // run: this plan counts the garbage of sourcing as memory in use (it is collected by then; both
+  // workers or none: already for this plan, see above), and not what the bundler's process and
+  // persisting the nodes take until then. (Their share is one among the workers planQueryWorkers
+  // counts to fit; the pool counts by seats and can start another number: its budgets replace
+  // the planned ones within a moment, and a limit is a ceiling.)
   const adaptive =
     wantParallel && workerCount > 1 && fixedWorkers === undefined
-      ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
+      ? createAdaptivePool(
+          workerCount,
+          workerPlan,
+          process.env,
+          program.cacheDir,
+          (availableMb, pages = dirty.length) =>
+            planQueryWorkers({ ...planInputs, pages, availableMb }).heap,
+        )
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
-  if (wantParallel)
+  // (the adaptive pool says so when its workers start: it counts them and plans their heaps then)
+  if (wantParallel && !adaptive)
     reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
-  if (adaptive) reporter.verbose(adaptive.startText)
   if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
@@ -487,7 +542,17 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       }`,
     )
   }
-  const parallel = wantParallel && workerPlan.count >= (adaptive ? 1 : 2)
+  // (… by what workers told, when they told more than a first build assumes: that stays the
+  // measure until workers run again and the file is written anew)
+  if (wantParallel && adaptive && allOrNone && workerPlan.count < workerCount)
+    reporter.verbose(
+      `not enough memory for ${workerCount} query workers${
+        planInputs.sharedDatastore && workerPlan.perWorkerMb > DEFAULT_WORKER_NEED_MB
+          ? ` (about ${workerPlan.perWorkerMb} MB each, as workers of an earlier build told: .cache/${WORKER_NEED_FILE})`
+          : ""
+      } – running the page queries in the main thread`,
+    )
+  const parallel = wantParallel && workerPlan.count >= (adaptive && !allOrNone ? 1 : 2)
   if (wantParallel && !parallel) adaptive?.close()
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
@@ -599,6 +664,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         return {
           renderer: s.rendererOptions,
           manifest: s.manifest,
+          cssCodeSplit: s.cssCodeSplit,
           root: program.directory,
           base,
           pagePrefix,
@@ -621,10 +687,27 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
           previous: previous?.pages[page.path],
         })
       let startedWorkers = 0
-      /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
-      const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-        // (a later run: as many as the memory free now allows – at least one)
-        const count = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
+      /**
+       * builds the items in query workers (`withSitePages`: their nodes include SitePage nodes;
+       * `queries`: the pages among them whose queries the workers run)
+       */
+      const runWorkers = async (work: WorkItem[], withSitePages: boolean, queries: number) => {
+        // (as many as fit into the memory that is free now – the main thread's garbage is
+        // collected –, at least one; 2 CPUs: both, as the build decided, on its first run)
+        const planned = adaptive?.startPlan(
+          allOrNone && !startedWorkers ? workerPlan.count : 1,
+          queries,
+        )
+        const count = planned?.count ?? workerPlan.count
+        // (… and their heaps by the same memory, for the pages of this run; a fixed pool keeps
+        // the plan of the build's start)
+        const heap = planned?.heap ?? workerPlan.heap
+        if (planned) {
+          reporter.verbose(`query workers: ${count}, ${heapText(heap)}`)
+          reporter.verbose(planned.text)
+          workersNow = count
+          progress.setStatus(liveStatus())
+        }
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
         try {
@@ -642,7 +725,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
               cacheRun: getCacheRun(),
             },
             {
-              heap: workerPlan.heap,
+              heap,
               minFreeMb: workerPlan.perWorkerMb,
               adaptive: adaptive?.pool,
             },
@@ -663,7 +746,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
         }
         return result
       }
-      let res = await runWorkers(items, sitePageNodes)
+      let res = await runWorkers(items, sitePageNodes, dirty.length)
       // SitePage nodes read in a worker: created now (and up front by the next build)
       if (res.sitePagesRead || res.deferred.length)
         readSitePageNodes("a page query in a query worker")
@@ -678,7 +761,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       if (again) {
         // (the first pass's plugin cache writes become permanent with these nodes, as above)
         await commitCacheRun(() => ds.persist!())
-        res = mergeRunResults(res, await runWorkers(res.deferred, true))
+        // (… and these workers start with the main thread's garbage collected, too)
+        collectGarbage()
+        res = mergeRunResults(res, await runWorkers(res.deferred, true, rebuilt))
       }
       adaptive?.close()
       setup = await setupPromise
@@ -792,6 +877,9 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     await mapLimit(queryPages, 64, async (page) => {
       results.set(page.path, await runPageQuery(page))
       progress.tick()
+      // (queries resolve without a turn of the event loop: no timer fires while they run, and
+      // their results are held until the pages are rendered)
+      heapGrowing.check()
     })
     progress.setStatus(parallel ? "" : unchangedQueries)
     progress.end()
@@ -799,8 +887,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     segments.until("pageQueries")
     panicOnQueryErrors()
     if (!parallel) {
-      await bundlePromise
-      setup = prepareRender()
+      setup = prepareRender(await bundlePromise)
       segments.until("bundle")
     }
 
@@ -810,7 +897,7 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
       renderPages.length,
     )
     renderProgress.start()
-    const assets = new AssetResolver(setup.manifest, program.directory, base)
+    const assets = new AssetResolver(setup.manifest, program.directory, base, setup.cssCodeSplit)
     const outdated: Page[] = []
     let skippedHere = 0
     for (const page of renderPages) {
@@ -863,14 +950,33 @@ export async function build(options: BuildOptions): Promise<BuildResult> {
     if (outdated.length) {
       markHtmlPending()
       // render workers: at most one per batch, as many as fit into memory (pages query workers
-      // left – none could start any more – are rendered here, in the main thread)
+      // left – none could start any more – are rendered here, in the main thread). When more
+      // would fit without what this thread still holds of sourcing and of its queries, it gives
+      // that back first, as before query workers start: the caches rendering doesn't read (slim
+      // nodes, decoded nodes, plugin cache values – read again if needed) and its garbage. The
+      // views, indexes and results the query engine built stay: a query that runs again (in
+      // onPostBuild, or for a page whose page data is missing) takes longer to build them anew
+      // than their memory gains (measured: 34 MB, for 0.4–3.6 s of a 17 s build)
+      const renderWorkers = fixedWorkers ?? workersFor(outdated.length)
       const renderPlan =
-        outdated.length < IN_PROCESS_THRESHOLD || workerCount === 1 || parallel
+        outdated.length < IN_PROCESS_THRESHOLD || renderWorkers === 1 || parallel
           ? undefined
-          : planRenderWorkers({
-              wanted: workerCount,
-              batches: Math.ceil(outdated.length / BATCH_SIZE),
-            })
+          : planRenderWorkersFreed(
+              {
+                wanted: renderWorkers,
+                batches: Math.ceil(outdated.length / BATCH_SIZE),
+                pages: outdated.length,
+              },
+              () => {
+                reporter.verbose(
+                  "render workers: more fit without what the main thread holds – releasing its caches and garbage",
+                )
+                clearSlimNodes()
+                ds.trimCache?.()
+                releaseCaches()
+                collectGarbage()
+              },
+            )
       if (renderPlan)
         reporter.verbose(`render workers: ${renderPlan.count}, ${heapText(renderPlan.heap)}`)
       const pool: RenderPool =
