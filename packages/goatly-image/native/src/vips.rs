@@ -51,6 +51,25 @@ pub fn init() -> VResult<&'static VipsApp> {
       }
       let app = VipsApp::new("goatly-image", false)
         .map_err(|e| format!("Could not start libvips: {e:?}"))?;
+      // libvips prints its warnings (e.g. "heifload: ignoring nclx profile") to stderr: failOn
+      // turns those that matter into errors. Like libvips does when VIPS_WARNING is set when it
+      // starts (as sharp sets it, which doesn't reach this addon from JavaScript under Bun), they
+      // go to a handler that drops them.
+      unsafe extern "C" fn drop_warning(
+        _: *const c_char,
+        _: bindings::GLogLevelFlags,
+        _: *const c_char,
+        _: bindings::gpointer,
+      ) {
+      }
+      unsafe {
+        bindings::g_log_set_handler(
+          c"VIPS".as_ptr(),
+          bindings::GLogLevelFlags_G_LOG_LEVEL_WARNING,
+          Some(drop_warning),
+          null_mut(),
+        );
+      }
       // jobs run side by side on our own threads (see lib.rs), each image's pipeline on one
       app.concurrency_set(1);
       // the operation cache keeps references to images (and their memory) for reuse: images are
@@ -65,48 +84,61 @@ pub fn init() -> VResult<&'static VipsApp> {
 }
 
 /// The size from which glibc's malloc maps memory of its own for a block (`mallopt`'s
-/// `M_MMAP_THRESHOLD`), as this addon set it: 0 when it didn't (not glibc, or the user's setting).
+/// `M_MMAP_THRESHOLD`), as this addon set it (glibc accepted it): 0 when it didn't (not glibc on a
+/// 64-bit system, `GOATLY_IMAGE_MMAP_THRESHOLD=0`, or the user's own malloc settings).
 pub fn mmap_threshold() -> u32 {
   MMAP_THRESHOLD.get().copied().unwrap_or(0)
 }
 
 /// glibc's malloc gives a block of `M_MMAP_THRESHOLD` bytes or more memory mapped for it alone,
 /// which goes back to the system when it's freed. The threshold starts at 128 KiB but follows the
-/// largest mapped block freed so far (up to 32 MiB): after the first decoded image, the next ones
-/// (megabytes each) come from the heaps, one per thread that allocates (up to 8 per CPU), where
-/// freed memory mostly stays with the process. With a fixed threshold (which also turns the
-/// adjusting off), image memory is returned when an image is done: the peak memory of processing
-/// images on all CPUs is about a third lower, at the same speed. It applies to the whole process,
-/// where blocks of 1 MiB and more are rare outside of images. `GOATLY_IMAGE_MMAP_THRESHOLD` sets
-/// another size in bytes (0: glibc's own); glibc's own settings (`MALLOC_MMAP_THRESHOLD_`,
-/// `GLIBC_TUNABLES`) are left as they are.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// largest mapped block freed so far (up to 32 MiB), and so does the trim threshold (twice that),
+/// below which the free memory at the top of a heap is kept: after the first decoded image, the
+/// next ones (megabytes each) come from the heaps, one per thread that allocates (up to 8 per CPU),
+/// where freed memory mostly stays with the process. Fixed thresholds (which also turn the
+/// adjusting off) return image memory when an image is done: the peak memory of processing images
+/// on all CPUs is about a third lower, at about the same speed. They apply to the whole process,
+/// where blocks of 1 MiB and more are rare outside of images.
+///
+/// `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (0: glibc's own thresholds). glibc's
+/// own settings that fix the thresholds (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`,
+/// `MALLOC_TOP_PAD_`, `MALLOC_MMAP_MAX_` and their `GLIBC_TUNABLES`) are left as they are. Not on
+/// 32-bit systems, where glibc's own threshold stays below 512 KiB.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 fn set_mmap_threshold() -> u32 {
   extern "C" {
     fn mallopt(param: c_int, value: c_int) -> c_int;
   }
+  const M_TRIM_THRESHOLD: c_int = -1;
   const M_MMAP_THRESHOLD: c_int = -3;
-  /// glibc's limit (`HEAP_MAX_SIZE / 2` on 64-bit systems): mallopt refuses more
-  const MAX: u32 = 32 << 20;
-  if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_some()
-    || std::env::var("GLIBC_TUNABLES").is_ok_and(|t| t.contains("glibc.malloc.mmap_threshold"))
+  const DEFAULT: u32 = 1 << 20;
+  /// (the trim threshold, twice as much, is a C int; glibc 2.34 and older refuse more than 32 MiB)
+  const MAX: u32 = 1 << 29;
+  const OWN: [(&str, &str); 4] = [
+    ("MALLOC_MMAP_THRESHOLD_", "glibc.malloc.mmap_threshold"),
+    ("MALLOC_TRIM_THRESHOLD_", "glibc.malloc.trim_threshold"),
+    ("MALLOC_TOP_PAD_", "glibc.malloc.top_pad"),
+    ("MALLOC_MMAP_MAX_", "glibc.malloc.mmap_max"),
+  ];
+  let tunables = std::env::var("GLIBC_TUNABLES").unwrap_or_default();
+  if OWN
+    .iter()
+    .any(|(variable, tunable)| std::env::var_os(variable).is_some() || tunables.contains(tunable))
   {
     return 0;
   }
-  let bytes = match std::env::var("GOATLY_IMAGE_MMAP_THRESHOLD") {
-    Ok(value) => match value.trim().parse::<u32>() {
-      Ok(bytes) if bytes <= MAX => bytes,
-      _ => 1 << 20,
-    },
-    Err(_) => 1 << 20,
-  };
+  let bytes = std::env::var("GOATLY_IMAGE_MMAP_THRESHOLD")
+    .ok()
+    .and_then(|value| value.trim().parse::<u64>().ok())
+    .map_or(DEFAULT, |bytes| bytes.min(MAX as u64) as u32);
   if bytes == 0 || unsafe { mallopt(M_MMAP_THRESHOLD, bytes as c_int) } != 1 {
     return 0;
   }
+  unsafe { mallopt(M_TRIM_THRESHOLD, (bytes * 2) as c_int) };
   bytes
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(not(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64")))]
 fn set_mmap_threshold() -> u32 {
   0
 }

@@ -93,19 +93,21 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
 
   it("sets glibc's mmap threshold (image memory is returned when an image is done)", () => {
     const env = { ...process.env }
-    for (const name of ["MALLOC_MMAP_THRESHOLD_", "GLIBC_TUNABLES", "GOATLY_IMAGE_MMAP_THRESHOLD"])
-      delete env[name]
-    const glibc = binaryName().endsWith("-gnu.node")
-    expect(infoWith(env).mmapThreshold).toBe(glibc ? 1 << 20 : 0)
-    expect(infoWith({ ...env, GOATLY_IMAGE_MMAP_THRESHOLD: "524288" }).mmapThreshold).toBe(
-      glibc ? 524288 : 0,
-    )
-    expect(infoWith({ ...env, GOATLY_IMAGE_MMAP_THRESHOLD: "0" }).mmapThreshold).toBe(0)
-    // glibc's own settings are the user's
-    expect(infoWith({ ...env, MALLOC_MMAP_THRESHOLD_: "2097152" }).mmapThreshold).toBe(0)
-    expect(
-      infoWith({ ...env, GLIBC_TUNABLES: "glibc.malloc.mmap_threshold=2097152" }).mmapThreshold,
-    ).toBe(0)
+    for (const name of Object.keys(env))
+      if (/^MALLOC_|^GLIBC_TUNABLES$|^GOATLY_IMAGE_MMAP_THRESHOLD$/.test(name)) delete env[name]
+    const glibc64 = binaryName().endsWith("-gnu.node") && /64/.test(process.arch)
+    const threshold = (more: NodeJS.ProcessEnv) => infoWith({ ...env, ...more }).mmapThreshold
+    expect(threshold({})).toBe(glibc64 ? 1 << 20 : 0)
+    expect(threshold({ GOATLY_IMAGE_MMAP_THRESHOLD: "524288" })).toBe(glibc64 ? 524288 : 0)
+    expect(threshold({ GOATLY_IMAGE_MMAP_THRESHOLD: "4294967296" })).toBe(glibc64 ? 1 << 29 : 0)
+    expect(threshold({ GOATLY_IMAGE_MMAP_THRESHOLD: "1MiB" })).toBe(glibc64 ? 1 << 20 : 0)
+    expect(threshold({ GOATLY_IMAGE_MMAP_THRESHOLD: "0" })).toBe(0)
+    // glibc's own settings that fix the threshold are the user's
+    expect(threshold({ MALLOC_MMAP_THRESHOLD_: "2097152" })).toBe(0)
+    expect(threshold({ MALLOC_TRIM_THRESHOLD_: "131072" })).toBe(0)
+    expect(threshold({ GLIBC_TUNABLES: "glibc.malloc.mmap_threshold=2097152" })).toBe(0)
+    // (one that doesn't)
+    expect(threshold({ MALLOC_ARENA_MAX: "2" })).toBe(glibc64 ? 1 << 20 : 0)
   })
 
   it("reads the size, format and dominant color", async () => {
@@ -175,6 +177,28 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
       )
       expect(out).toMatchObject({ width: 240, height: 160, format: "avif" })
       expect(out!.data!.subarray(4, 12).toString("latin1")).toBe("ftypavif")
+    },
+  )
+
+  it.skipIf(!hasNative() || !loadNative().info().formats.includes("avif"))(
+    "keeps libvips' warnings off stderr (also under Bun, where process.env doesn't reach it)",
+    () => {
+      // reading an AVIF of libheif's: "heifload: ignoring nclx profile"
+      const avif = path.join(dir, "warning.avif")
+      const native = pathToFileURL(path.resolve(import.meta.dirname, "../dist/node/native.js"))
+      const script = `const n = (await import(${JSON.stringify(native.href)})).loadNative()
+const options = ${JSON.stringify(options)}
+await n.processImage(${JSON.stringify(dawn)}, [{ format: "avif", width: 120, outputPath: ${JSON.stringify(avif)} }], options)
+await n.processImage(${JSON.stringify(avif)}, [{ format: "jpg", width: 60 }], options)
+console.log("done")`
+      const env = { ...process.env }
+      delete env.VIPS_WARNING
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        env,
+        encoding: "utf8",
+      })
+      expect(result.stdout.trim()).toBe("done")
+      expect(result.stderr).toBe("")
     },
   )
 

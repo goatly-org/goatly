@@ -99,8 +99,9 @@ async function libvipsImpl() {
   const { loadNative } = await import(path.join(dist, "native.js"))
   options.setPluginOptions({})
   const native = loadNative()
+  const info = native.info()
   return {
-    versions: { vips: native.info().vips, threads: native.info().threads },
+    versions: { vips: info.vips, threads: info.threads, mmapThreshold: info.mmapThreshold },
     size: (file) => native.metadata(file),
     run: (file, index, transforms) =>
       IMAGE_PROCESSING({

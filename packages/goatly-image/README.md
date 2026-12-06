@@ -134,6 +134,18 @@ The options of gatsby-plugin-sharp and gatsby-transformer-sharp:
 `GOATLY_IMAGE_THREADS` sets the number of images processed at the same time (default: the number
 of CPUs).
 
+On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the whole process at
+1 MiB (and the trim threshold at twice that) when it starts, so that each image's memory goes back
+to the system when the image is done: glibc would raise them to the largest block freed so far,
+and keep freed image memory in the heaps of the threads that processed them. Peak memory is about
+a third lower that way. `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (`0`: glibc's own
+thresholds). When glibc's own settings fix the thresholds (`MALLOC_MMAP_THRESHOLD_`,
+`MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `MALLOC_MMAP_MAX_` or their `GLIBC_TUNABLES`), the
+addon leaves malloc as it is.
+
+The addon reads these variables when it starts: set them in the environment that goatly starts
+with (`GOATLY_IMAGE_THREADS=2 goatly build`), not in JavaScript.
+
 ## How it works
 
 - **The addon** (`native/`): a napi-rs addon built on the `libvips` crate. Each call decodes the

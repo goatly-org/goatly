@@ -276,8 +276,8 @@ pub struct JsInfo {
   /// the output formats it can write
   pub formats: Vec<String>,
   pub threads: u32,
-  /// the size in bytes from which glibc's malloc maps a block of its own, as the addon set it (0:
-  /// not set, see vips.rs)
+  /// the size in bytes from which glibc's malloc maps a block of its own, as the addon set it
+  /// (0: it didn't; see `set_mmap_threshold` in vips.rs)
   pub mmap_threshold: u32,
 }
 

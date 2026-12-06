@@ -68,7 +68,17 @@ export interface NativeBinding {
   ): Promise<NativeOutput[]>
   metadata(input: string, options?: NativeOptions): Promise<NativeMetadata>
   dominantColor(input: string, options?: NativeOptions): Promise<string>
-  info(): { vips: string; formats: string[]; threads: number; mmapThreshold: number }
+  info(): {
+    vips: string
+    formats: string[]
+    threads: number
+    /**
+     * the size in bytes from which glibc's malloc maps a block of its own, as the addon set it for
+     * the process (`GOATLY_IMAGE_MMAP_THRESHOLD`); 0 when it didn't: not glibc on a 64-bit system,
+     * `GOATLY_IMAGE_MMAP_THRESHOLD=0`, or the user's own malloc settings
+     */
+    mmapThreshold: number
+  }
 }
 
 function linuxLibc(): "gnu" | "musl" {
@@ -113,9 +123,6 @@ export function loadNative(): NativeBinding {
   const file = process.env.GOATLY_IMAGE_NATIVE
     ? path.resolve(process.env.GOATLY_IMAGE_NATIVE)
     : path.join(nativeDir(), binaryName())
-  // libvips prints its warnings (e.g. "heifload: ignoring nclx profile") to stderr unless this is
-  // set when it starts, as sharp does: failOn turns the warnings that matter into errors
-  process.env.VIPS_WARNING ??= `0`
   try {
     binding = createRequire(import.meta.url)(file) as NativeBinding
     return binding
