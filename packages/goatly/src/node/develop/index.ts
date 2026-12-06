@@ -27,6 +27,7 @@ import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
+import { hasJobsBeingCreated, waitUntilJobsCreated } from "../actions/jobs"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
@@ -478,6 +479,22 @@ export async function develop(options: DevelopOptions) {
       }
     } catch (e) {
       return next(e)
+    }
+    next()
+  })
+  // A page's images may be requested before their jobs are created: gatsby-plugin-sharp registers
+  // its lazy images (served by its onCreateDevServer middleware) when CREATE_JOB_V2 is dispatched,
+  // which in Gatsby happens in the resolver, here once the job's inputs are hashed. So a request
+  // for a /static/ file that doesn't exist yet waits for the jobs being created
+  const staticFilesDir = store.getState().program.publicDir
+  app.use(async (req: any, _res: any, next: any) => {
+    if ((req.method === "GET" || req.method === "HEAD") && hasJobsBeingCreated()) {
+      let pathname = (req.url ?? "").split("?")[0]!
+      try {
+        pathname = decodeURIComponent(pathname)
+      } catch {}
+      if (pathname.startsWith("/static/") && !fs.existsSync(path.join(staticFilesDir, pathname)))
+        await waitUntilJobsCreated()
     }
     next()
   })
