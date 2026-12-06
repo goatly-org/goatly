@@ -138,11 +138,13 @@ of CPUs).
 On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the whole process at
 1 MiB (and the trim threshold at twice that) when it starts, so that each image's memory goes back
 to the system when the image is done: glibc would raise them to the largest block freed so far,
-and keep freed image memory in the heaps of the threads that processed them. Peak memory is about
-a third lower that way. `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (`0`: glibc's own
-thresholds). When glibc's own settings fix the thresholds (`MALLOC_MMAP_THRESHOLD_`,
-`MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `MALLOC_MMAP_MAX_` or their `GLIBC_TUNABLES`), the
-addon leaves malloc as it is.
+and keep freed image memory in the heaps of the threads that processed them. In the benchmarks,
+peak memory was 39–53% lower that way, for about 5% more CPU time
+([BENCHMARKS.md](BENCHMARKS.md#where-the-difference-comes-from)).
+`GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (`0`: glibc's own thresholds). When
+glibc's own settings fix the thresholds (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`,
+`MALLOC_TOP_PAD_`, `MALLOC_MMAP_MAX_` or their `GLIBC_TUNABLES`), the addon leaves malloc as it
+is.
 
 The addon reads these variables when it starts: set them in the environment that goatly starts
 with (`GOATLY_IMAGE_THREADS=2 goatly build`), not in JavaScript.
@@ -179,11 +181,16 @@ Compared with gatsby-plugin-image and gatsby-plugin-sharp on the same goatly sit
 camera-sized photos and 4 small ones, a gallery's queries, a 4-core Linux VM with Ubuntu 24.04's
 libvips), in [BENCHMARKS.md](BENCHMARKS.md):
 
-- **Builds**: 1.3× faster with AVIF, whose encoder is faster in Ubuntu's libvips than in sharp's;
-  without AVIF, gatsby-plugin-sharp builds 1.17× faster.
+- **Builds**: 1.3× faster with AVIF: Ubuntu 24.04's AVIF encoder (libheif 1.17, aom 3.8) takes
+  28% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings, for files 11%
+  smaller with a slightly lower PSNR and SSIM. Without AVIF, gatsby-plugin-sharp builds 1.17×
+  faster: the same JPEGs and WebPs take the addon more CPU time.
 - **develop**: an image's first request (six at a time) is answered 2.3× faster (1.17× without
-  AVIF).
-- **Memory**: 20–52% less at the peak, in builds and in develop.
+  AVIF). Without AVIF, that comes from gatsby-plugin-sharp's job queue, which runs one job fewer
+  than the CPU count.
+- **Memory**: 20–52% less at the peak, mostly from malloc's thresholds (below), which
+  gatsby-plugin-sharp can get from environment variables; with the same thresholds, 13–16% less
+  in a cold build and in develop, 36% more in image processing alone.
 
 The numbers depend on the libraries that the system's libvips uses (sharp bundles newer ones).
 
@@ -194,11 +201,11 @@ The numbers depend on the libraries that the system's libvips uses (sharp bundle
 - Output bytes differ a little from sharp's. On the benchmark's photos, JPEGs and WebPs are
   sharp's, byte for byte, when a job has one output (as in develop), and so is the largest output
   of each job. A job's smaller outputs are resized from the image decoded for its largest one, and
-  differ a little: 1–2% larger for JPEG, 3–5% for WebP, with the same or a slightly higher PSNR
-  and SSIM. AVIF files depend on the libheif and aom versions of the system's libvips:
-  with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same `quality` gives files about 10% smaller
-  than sharp's (libheif 1.23, aom 3.15), with the same PSNR and a slightly lower SSIM (see
-  [BENCHMARKS.md](BENCHMARKS.md#output-size-and-quality)).
+  differ a little: within 2% of sharp's size for JPEG and 5% for WebP (mostly larger), with the
+  same or a slightly higher PSNR and SSIM. AVIF files depend on the libheif and aom versions of
+  the system's libvips: with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same pixels and
+  `quality` give files about 11% smaller than sharp's (libheif 1.23, aom 3.15), with a slightly
+  lower PSNR and SSIM (see [BENCHMARKS.md](BENCHMARKS.md#output-size-and-quality)).
 - Sizes are those of the upright image (EXIF orientation applied), also for `original`.
 - `jpgOptions.progressive: false` and `avifOptions.lossless` / `speed` are applied (gatsby-plugin-sharp
   ignored them in `gatsbyImageData`).
