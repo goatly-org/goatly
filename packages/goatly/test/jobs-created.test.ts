@@ -23,8 +23,10 @@ describe("waitUntilJobsCreated", () => {
     fs.mkdirSync(path.join(dir, "plugin"))
     fs.writeFileSync(
       path.join(dir, "plugin", "gatsby-worker.js"),
-      `exports.WAIT = async ({ args }) => {
+      `const fs = require("node:fs")
+exports.WAIT = async ({ outputDir, args }) => {
   await globalThis.__jobsCreatedGate
+  fs.mkdirSync(outputDir, { recursive: true })
   return { v: args.v }
 }
 `,
@@ -34,19 +36,33 @@ describe("waitUntilJobsCreated", () => {
       (resolve) => (releaseWorker = resolve),
     )
   })
-  afterEach(() => {
+  afterEach(async () => {
     releaseWorker()
     delete (globalThis as any).__jobsCreatedGate
     vi.doUnmock("../src/node/actions/job-store")
+    if (closeCache) await closeCache()
+    closeCache = undefined
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  async function load() {
+  let closeCache: (() => Promise<void>) | undefined
+
+  /** fresh modules (a new process); `cache`: with a plugin cache in dir (job records) */
+  async function load({ cache = false } = {}) {
     vi.resetModules()
     vi.doMock("../src/node/actions/job-store", async (importOriginal) => ({
       ...(await importOriginal<typeof import("../src/node/actions/job-store")>()),
       inputFileDigest: () => new Promise<string>((resolve) => hashes.push(resolve)),
     }))
+    if (cache) {
+      const caches = await import("../src/node/cache")
+      caches.setCacheRoot(path.join(dir, ".cache"))
+      caches.startCacheRun()
+      closeCache = async () => {
+        await caches.commitCacheRun()
+        caches.closeCaches()
+      }
+    }
     const { store, emitter } = await import("../src/node/redux")
     store.getState().flattenedPlugins.push({
       name: "test-plugin",
@@ -55,9 +71,9 @@ describe("waitUntilJobsCreated", () => {
       gatsbyWorkerPath: path.join(dir, "plugin", "gatsby-worker.js"),
     } as any)
     const jobs = await import("../src/node/actions/jobs")
-    const create = (v: number) =>
+    const create = (v: number, outputDir = "out") =>
       jobs.createJobV2(
-        { name: "WAIT", inputPaths: [input], outputDir: path.join(dir, "out"), args: { v } },
+        { name: "WAIT", inputPaths: [input], outputDir: path.join(dir, outputDir), args: { v } },
         { name: "test-plugin" },
       )
     return { jobs, emitter, create }
@@ -108,6 +124,73 @@ describe("waitUntilJobsCreated", () => {
     expect(jobs.hasJobsBeingCreated()).toBe(false)
     releaseWorker()
     await Promise.all([first, second])
+  })
+
+  it("with a file, waits only for the jobs that may write it (in their outputDir)", async () => {
+    const { jobs, create } = await load()
+    const a = create(1, "static/a")
+    const b = create(2, "static/b")
+    const b2 = path.join(dir, "static", "b", "80f52", "photo.avif")
+    expect(await settles(jobs.waitUntilJobsCreated(b2))).toBe(false)
+    hashes[1]!("hash-b")
+    // (not for a's)
+    await jobs.waitUntilJobsCreated(b2)
+    expect(jobs.hasJobsBeingCreated()).toBe(true)
+    expect(await settles(jobs.waitUntilJobsCreated(path.join(dir, "static", "c", "x.avif")))).toBe(
+      true,
+    )
+    expect(await settles(jobs.waitUntilJobsCreated(path.join(dir, "static", "ab.avif")))).toBe(true)
+    expect(await settles(jobs.waitUntilJobsCreated(path.join(dir, "static", "a", "x.avif")))).toBe(
+      false,
+    )
+    hashes[0]!("hash-a")
+    await jobs.waitUntilJobsCreated(path.join(dir, "static", "a", "x.avif"))
+    expect(jobs.hasJobsBeingCreated()).toBe(false)
+    releaseWorker()
+    await Promise.all([a, b])
+  })
+
+  it("counts a job as created when it finished before in this process", async () => {
+    const { jobs, emitter, create } = await load()
+    releaseWorker()
+    const first = create(1)
+    hashes[0]!("hash-1")
+    const result = await first
+    let dispatched = 0
+    emitter.on("CREATE_JOB_V2", () => dispatched++)
+    const again = create(1)
+    expect(jobs.hasJobsBeingCreated()).toBe(true)
+    hashes[1]!("hash-1")
+    await jobs.waitUntilJobsCreated()
+    expect(jobs.hasJobsBeingCreated()).toBe(false)
+    expect(await again).toEqual(result)
+    expect(dispatched).toBe(0)
+  })
+
+  it("counts a job as created when it ends from the record of an earlier run", async () => {
+    const earlier = await load({ cache: true })
+    releaseWorker()
+    const first = earlier.create(1)
+    hashes[0]!("hash-1")
+    const result = await first
+    await earlier.jobs.waitUntilAllJobsComplete()
+    await closeCache!()
+    closeCache = undefined
+
+    // (the worker would wait: the job must not run)
+    ;(globalThis as any).__jobsCreatedGate = new Promise<void>(
+      (resolve) => (releaseWorker = resolve),
+    )
+    const { jobs, emitter, create } = await load({ cache: true })
+    let dispatched = 0
+    emitter.on("CREATE_JOB_V2", () => dispatched++)
+    const again = create(1)
+    expect(jobs.hasJobsBeingCreated()).toBe(true)
+    hashes[1]!("hash-1")
+    await jobs.waitUntilJobsCreated()
+    expect(jobs.hasJobsBeingCreated()).toBe(false)
+    expect(await again).toEqual(result)
+    expect(dispatched).toBe(0)
   })
 
   it("counts a job as created when the same job is already running", async () => {

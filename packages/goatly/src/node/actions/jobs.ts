@@ -18,10 +18,10 @@ import {
 
 const pending = new Set<Promise<unknown>>()
 /**
- * The jobs whose CREATE_JOB_V2 isn't dispatched yet: their inputs are being hashed, or the record
- * of an earlier run read (see waitUntilJobsCreated)
+ * The jobs whose CREATE_JOB_V2 isn't dispatched yet (their inputs are being hashed, or the record
+ * of an earlier run read), with their output directories (see waitUntilJobsCreated)
  */
-const creating = new Set<Promise<void>>()
+const creating = new Map<Promise<void>, string>()
 const inFlight = new Map<string, Promise<unknown>>()
 const workerModules = new Map<string, Promise<Record<string, any>>>()
 /** the failures of jobs that ran (reported here); others – e.g. a plugin without a gatsby-worker – are not */
@@ -82,7 +82,7 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
   if (forward) return forward(job, { name: flattened.name, version: flattened.version })
   let created!: () => void
   const creation = new Promise<void>((resolve) => (created = resolve))
-  creating.add(creation)
+  creating.set(creation, path.resolve(job.outputDir))
   void creation.then(() => creating.delete(creation))
   const promise = (async () => {
     // (runJob calls `created` itself: once it dispatched CREATE_JOB_V2, or ended the job from the
@@ -212,15 +212,27 @@ export function hasJobsBeingCreated() {
   return creating.size > 0
 }
 
+/** whether `file` is in `dir` (or below it) */
+function isInside(file: string, dir: string) {
+  const relative = path.relative(dir, file)
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
+}
+
 /**
- * Waits until the jobs created so far are created: until their CREATE_JOB_V2 is dispatched (or
- * they ended without running), not until they finished. Gatsby dispatches it in createJobV2 itself
- * (it hashes the inputs synchronously), here it comes once the inputs are hashed: plugins that
- * react to the action – in develop, gatsby-plugin-sharp registers its lazy images on it – may wait
- * for it with this. Jobs created meanwhile aren't waited for.
+ * Waits until the jobs being created are created: until their CREATE_JOB_V2 is dispatched (or they
+ * ended without running), not until they finished. With `file`, only for the jobs that may write
+ * it (a job writes its outputs in its outputDir). Gatsby dispatches the action in createJobV2
+ * itself (it hashes the inputs synchronously), here it comes once the inputs are hashed: plugins
+ * that react to it – in develop, gatsby-plugin-sharp registers its lazy images on it – may wait for
+ * it with this. Jobs created meanwhile aren't waited for.
  */
-export async function waitUntilJobsCreated(): Promise<void> {
-  if (creating.size) await Promise.all(creating)
+export async function waitUntilJobsCreated(file?: string): Promise<void> {
+  if (!creating.size) return
+  const target = file === undefined ? undefined : path.resolve(file)
+  const waits: Promise<void>[] = []
+  for (const [creation, outputDir] of creating)
+    if (target === undefined || isInside(target, outputDir)) waits.push(creation)
+  if (waits.length) await Promise.all(waits)
 }
 
 export async function waitUntilAllJobsComplete() {
