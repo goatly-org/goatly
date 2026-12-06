@@ -96,9 +96,10 @@ pub fn mmap_threshold() -> u32 {
 /// below which the free memory at the top of a heap is kept: after the first decoded image, the
 /// next ones (megabytes each) come from the heaps, one per thread that allocates (up to 8 per CPU),
 /// where freed memory mostly stays with the process. Fixed thresholds (which also turn the
-/// adjusting off) return image memory when an image is done: the peak memory of processing images
-/// on all CPUs is about a third lower, at about the same speed. They apply to the whole process,
-/// where blocks of 1 MiB and more are rare outside of images.
+/// adjusting off) return image memory when an image is done: in the benchmarks (BENCHMARKS.md),
+/// the peak memory of a cold build, develop and processing images on all CPUs was 39–53% lower,
+/// with CPU time within the spread of the runs. They apply to the whole process, where blocks of 1 MiB and
+/// more are rare outside of images.
 ///
 /// `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (0: glibc's own thresholds). glibc's
 /// own settings that fix the thresholds (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`,

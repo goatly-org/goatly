@@ -135,11 +135,13 @@ The options of gatsby-plugin-sharp and gatsby-transformer-sharp:
 `GOATLY_IMAGE_THREADS` sets the number of images processed at the same time (default: the number
 of CPUs).
 
-On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the whole process at
-1 MiB (and the trim threshold at twice that) when it starts, so that each image's memory goes back
-to the system when the image is done: glibc would raise them to the largest block freed so far,
-and keep freed image memory in the heaps of the threads that processed them. In the benchmarks,
-peak memory was 39–53% lower that way, for about 5% more CPU time
+On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the whole process at 1 MiB
+(and the trim threshold at twice that) when it starts, so that each image's memory goes back to the
+system when the image is done: glibc would raise the mmap threshold to the largest mapped block
+freed so far (up to 32 MiB), and the trim threshold to twice that, and keep freed image memory in
+the heaps of the threads that processed them. In the benchmarks, peak memory was 39–53% lower that
+way in a cold build, in develop and in image processing alone, with CPU time within the spread of
+the runs (2% more in one session that interleaved runs with and without them)
 ([BENCHMARKS.md](BENCHMARKS.md#where-the-difference-comes-from)).
 `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (`0`: glibc's own thresholds). When
 glibc's own settings fix the thresholds (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`,
@@ -182,14 +184,19 @@ camera-sized photos and 4 small ones, a gallery's queries, a 4-core Linux VM wit
 libvips), in [BENCHMARKS.md](BENCHMARKS.md):
 
 - **Builds**: 1.3× faster with AVIF: Ubuntu 24.04's AVIF encoder (libheif 1.17, aom 3.8) takes
-  28% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings, for files 11%
-  smaller with a slightly lower PSNR and SSIM. Without AVIF, gatsby-plugin-sharp builds 1.17×
-  faster: the same JPEGs and WebPs take the addon more CPU time.
+  28% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings. Its files are 11%
+  smaller in all (larger at 150 px), with a slightly lower PSNR and SSIM: the two don't do the same
+  work, and which is faster at equal quality wasn't measured. Without AVIF, gatsby-plugin-sharp
+  builds 1.17× faster: the addon's build takes about as much CPU time (3% more), but its jobs with
+  several outputs keep fewer cores busy (3.1 against 3.6).
 - **develop**: an image's first request (six at a time) is answered 2.3× faster (1.17× without
-  AVIF). Without AVIF, that comes from gatsby-plugin-sharp's job queue, which runs one job fewer
-  than the CPU count.
-- **Memory**: 20–52% less at the peak, mostly from malloc's thresholds (below), which
-  gatsby-plugin-sharp can get from environment variables; with the same thresholds, 13–16% less
+  AVIF). In image processing alone with a job per output, as develop runs them, most of the lead
+  without AVIF is gatsby-plugin-sharp's job queue, which runs one job fewer than the physical
+  cores: with one more job at a time, it is faster than the addon for JPEG and WebP. For AVIF, the
+  queue and the encoder both count. develop itself wasn't measured with a longer queue.
+- **Memory**: 20–52% less at the peak. On Node with AVIF (the one setup measured both ways), most
+  of that is malloc's thresholds (see [Plugin options](#plugin-options)), which
+  gatsby-plugin-sharp can get from environment variables: with the same thresholds, 13–16% less
   in a cold build and in develop, 36% more in image processing alone.
 
 The numbers depend on the libraries that the system's libvips uses (sharp bundles newer ones).
@@ -198,13 +205,13 @@ The numbers depend on the libraries that the system's libvips uses (sharp bundle
 
 - The generated files have other names (`/static/<content digest>/<10 hex digits>/<name>.<ext>`):
   the digest covers the libvips operation.
-- Output bytes differ a little from sharp's. On the benchmark's photos, JPEGs and WebPs are
-  sharp's, byte for byte, when a job has one output (as in develop), and so is the largest output
-  of each job. A job's smaller outputs are resized from the image decoded for its largest one, and
-  differ a little: within 2% of sharp's size for JPEG and 5% for WebP (mostly larger), with the
-  same or a slightly higher PSNR and SSIM. AVIF files depend on the libheif and aom versions of
-  the system's libvips: with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same pixels and
-  `quality` give files about 11% smaller than sharp's (libheif 1.23, aom 3.15), with a slightly
+- Output bytes differ a little from sharp's. On the benchmark's photos, JPEGs and WebPs are sharp's,
+  byte for byte, when a job has one output (as in develop), and so is the largest output of each
+  job. A job's smaller outputs are resized from the image decoded for its largest one, and differ a
+  little: within 2% of sharp's size for JPEG and about 5% for WebP (mostly larger), with the same or
+  a slightly higher PSNR and SSIM. AVIF files depend on the libheif and aom versions of the system's
+  libvips: with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same pixels and `quality` give files
+  about 11% smaller in all than sharp's (libheif 1.23, aom 3.15; larger at 150 px), with a slightly
   lower PSNR and SSIM (see [BENCHMARKS.md](BENCHMARKS.md#output-size-and-quality)).
 - Sizes are those of the upright image (EXIF orientation applied), also for `original`.
 - `jpgOptions.progressive: false` and `avifOptions.lossless` / `speed` are applied (gatsby-plugin-sharp
