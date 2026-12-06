@@ -121,8 +121,10 @@ const noDecision = (more: object = {}) => ({
   zone: "green",
   budgets: new Map(),
   ping: [],
+  shed: [],
   retire: [],
-  spawn: false,
+  spawn: 0,
+  spawnBudgetMb: 512,
   note: "",
   ...more,
 })
@@ -139,9 +141,8 @@ function pool(step: (input: any) => any, admit: () => boolean = () => true) {
   return {
     governor: {
       state: undefined,
-      cooldown: 20,
+      patience: 2,
       initialCount: () => 1,
-      initialBudget: () => 512,
       admitRespawn: admit,
       step,
     } as any,
@@ -189,7 +190,7 @@ describe("adaptive pool lifecycle", () => {
     vi.advanceTimersByTime(250)
     answer(a!)
     expect(a!.last.type).toBe("finish")
-    decisions.push(noDecision({ shed: { id: 1, own: false } }))
+    decisions.push(noDecision({ shed: [{ id: 1, own: false }] }))
     vi.advanceTimersByTime(250)
     expect(b!.terminated).toBe(true)
     die(a!, true)
@@ -218,7 +219,7 @@ describe("adaptive pool lifecycle", () => {
     // b still loads the renderer when memory runs out: it is stopped
     expect(b!.last.type).toBe("render")
     expect(run.settled).toBe(false)
-    decisions.push(noDecision({ zone: "red", shed: { id: b!.workerId, own: false } }))
+    decisions.push(noDecision({ zone: "red", shed: [{ id: b!.workerId, own: false }] }))
     vi.advanceTimersByTime(250)
     await flush()
     expect(run.settled).toBe(true)
@@ -254,17 +255,24 @@ describe("adaptive pool lifecycle", () => {
         const ws = input.workers
         const p = r()
         if (p < 0.15) {
+          // (one, or several at once)
           const candidates = ws.filter((w: any) => w.unit !== "finish" && !w.finalAttempt)
-          if (candidates.length) d.shed = { id: pick(candidates).id, own: r() < 0.3 }
+          for (let k = r() < 0.3 ? 2 : 1; k > 0 && candidates.length; k--) {
+            const victim = pick(candidates)
+            candidates.splice(candidates.indexOf(victim), 1)
+            d.shed.push({ id: victim.id, own: r() < 0.3 })
+          }
         } else if (p < 0.35) {
-          const order = ws.filter((w: any) => !w.retiring && !w.finalAttempt && w.id !== d.shed?.id)
+          const order = ws.filter((w: any) => !w.retiring && !w.finalAttempt)
           if (order.length >= 2) d.retire = [pick(order).id]
         } else if (p < 0.55) {
-          if (ws.filter((w: any) => !w.retiring).length < 4 && !ws.some((w: any) => w.starting))
-            d.spawn = true
+          const running = ws.filter((w: any) => !w.retiring).length
+          if (running < 4 && !ws.some((w: any) => w.starting))
+            d.spawn = r() < 0.3 ? Math.min(2, 4 - running) : 1
         }
+        const stopped = new Set(d.shed.map((x: any) => x.id))
         for (const w of ws)
-          if (!w.unit && !w.starting && r() < 0.2 && w.id !== d.shed?.id) d.ping.push(w.id)
+          if (!w.unit && !w.starting && r() < 0.2 && !stopped.has(w.id)) d.ping.push(w.id)
         return d
       }
       let resolveJob!: (j: any) => void

@@ -1,6 +1,6 @@
 {
   "name": "@goatly/redact",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Render a goatly site with TanStack Redact instead of react-dom: smaller browser bundles and faster hydration (opt-in, experimental)",
   "keywords": [
     "goatly",

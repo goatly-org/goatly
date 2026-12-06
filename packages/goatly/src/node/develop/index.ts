@@ -197,13 +197,43 @@ function notFoundPage(rawPath: string): Page | undefined {
   return pages.get("/404/")
 }
 
-function dev404Html(pathname: string): string {
+/**
+ * The URL Vite gets for an HTML document (transformIndexHtml), which it decodes: one whose path
+ * has a malformed %-escape ("/100%") throws there. The documents here have no relative URLs, so
+ * such a request is transformed as "/".
+ */
+function htmlUrl(url: string): string {
+  try {
+    decodeURIComponent(url.split(/[?#]/)[0]!)
+    return url
+  } catch {
+    return "/"
+  }
+}
+
+/** The browser's question of the development 404 page whether its URL has a document by now */
+const DEV_NOT_FOUND_EVENT = "goatly:dev-not-found"
+/** The answer that it has: the page loads the URL again */
+const DEV_FOUND_EVENT = "goatly:dev-found"
+
+/**
+ * The 404 page of develop, for a URL without a page in a site without a 404 page. It starts the
+ * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
+ * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
+ * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
+ * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
+ * document. The open page is loaded again once the URL has a page: Vite's client reloads it when
+ * the site's page components change (a page file was added), as it reloads the site's pages, and
+ * the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a page that
+ * createPages created from data), when it starts and after every data update.
+ */
+function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
     .slice(0, 300)
     .map((p) => `<li><a href="${p}">${p}</a></li>`)
     .join("")
-  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul><script>window.___devNotFound=true</script><script type="module" src="${clientScript}"></script></body></html>`
 }
 
 /**
@@ -360,6 +390,12 @@ export async function develop(options: DevelopOptions) {
     HYDRATION_EVENT,
     createHydrationReportListener((text) => reporter.warn(text)),
   )
+  // an open development 404 page (see dev404Html): the same lookup as for the document
+  vite.environments.client.hot.on(DEV_NOT_FOUND_EVENT, (data: any, client: any) => {
+    const pathname: unknown = data?.pathname
+    if (typeof pathname !== "string" || !pathname.startsWith("/")) return
+    if (findPageForPath(pathname) ?? notFoundPage(pathname)) client.send(DEV_FOUND_EVENT, {})
+  })
 
   const clientWarmed = new Set<string>()
   /** Where renderPage puts the head HTML, replaced with the page's CSS after the render. */
@@ -455,7 +491,7 @@ export async function develop(options: DevelopOptions) {
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
-    return { status, html: await vite.transformIndexHtml(url, html) }
+    return { status, html: await vite.transformIndexHtml(htmlUrl(url), html) }
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
@@ -586,17 +622,27 @@ export async function develop(options: DevelopOptions) {
       const page = findPageForPath(pathname)
       // (embedded: whose 404 page an unknown URL gets is the host's to decide)
       if (!page && embedded) return next()
-      if (!page)
-        return renderNotFound(req, res, (err) => {
-          if (err) return next(err)
-          res.status(404).type("html").send(dev404Html(pathname))
-        })
-      const { html } = await renderHtml(req.url ?? pathname, page)
+      const url: string = req.url ?? pathname
+      if (!page) {
+        // the site's 404 page, else the development 404 page (with Vite's client and the plugins'
+        // tags, as for the pages)
+        const html =
+          (await notFoundHtml(url)) ??
+          (await vite.transformIndexHtml(htmlUrl(url), dev404Html(pathname, fsUrl(clientEntry))))
+        return res.status(404).type("html").send(html)
+      }
+      const { html } = await renderHtml(url, page)
       res.status(200).type("html").send(html)
     } catch (e) {
       next(e)
     }
   })
+
+  /** the HTML of the site's 404 page for a URL (its section's); undefined when the site has none */
+  async function notFoundHtml(url: string): Promise<string | undefined> {
+    const page = notFoundPage(url.split("?")[0]!)
+    return page && (await renderHtml(url, page, 404)).html
+  }
 
   /** the site's 404 page for the request's URL, with status 404; `next` when the site has none */
   function renderNotFound(
@@ -604,10 +650,8 @@ export async function develop(options: DevelopOptions) {
     res: http.ServerResponse,
     next: (err?: unknown) => void,
   ) {
-    const pathname = (req.url ?? "/").split("?")[0]!
-    const page = notFoundPage(pathname)
-    if (!page) return next()
-    renderHtml(req.url ?? pathname, page, 404).then(({ html }) => {
+    notFoundHtml(req.url ?? "/").then((html) => {
+      if (html === undefined) return next()
       res.statusCode = 404
       res.setHeader("Content-Type", "text/html; charset=utf-8")
       res.end(html)

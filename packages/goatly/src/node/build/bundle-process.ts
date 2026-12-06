@@ -98,7 +98,7 @@ export interface SerializedError {
 export type ToBundler = { type: "init"; init: BundlerInit } | { type: "bundle"; input: BundleInput }
 
 export type FromBundler =
-  | { type: "done"; ssrOutDir?: string }
+  | { type: "done"; ssrOutDir?: string; cssCodeSplit: boolean }
   | { type: "error"; error: SerializedError }
 
 export function serializeError(e: unknown): SerializedError {
@@ -147,7 +147,7 @@ export function bundleInput(
 
 export interface BundleProcess {
   /** bundles with this input; resolves once the child is done and has exited */
-  bundle(input: BundleInput): Promise<{ ssrOutDir?: string }>
+  bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCodeSplit: boolean }>
   /** stops the child (e.g. the build failed before it was done) */
   kill(): void
 }
@@ -221,7 +221,7 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
   })
   const killOnExit = () => child.kill()
   process.once("exit", killOnExit)
-  let done: { ssrOutDir?: string } | undefined
+  let done: { ssrOutDir?: string; cssCodeSplit: boolean } | undefined
   let failure: Error | undefined
   /** the child's exit code (null: a signal, or it could not be started) */
   const exited = new Promise<number | null>((resolve) => {
@@ -240,7 +240,7 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
   })
   child.on("message", (msg: FromBundler) => {
     if (reporter.receiveChildOutput(msg)) return
-    if (msg?.type === "done") done = { ssrOutDir: msg.ssrOutDir }
+    if (msg?.type === "done") done = { ssrOutDir: msg.ssrOutDir, cssCodeSplit: msg.cssCodeSplit }
     else if (msg?.type === "error") failure ??= deserializeError(msg.error)
   })
   const send = (msg: ToBundler) =>
