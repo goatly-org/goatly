@@ -292,6 +292,18 @@ fn from_raw(image: *mut bindings::VipsImage) -> VipsImage {
   unsafe { std::mem::transmute::<*mut bindings::VipsImage, VipsImage>(image) }
 }
 
+/// The name of `thumbnail_image`'s option for the profile to convert to: `output-profile` from
+/// 8.16, `export-profile` before (8.16 and later still take it, but may drop it)
+fn output_profile_option() -> &'static CStr {
+  // SAFETY: returns a version number of the libvips the addon runs with
+  let version = unsafe { (bindings::vips_version(0), bindings::vips_version(1)) };
+  if version >= (8, 16) {
+    c"output-profile"
+  } else {
+    c"export-profile"
+  }
+}
+
 /// libvips' `thumbnail_image` with only the arguments given (see the top of this file): to
 /// `width` × `height` (`Size::Force`: exactly), cropped to it at what `crop` finds interesting,
 /// and with `srgb`, converted from the image's embedded profile to sRGB
@@ -331,17 +343,7 @@ pub fn thumbnail_image(
       Err(take_error())
     }
   };
-  let result = if srgb {
-    // (8.16 and later; before, `export-profile`, which they still take but may drop)
-    call(Some(c"output-profile")).or_else(|message| {
-      if message.contains("no property named") {
-        call(Some(c"export-profile"))
-      } else {
-        Err(message)
-      }
-    })
-  } else {
-    call(None)
-  };
-  result.map_err(|message| format!("thumbnail_image: {message}"))
+  // (not by retrying on libvips' message: the error buffer is the process's, and another thread
+  // can take the message first)
+  call(srgb.then(output_profile_option)).map_err(|message| format!("thumbnail_image: {message}"))
 }
