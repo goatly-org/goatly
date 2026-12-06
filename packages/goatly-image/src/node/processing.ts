@@ -329,9 +329,8 @@ export async function getImageMetadata(
   dominantColor = false,
 ): Promise<ImageMetadata> {
   const key = `metadata-${file.internal.contentDigest}`
-  // (a lookup with the dominant colour answers one without)
   const memoryKey = `${key}:${dominantColor}`
-  let promise = metadataCache.get(`${key}:true`) ?? metadataCache.get(memoryKey)
+  let promise = metadataCache.get(memoryKey)
   if (!promise) {
     promise = (async () => {
       const cache = pluginCache()

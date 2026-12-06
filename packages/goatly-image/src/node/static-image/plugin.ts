@@ -127,7 +127,8 @@ async function imageData(
   try {
     file = await imageFile(absolutePath, watch ? src : path.basename(absolutePath))
   } catch (e) {
-    if (!watch || (e as NodeJS.ErrnoException).code !== `ENOENT`) throw e
+    // (any path existsSync rejects: ENOENT, ENOTDIR, ELOOP…)
+    if (!watch || fs.existsSync(absolutePath)) throw e
     return {
       error: `Could not find image "${src}" in "${sourceFile}". Looked for ${absolutePath}.`,
       watch,

@@ -105,5 +105,14 @@ export default () => <StaticImage src="a.jpg" alt="" />`
       placeholder: "tracedSVG",
     })
     expect(props("constrained", "tracedSVG").placeholder).toBe("tracedSVG")
+    // (as the camelcase package, which gatsby-plugin-image uses)
+    expect(props("Constrained", "Blurred")).toMatchObject({
+      layout: "constrained",
+      placeholder: "blurred",
+    })
+    expect(props("FullWidth", "DominantColor")).toMatchObject({
+      layout: "fullWidth",
+      placeholder: "dominantColor",
+    })
   })
 })

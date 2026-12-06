@@ -107,9 +107,11 @@ const warn = (message: string): void => console.warn(message)
 
 const sortNumeric = (a: number, b: number): number => a - b
 
-/** camelcase's result for the layout names (FULL_WIDTH, full-width, fullWidth…) */
+/** camelcase's result for the layout names (FULL_WIDTH, full-width, fullWidth, Fixed…) */
 export function camelCase(value: string): string {
-  if (!/[_\-\s]/.test(value) && value !== value.toUpperCase()) return value
+  if (!/[_\-\s]/.test(value) && value !== value.toUpperCase()) {
+    return value.charAt(0).toLowerCase() + value.slice(1)
+  }
   return value.toLowerCase().replace(/[_\-\s]+(\w)/g, (_m, c: string) => c.toUpperCase())
 }
 
