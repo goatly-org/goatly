@@ -29,10 +29,13 @@ export const createResolvers = ({ createResolvers }) => {
   createResolvers({
     Query: {
       slow: {
-        resolve: (_, { i }) => {
+        resolve: (_, { i }, context) => {
           const until = performance.now() + (Number(process.env.QUERY_MS) || 0)
           while (performance.now() < until);
           if (process.env.QUERY_LOG) fs.appendFileSync(process.env.QUERY_LOG, i + "\\n")
+          // (SITE_PAGES_FROM: the queries of the pages from this one on read SitePage nodes)
+          if (i >= (Number(process.env.SITE_PAGES_FROM) || Infinity))
+            return context.nodeModel.findAll({ type: "SitePage" }).then(() => i)
           return i
         },
       },
@@ -107,6 +110,7 @@ function build(dir: string, env: Record<string, string>, { clean = true } = {}) 
       GOATLY_MEMORY_RESERVE_MB: "1000",
       QUERY_MS: "6",
       QUERY_LOG: log,
+      PAGES: String(PAGES),
       ...env,
     },
     maxBuffer: 64 * 1024 * 1024,
@@ -194,6 +198,25 @@ describe("adaptive query workers", () => {
     expect(Math.abs(limit - (64000 - uses - 1024) / 4), r.out).toBeLessThan(2)
   })
 
+  it("plan the heaps of a second run by its pages", () => {
+    // (the queries of the last 600 of 6,600 pages read SitePage nodes, which the workers of the
+    // first run don't have: a second run builds them – 200 pages a worker, too few for a larger
+    // young generation to gain anything. In a site of its own: nothing of an earlier build to remove)
+    const r = build(createSite(), {
+      GOATLY_TEST_MEMORY: "0:64000",
+      PAGES: "6600",
+      SITE_PAGES_FROM: "6001",
+      QUERY_MS: "0",
+    })
+    expect(r.code, r.out).toBe(0)
+    // (600 and those that shared a batch with one of them)
+    expect(r.out).toMatch(/Building 6\d\d page\(s\) again in query workers/)
+    const young = [
+      ...r.out.matchAll(/query workers: 3, heap limit \d+ MB(?:, budget \d+ MB)?(, young[^(]*)?/g),
+    ].map((run) => run[1]?.trim() ?? "V8's default")
+    expect(young, r.out).toEqual([", young generation 192 MB", "V8's default"])
+  })
+
   it("stop workers when memory runs out, and build every page once more at most", () => {
     // (at page 150 only 1.9 GB more than the build uses: red with a reserve of 1 GB)
     const r = build(dir, { GOATLY_TEST_MEMORY: `0:64000,150:${own + 1900}` })
@@ -263,15 +286,16 @@ describe("render workers of a build whose main thread ran the page queries", () 
 })
 
 describe("a build on 2 CPUs: both query workers, or the main thread", () => {
-  const dir = createSite()
-  const file = path.join(dir, ".cache", "worker-need.json")
-  /** a build of 8,200 pages (from 8,000 it wants two workers) in 3 GB, after one that saved this */
+  /**
+   * a build of 8,200 pages (from 8,000 it wants two workers) in 3 GB, after one that saved this –
+   * each in a site of its own: nothing of an earlier build to remove
+   */
   const buildAfter = (saved: object) => {
-    fs.rmSync(path.join(dir, ".cache"), { recursive: true, force: true })
-    fs.rmSync(path.join(dir, "public"), { recursive: true, force: true })
+    const dir = createSite()
+    const file = path.join(dir, ".cache", "worker-need.json")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(saved))
-    return build(
+    const r = build(
       dir,
       {
         GOATLY_CPU_COUNT: "2",
@@ -283,6 +307,11 @@ describe("a build on 2 CPUs: both query workers, or the main thread", () => {
       },
       { clean: false },
     )
+    return {
+      ...r,
+      saved: JSON.parse(fs.readFileSync(file, "utf8")),
+      built: fs.existsSync(path.join(dir, "public", "p8200", "index.html")),
+    }
   }
 
   it("starts both when no worker told a need: their heaps with the caches in them don't decide", () => {
@@ -292,18 +321,18 @@ describe("a build on 2 CPUs: both query workers, or the main thread", () => {
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/query workers follow the free memory: 2 of at most 2 to start/)
     expect(r.out).not.toMatch(/running the page queries in the main thread/)
-    expect(fs.existsSync(path.join(dir, "public", "p8200", "index.html"))).toBe(true)
+    expect(r.built).toBe(true)
   })
 
-  it("stays in the main thread when a worker told that it needs as much", () => {
+  it("stays in the main thread when a worker told that it needs as much, and says why", () => {
     const saved = { version: 2, needMb: 1500, toldMb: 1400 }
     const r = buildAfter(saved)
     expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(
-      /not enough memory for 2 query workers – running the page queries in the main thread/,
+    expect(r.out).toContain(
+      "not enough memory for 2 query workers (about 1400 MB each, as workers of an earlier build told: .cache/worker-need.json) – running the page queries in the main thread",
     )
     expect(r.out).not.toMatch(/query workers follow the free memory/)
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(saved)
-    expect(fs.existsSync(path.join(dir, "public", "p8200", "index.html"))).toBe(true)
+    expect(r.saved).toEqual(saved)
+    expect(r.built).toBe(true)
   })
 })

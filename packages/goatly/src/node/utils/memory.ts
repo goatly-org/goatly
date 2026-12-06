@@ -382,9 +382,6 @@ export const DEFAULT_WORKER_NEED_MB = 512
  * between threads (`lazy` stores read nodes on demand): then a worker's heap holds the nodes its
  * queries read, so what it needs depends on the site – `learnedNeedMb`, what the site's workers
  * needed in the previous build (see readWorkerNeed), replaces the default of 512 MB.
- *
- * `starting`: the workers that start whatever fits here (the adaptive pool counts them by its own
- * measure, see createAdaptivePool) – the heaps are planned for no fewer.
  */
 export function planQueryWorkers(
   options: HeapInputs & {
@@ -392,7 +389,6 @@ export function planQueryWorkers(
     heapUsedMb: number
     sharedDatastore: boolean
     learnedNeedMb?: number
-    starting?: number
   },
 ): QueryWorkerPlan {
   const perWorkerMb = options.sharedDatastore
@@ -407,7 +403,7 @@ export function planQueryWorkers(
     heap: planWorkerHeap({
       ...options,
       availableMb,
-      workers: Math.max(count, options.starting ?? 0),
+      workers: count,
       // workers that copy the data layer: room for 1.5× their estimate
       minMb: options.sharedDatastore ? 0 : Math.ceil(perWorkerMb * 1.5),
     }),

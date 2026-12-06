@@ -71,38 +71,16 @@ describe("what the site's query workers needed (worker-need.json)", () => {
       toldMb: 600,
     })
     expect(readWorkerNeed(dir)).toBe(1500)
-    // a build whose workers had memory to spare and told nothing: what was told stays – their
-    // heaps with the caches in them are no measurement to replace it
-    writeWorkerNeed(dir, 1700)
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
-      version: 2,
-      needMb: 1700,
-      toldMb: 600,
-    })
-    // … unless these heaps held less
-    writeWorkerNeed(dir, 450.3)
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
-      version: 2,
-      needMb: 450,
-      toldMb: 450,
-    })
-    // told again: that
+    // told again, less: that
     writeWorkerNeed(dir, 900, 800)
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
       version: 2,
       needMb: 900,
       toldMb: 800,
     })
-    // (nothing told in any build: left out – also after a file that tells nothing valid)
-    for (const earlier of [
-      { needMb: 1875 },
-      { version: 3, needMb: 9, toldMb: 9 },
-      { version: 2 },
-    ]) {
-      fs.writeFileSync(file, JSON.stringify(earlier))
-      writeWorkerNeed(dir, 1500)
-      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: 2, needMb: 1500 })
-    }
+    // (no worker told in this build: left out – what the workers of an earlier one told is not kept)
+    writeWorkerNeed(dir, 1500)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: 2, needMb: 1500 })
   })
 
   it("all workers or none: a need no worker told counts for no more than a first build's", () => {
@@ -157,14 +135,13 @@ describe("the adaptive pool of a build", () => {
     expect(plan.heap.budgetMb).toBe(894)
     // (7.5 GB, less what this process uses: a share between 1 and 2 GB)
     const env = { GOATLY_TEST_MEMORY: "7500" }
-    const asked: [starting: number, pages: number | undefined][] = []
-    const pool = createAdaptivePool(3, plan, env, undefined, (availableMb, starting, pages) => {
-      asked.push([starting, pages])
+    const asked: (number | undefined)[] = []
+    const pool = createAdaptivePool(3, plan, env, undefined, (availableMb, pages) => {
+      asked.push(pages)
       return planQueryWorkers({
         ...inputs,
         wanted: 3,
         availableMb,
-        starting,
         pages: pages ?? inputs.pages,
       }).heap
     })
@@ -176,11 +153,8 @@ describe("the adaptive pool of a build", () => {
       expect(start.heap.budgetMb).toBeGreaterThan(1024)
       // a second run, of 3,000 pages: 1,000 for each worker – V8's young generation
       expect(pool.startPlan(1, 3000).heap.youngMb).toBeUndefined()
-      // (for the workers that start, and the pages of the run)
-      expect(asked.slice(-2)).toEqual([
-        [3, undefined],
-        [3, 3000],
-      ])
+      // (asked with the pages of the run, when it has fewer than the build)
+      expect(asked.slice(-2)).toEqual([undefined, 3000])
     } finally {
       pool.close()
     }
@@ -262,20 +236,17 @@ describe("the adaptive pool of a build", () => {
       needMb: 1500,
       toldMb: 1400,
     })
-    // with twice the memory both start, and with room for their caches they tell nothing: what
-    // a worker told stays beside their heaps
+    // with twice the memory both start, and with room for their caches they tell nothing: the
+    // file holds their heaps alone again
     const roomy = pool(8192)
     expect(roomy.initialCount).toBe(2)
     run(roomy, [worker(0), worker(1)])
     roomy.close()
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
-      version: 2,
-      needMb: 1500,
-      toldMb: 1400,
-    })
-    // … so back in 4 GB the main thread builds: not both workers again, as a first build would
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: 2, needMb: 1500 })
+    // … so back in 4 GB both start as in a first build, and tell anew what they need there (a
+    // need that is out of date goes that way)
     const back = pool()
-    expect(back.initialCount).toBe(1)
+    expect(back.initialCount).toBe(2)
     back.close()
   })
 })
