@@ -314,13 +314,14 @@ async function runBuild(
       bundleProcess.kill()
       throw e
     }
-    const { ssrOutDir } = await bundleProcess.bundle(input)
+    const { ssrOutDir, cssCodeSplit } = await bundleProcess.bundle(input)
     // (built next to page-ssr: a failed build leaves it as it was, and its unchanged files stay as
     // they are. Unless a site's Vite config builds to page-ssr itself)
     const pageSsrDir = path.join(program.cacheDir, "page-ssr")
     if (ssrOutDir && path.resolve(ssrOutDir) !== pageSsrDir) syncDirectory(ssrOutDir, pageSsrDir)
     timings.bundle = performance.now() - tBundle
     bundleActivity.end()
+    return cssCodeSplit
   })()
   bundlePromise.catch(() => {})
 
@@ -350,13 +351,15 @@ async function runBuild(
         : "none"
   const filesExist = (pagePath: string) =>
     outputFiles === "any" || (outputFiles === "listed" && previous?.pages[pagePath] !== undefined)
-  const prepareRender = () => {
+  const prepareRender = (cssCodeSplit: boolean) => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
     fs.writeFileSync(
       path.join(publicDir, "chunk-map.json"),
       JSON.stringify(
-        new AssetResolver(manifest, program.directory, base).chunkMap(getPageComponents()),
+        new AssetResolver(manifest, program.directory, base, cssCodeSplit).chunkMap(
+          getPageComponents(),
+        ),
       ),
     )
     const buildHash = hashString(manifestFingerprint(manifest))
@@ -368,6 +371,7 @@ async function runBuild(
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
+          cssCodeSplit,
           generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
@@ -386,7 +390,7 @@ async function runBuild(
       generator: config.generatorMeta !== false && GENERATOR,
       renderer: rendererDescriptor && { descriptor: rendererDescriptor, root: program.directory },
     }
-    return { manifest, buildHash, ssrHash, rendererOptions }
+    return { manifest, cssCodeSplit, buildHash, ssrHash, rendererOptions }
   }
   type RenderSetup = ReturnType<typeof prepareRender>
 
@@ -636,6 +640,7 @@ async function runBuild(
         return {
           renderer: s.rendererOptions,
           manifest: s.manifest,
+          cssCodeSplit: s.cssCodeSplit,
           root: program.directory,
           base,
           pagePrefix,
@@ -849,8 +854,7 @@ async function runBuild(
     segments.until("pageQueries")
     panicOnQueryErrors()
     if (!parallel) {
-      await bundlePromise
-      setup = prepareRender()
+      setup = prepareRender(await bundlePromise)
       segments.until("bundle")
     }
 
@@ -860,7 +864,7 @@ async function runBuild(
       renderPages.length,
     )
     renderProgress.start()
-    const assets = new AssetResolver(setup.manifest, program.directory, base)
+    const assets = new AssetResolver(setup.manifest, program.directory, base, setup.cssCodeSplit)
     const outdated: Page[] = []
     let skippedHere = 0
     for (const page of renderPages) {

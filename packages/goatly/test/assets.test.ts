@@ -47,7 +47,7 @@ const pages = new Map([
 
 describe("AssetResolver", () => {
   it("gives a page the CSS of the client entry and of its component's chunks", () => {
-    const assets = new AssetResolver(split, "/site", "/")
+    const assets = new AssetResolver(split, "/site", "/", true)
     expect(assets.forComponents(["/site/src/pages/index.tsx"])).toEqual({
       scripts: ["/assets/app-1.js"],
       modulePreloads: ["/assets/pages-1.js"],
@@ -69,7 +69,7 @@ describe("AssetResolver", () => {
 
   it("links the one stylesheet of a build without CSS code splitting on every page", () => {
     expect(cssBundle(single)).toBe("assets/style-1.css")
-    const assets = new AssetResolver(single, "/site", "/docs/")
+    const assets = new AssetResolver(single, "/site", "/docs/", false)
     for (const component of ["/site/src/pages/index.tsx", "/site/src/pages/about.tsx"])
       expect(assets.forComponents([component]).stylesheets).toEqual(["/docs/assets/style-1.css"])
     // also a page whose component has no chunk of its own
@@ -91,7 +91,7 @@ describe("AssetResolver", () => {
     }
     expect(cssBundle(withAsset)).toBeUndefined()
     expect(
-      new AssetResolver(withAsset, "/site", "/").forComponents(["/site/src/pages/index.tsx"])
+      new AssetResolver(withAsset, "/site", "/", true).forComponents(["/site/src/pages/index.tsx"])
         .stylesheets,
     ).toEqual(["/assets/app-1.css", "/assets/pages-1.css", "/assets/shared-1.css"])
     // not the bundle either: another file under that key, or a site without CSS
@@ -102,8 +102,25 @@ describe("AssetResolver", () => {
     expect(cssBundle(noCss)).toBeUndefined()
   })
 
+  it("leaves a style.css that the site imports on demand to a build with code splitting", () => {
+    // a root style.css that the site only imports on demand (`import("./style.css")`), and no
+    // other CSS: no chunk lists any CSS, and the manifest is that of a build without code
+    // splitting. The setting of the client build tells them apart
+    for (const component of ["/site/src/pages/index.tsx", "/site/src/pages/about.tsx"]) {
+      const stylesheets = (cssCodeSplit: boolean) =>
+        new AssetResolver(single, "/site", "/", cssCodeSplit).forComponents([component]).stylesheets
+      expect(stylesheets(true)).toEqual([])
+      expect(stylesheets(false)).toEqual(["/assets/style-1.css"])
+    }
+    // (the client loads it when it is imported: prefetched with the page's chunks or not at all)
+    expect(new AssetResolver(single, "/site", "/", true).chunkMap(pages)).toEqual({
+      "component---src-pages-index-tsx": ["/assets/pages-1.js"],
+      "component---src-pages-about-tsx": ["/assets/about-1.js"],
+    })
+  })
+
   it("takes a style.css that a chunk refers to by URL for a file of the site", () => {
-    // a site that bundles no CSS (CSS-in-JS), with or without code splitting: Vite writes no
+    // a site that bundles no CSS (CSS-in-JS), built without code splitting: Vite writes no
     // stylesheet of its own, and the chunk that refers to the site's file lists it as its asset
     const byUrl: Manifest = {
       ...single,
@@ -113,7 +130,7 @@ describe("AssetResolver", () => {
       },
     }
     expect(cssBundle(byUrl)).toBeUndefined()
-    const assets = new AssetResolver(byUrl, "/site", "/")
+    const assets = new AssetResolver(byUrl, "/site", "/", false)
     for (const component of ["/site/src/pages/index.tsx", "/site/src/pages/about.tsx"])
       expect(assets.forComponents([component]).stylesheets).toEqual([])
     // other assets of chunks don't matter: the stylesheet is Vite's

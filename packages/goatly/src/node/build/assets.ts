@@ -59,14 +59,15 @@ const CSS_BUNDLE = "style.css"
  * The stylesheet of a build without CSS code splitting (Vite's `build.cssCodeSplit: false`, set in
  * gatsby-config's `vite` or by `onCreateViteConfig`): all of the site's CSS in one file, as Gatsby
  * builds it. No chunk lists it as its CSS; Vite's manifest has it as an asset named `style.css`,
- * and Vite links it in the HTML it builds itself.
+ * and Vite links it in the HTML it builds itself. For the manifest of such a build only: with code
+ * splitting a `style.css` in the manifest is a file of the site (see `AssetResolver`).
  *
- * `undefined` when the `style.css` of the manifest is a file of the site: Vite gives a `style.css`
- * at the site's root that code refers to by URL (`new URL("./style.css", import.meta.url)`) the
- * same key. That is the case when chunks list their CSS (a build with code splitting), and when a
- * chunk lists the file among its assets (the chunk that refers to it: Vite's stylesheet is no
- * chunk's asset), also in a site that bundles no CSS, where Vite writes no stylesheet of its own
- * with either setting.
+ * `undefined` when the `style.css` of the manifest is a file of the site here too: Vite gives a
+ * `style.css` at the site's root that code refers to by URL
+ * (`new URL("./style.css", import.meta.url)`) the same key. The chunk that refers to it lists the
+ * file among its assets, which Vite's stylesheet is for no chunk: that is a site that bundles no
+ * CSS, where Vite writes no stylesheet of its own. (And when chunks list their CSS, which a build
+ * without code splitting doesn't have.)
  */
 export function cssBundle(manifest: Manifest): string | undefined {
   const asset = manifest[CSS_BUNDLE]
@@ -92,10 +93,17 @@ export class AssetResolver {
     private manifest: Manifest,
     private root: string,
     private base: string,
+    /**
+     * Vite's `build.cssCodeSplit` as the client build resolved it. With code splitting (the
+     * default) chunks list their CSS and Vite writes no stylesheet of its own. The manifest alone
+     * doesn't tell: a root `style.css` that the site only imports on demand (`import("./style.css")`)
+     * is in it like Vite's stylesheet, with either setting.
+     */
+    cssCodeSplit: boolean,
   ) {
     this.entryKey = Object.keys(manifest).find((k) => manifest[k]!.isEntry) ?? ""
     if (!this.entryKey) throw new Error("Client entry not found in the Vite manifest")
-    this.cssBundle = cssBundle(manifest)
+    this.cssBundle = cssCodeSplit ? undefined : cssBundle(manifest)
   }
 
   private url(file: string) {

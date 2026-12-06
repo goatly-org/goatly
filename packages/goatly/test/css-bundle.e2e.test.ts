@@ -120,4 +120,28 @@ describe("e2e: build without CSS code splitting (Vite's build.cssCodeSplit: fals
       for (const page of pages) expect([split, page, stylesheets(page)]).toEqual([split, page, []])
     }
   })
+
+  it("leaves a style.css that the site imports on demand to a build with code splitting", () => {
+    // a root style.css that is only imported dynamically, in a site without other CSS: Vite's
+    // manifest has it under the key of its own stylesheet and no chunk lists it, with either setting
+    const write = (file: string, content: string) => fs.writeFileSync(path.join(dir, file), content)
+    const assets = () =>
+      fs.readdirSync(path.join(dir, "public/assets")).filter((f) => f.endsWith(".css"))
+    write("style.css", "body { background: red }\n")
+    write(
+      "gatsby-browser.js",
+      `export const onClientEntry = () => {\n  window.loadTheme = () => import("./style.css")\n}\n`,
+    )
+    for (const page of ["index", "about"])
+      write(`src/pages/${page}.tsx`, `export default function Page() { return <h1>${page}</h1> }\n`)
+    // the default: the client loads it when asked to
+    build({ CSS_CODE_SPLIT: "1" })
+    expect(assets()).toHaveLength(1)
+    for (const page of pages) expect([page, stylesheets(page)]).toEqual([page, []])
+    // without code splitting it is Vite's stylesheet, with all of the site's CSS
+    build()
+    expect(assets()).toHaveLength(1)
+    for (const page of pages)
+      expect([page, stylesheets(page)]).toEqual([page, [`/assets/${assets()[0]}`]])
+  })
 })
