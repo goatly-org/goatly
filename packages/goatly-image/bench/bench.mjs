@@ -206,6 +206,7 @@ async function throughput(name, photosDir, index) {
     outputs: t.outputs,
     perSecond: t.outputsPerSecond,
     byFormat: t.byFormat,
+    versions: t.versions,
   }
 }
 
@@ -422,7 +423,13 @@ for (let i = 0; i < runs; i++) {
 const runtime = bun
   ? `Bun ${execSync("bun --version").toString().trim()}`
   : `Node ${process.versions.node}`
-console.log(`\n${values.photos} photos, ${runs} run(s), ${runtime}, AVIF ${avif ? "on" : "off"}`)
+console.log(
+  `\n${values.photos} generated photos (and the example's 4 in the sites), ${runs} run(s), ${runtime}, AVIF ${avif ? "on" : "off"}`,
+)
+for (const name of siteNames) {
+  const versions = results[name][0]?.throughput?.versions
+  if (versions) console.log(`${SITES[name].label}: ${JSON.stringify(versions)}`)
+}
 if (scenarios.includes("throughput"))
   table("Image processing alone (throughput.mjs)", [
     ["outputs", (r) => r.throughput.outputs, "", 0],
