@@ -133,13 +133,20 @@ function notFoundPage(rawPath: string): Page | undefined {
   return pages.get("/404/")
 }
 
-function dev404Html(pathname: string): string {
+/**
+ * The 404 page of develop, for a URL without a page in a site without a 404 page. It starts the
+ * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
+ * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
+ * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
+ * (`___devNotFound`): there is no page of the site to render.
+ */
+function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
     .slice(0, 300)
     .map((p) => `<li><a href="${p}">${p}</a></li>`)
     .join("")
-  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul><script>window.___devNotFound=true</script><script type="module" src="${clientScript}"></script></body></html>`
 }
 
 /**
@@ -503,7 +510,14 @@ export async function develop(options: DevelopOptions) {
       if (!page) {
         status = 404
         page = notFoundPage(pathname)
-        if (!page) return res.status(404).type("html").send(dev404Html(pathname))
+        if (!page) {
+          const html = dev404Html(pathname, fsUrl(clientEntry))
+          // (Vite's client and the plugins' tags, as for the pages)
+          return res
+            .status(404)
+            .type("html")
+            .send(await vite.transformIndexHtml(req.url ?? pathname, html))
+        }
       }
       const { html } = await renderHtml(req.url ?? pathname, page, status)
       res.status(status).type("html").send(html)

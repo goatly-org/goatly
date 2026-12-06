@@ -43,6 +43,8 @@ declare global {
     ___push?: (to: string) => void
     ___replace?: (to: string) => void
     ___swUpdated?: boolean
+    /** develop's own 404 page: the URL has no page, and the site no 404 page */
+    ___devNotFound?: boolean
   }
 }
 
@@ -338,6 +340,16 @@ export async function startClient() {
   const redirect = findRedirect(window.location.pathname)
   if (redirect) {
     window.location.replace(redirect.toPath)
+    return
+  }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
+    // There is no page to render; the URL is loaded again once it has one (or a 404 page).
+    const { pathname, search } = window.location
+    ;(import.meta as any).hot?.on("goatly:data-update", async () => {
+      const loaded = await loader.loadPageDataJson(pathname + search).catch(() => null)
+      if (loaded?.pageData) window.location.reload()
+    })
     return
   }
 
