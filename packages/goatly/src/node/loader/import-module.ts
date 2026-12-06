@@ -56,7 +56,10 @@ function removeOnExit(tmpFile: string) {
   })
 }
 
-/** whether a process with this id is running (any process: ids are reused) */
+/**
+ * Whether the id is in use: by a process (any process: ids are reused) or, on Linux, by a thread of
+ * one.
+ */
 function isProcessRunning(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -69,16 +72,23 @@ function isProcessRunning(pid: number): boolean {
 
 /** how much older than this process a file is at least when its time says so (coarse clocks) */
 const START_MARGIN_MS = 5000
+/**
+ * No import needs its temp module for this long (it is read when the import starts): an older one
+ * was left behind, whatever has its id now.
+ */
+const MAX_AGE_MS = 3600_000
 /** the directories checked by `removeStaleTempModules` */
 const sweptDirs = new Set<string>()
 
 /**
  * Removes the temp modules in `dir` that the process that wrote them can't be importing any more:
- * the ones of processes that no longer run, and the ones under this process's id that are older
- * than this process (ids are reused, in a container often by every run). The others stay, also
- * those of a running process that has nothing to do with them (until a run after it ended). Once
- * per directory, and on the main thread only: workers load files from the directories it loaded
- * from, and the main thread's start is the process's.
+ * the ones of processes that no longer run, the ones under this process's id that are older than
+ * this process (ids are reused, in a container often by every run), and the ones older than an
+ * hour. The others stay, also those whose id something else has by now: until a run after that
+ * ended, or after that hour. In a container the low ids are in use on every run (the launcher, the
+ * threads), and on the host by the system. Once per directory, and on the main thread only:
+ * workers load files from the directories it loaded from, and the main thread's start is the
+ * process's.
  */
 export function removeStaleTempModules(dir: string): void {
   if (!isMainThread || sweptDirs.has(dir)) return
@@ -89,16 +99,17 @@ export function removeStaleTempModules(dir: string): void {
   } catch {
     return
   }
-  const started = Date.now() - process.uptime() * 1000
+  const now = Date.now()
+  const started = now - process.uptime() * 1000
   for (const name of names) {
     const pid = Number(TEMP_MODULE.exec(name)?.[1])
     if (!pid) continue
     const file = path.join(dir, name)
     try {
+      const { mtimeMs } = fs.statSync(file)
       const stale =
-        pid === process.pid
-          ? fs.statSync(file).mtimeMs < started - START_MARGIN_MS
-          : !isProcessRunning(pid)
+        mtimeMs < now - MAX_AGE_MS ||
+        (pid === process.pid ? mtimeMs < started - START_MARGIN_MS : !isProcessRunning(pid))
       if (stale) fs.rmSync(file, { force: true })
     } catch {
       // (removed meanwhile, or held open: a later run removes what is left)

@@ -60,12 +60,16 @@ describe("module loader (TypeScript / ESM / CommonJS)", () => {
       const stale = temp(endedPid())
       // (the test's parent process, vitest, runs)
       const running = temp(process.ppid)
-      // this process's: one it is importing, and one a process with the same id left an hour ago
+      // this process's: one it is importing, and one a process with the same id left 10 minutes ago
       const own = temp(process.pid, 1)
       const reused = temp(process.pid, 2)
+      // one that is hours old, under an id that something else has by now (in a container: the
+      // launcher of every run)
+      const old = temp(process.ppid, 3)
       const notOne = "gatsby-node.ts.goatly-notes.mjs"
       for (const name of [stale, running, own, notOne]) write(dir, name)
-      write(dir, reused, 3600_000)
+      write(dir, reused, 600_000)
+      write(dir, old, 2 * 3600_000)
       removeStaleTempModules(dir)
       expect(fs.readdirSync(dir).sort()).toEqual([running, own, notOne].sort())
       // once per directory: what appears later is another import's
