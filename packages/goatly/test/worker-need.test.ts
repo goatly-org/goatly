@@ -19,21 +19,38 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     const dir = tmp()
     expect(readWorkerNeed(dir)).toBeUndefined()
     writeWorkerNeed(dir, 383.4)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, WORKER_NEED_FILE), "utf8"))).toEqual({
+      version: 2,
+      needMb: 383,
+    })
     expect(readWorkerNeed(dir)).toBe(383)
   })
 
-  it("ignores a broken file and keeps a value within the least budget and 4 GB", () => {
+  it("reads the file of an earlier version, which held a budget: 1.25 × the need", () => {
+    const dir = tmp()
+    const file = path.join(dir, WORKER_NEED_FILE)
+    fs.writeFileSync(file, JSON.stringify({ needMb: 640 }))
+    expect(readWorkerNeed(dir)).toBe(512)
+    // (the least budget then, 256 MB: a need whose seat is no larger – 1.25 × 204 ≤ 256)
+    fs.writeFileSync(file, JSON.stringify({ needMb: 256 }))
+    expect(readWorkerNeed(dir)).toBe(204)
+    // a version it does not know tells nothing
+    fs.writeFileSync(file, JSON.stringify({ version: 3, needMb: 640 }))
+    expect(readWorkerNeed(dir)).toBeUndefined()
+  })
+
+  it("ignores a broken file and trusts no value above 4 GB", () => {
     const dir = tmp()
     const file = path.join(dir, WORKER_NEED_FILE)
     fs.writeFileSync(file, "{")
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: "big" }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: "big" }))
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: 0 }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 0 }))
     expect(readWorkerNeed(dir)).toBeUndefined()
-    fs.writeFileSync(file, JSON.stringify({ needMb: 100 }))
-    expect(readWorkerNeed(dir)).toBe(256)
-    fs.writeFileSync(file, JSON.stringify({ needMb: 99999 }))
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 100 }))
+    expect(readWorkerNeed(dir)).toBe(100)
+    fs.writeFileSync(file, JSON.stringify({ version: 2, needMb: 99999 }))
     expect(readWorkerNeed(dir)).toBe(4096)
   })
 })

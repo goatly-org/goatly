@@ -483,6 +483,10 @@ async function runBuild(
     clearSlimNodes()
     ds.trimCache?.()
     releaseCaches()
+    // (a number of workers that is decided now – a fixed one (GOATLY_WORKERS), with its budgets,
+    // or both workers on 2 CPUs – is decided by the memory that is free without the garbage of
+    // sourcing)
+    if (allOrNone || fixedWorkers !== undefined) collectGarbage()
   }
   // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
   setHeapGrowing()
@@ -502,9 +506,9 @@ async function runBuild(
       ? createAdaptivePool(workerCount, workerPlan, process.env, program.cacheDir)
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
-  if (wantParallel)
+  // (the adaptive pool says so when its workers start: it counts them then)
+  if (wantParallel && !adaptive)
     reporter.verbose(`query workers: ${workerPlan.count}, ${heapText(workerPlan.heap)}`)
-  if (adaptive) reporter.verbose(adaptive.startText)
   if (wantParallel && !adaptive && workerPlan.count < workerCount) {
     reporter.warn(
       `Not enough memory for ${workerCount} query workers (about ${workerPlan.perWorkerMb} MB each) – using ${
@@ -656,8 +660,16 @@ async function runBuild(
       let startedWorkers = 0
       /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
       const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
-        // (a later run: as many as the memory free now allows – at least one)
-        const count = adaptive && startedWorkers ? adaptive.countNow() : workerPlan.count
+        // (as many as fit into the memory that is free now – the main thread's garbage is
+        // collected –, at least one; 2 CPUs: both, as the build decided, on its first run)
+        const planned = adaptive?.startPlan(allOrNone && !startedWorkers ? workerPlan.count : 1)
+        const count = planned?.count ?? workerPlan.count
+        if (planned) {
+          reporter.verbose(`query workers: ${count}, ${heapText(workerPlan.heap)}`)
+          reporter.verbose(planned.text)
+          workersNow = count
+          progress.setStatus(liveStatus())
+        }
         let started: QueryWorkers | undefined
         let result: Awaited<ReturnType<QueryWorkers["run"]>>
         try {
@@ -711,6 +723,8 @@ async function runBuild(
       if (again) {
         // (the first pass's plugin cache writes become permanent with these nodes, as above)
         await commitCacheRun(() => ds.persist!())
+        // (… and these workers start with the main thread's garbage collected, too)
+        collectGarbage()
         res = mergeRunResults(res, await runWorkers(res.deferred, true))
       }
       adaptive?.close()

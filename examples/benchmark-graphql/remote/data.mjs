@@ -5,7 +5,14 @@
 //
 // PAGES is about the number of pages the site builds from it (default 1,000): 60% articles, 30%
 // products, 5% landing pages, the rest lists (authors, categories, tags, brands, paginated lists).
+//
+// PROFILE=large makes the entries as big as those of a content-heavy site: long-form articles
+// (about 40 KB instead of 10 KB) with more tags, related articles and galleries, products
+// with 40 specs, up to 12 variants and long descriptions, and longer reviews. The site builds more
+// kinds of pages from them (see gatsby-node.mjs).
 import { textGenerator } from "../../benchmark/posts.mjs"
+
+export const large = process.env.PROFILE === "large"
 
 export function counts(pages = Number(process.env.PAGES ?? 1000)) {
   const articles = Math.max(20, Math.round(pages * 0.6))
@@ -80,7 +87,7 @@ export const generators = {
       ...ref("Review", i),
       rating: 1 + Math.floor(rand() * 5),
       title: sentence(5).slice(0, -1),
-      body: paragraph(),
+      body: large ? [paragraph(), paragraph(), paragraph()].join("\n\n") : paragraph(),
       reviewer: `Reviewer ${Math.floor(rand() * 5000)}`,
       createdAt: new Date(Date.UTC(2020, 0, 1) + i * 3600_000 * 3).toISOString(),
       // (the product that lists it, see Product.reviews)
@@ -90,7 +97,7 @@ export const generators = {
   Article(i, n) {
     const { rand, sentence, paragraph } = textGenerator(seedOf("Article", i))
     const title = `Article ${i}: ${sentence(5).slice(0, -1)}`
-    const sections = 4 + (i % 4)
+    const sections = large ? 28 + (i % 12) : 4 + (i % 4)
     const html = []
     for (let s = 0; s < sections; s++) {
       html.push(`<h2>${sentence(4)}</h2>`, `<p>${paragraph()}</p>`, `<p>${paragraph()}</p>`)
@@ -102,10 +109,12 @@ export const generators = {
     const blocks = [{ __typename: "RichTextBlock", html: `<p>${paragraph()}</p>` }]
     if (i % 3 === 0)
       blocks.push({ __typename: "QuoteBlock", text: sentence(14), attribution: sentence(2) })
-    if (i % 5 === 0)
+    if (large || i % 5 === 0)
       blocks.push({
         __typename: "GalleryBlock",
-        images: [1, 2, 3].map((k) => ref("Asset", (i + k * 31) % n.Article)),
+        images: (large ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3]).map((k) =>
+          ref("Asset", (i + k * 31) % n.Article),
+        ),
       })
     if (i % 4 === 0)
       blocks.push({
@@ -115,7 +124,7 @@ export const generators = {
         link: `/articles/article-${(i + 1) % n.Article}/`,
       })
     const related = new Set()
-    for (const offset of [1, 2, 97, 389]) {
+    for (const offset of large ? [1, 2, 5, 97, 211, 389, 997, 1999] : [1, 2, 97, 389]) {
       const id = (i + offset) % n.Article
       if (id !== i) related.add(id)
     }
@@ -132,9 +141,13 @@ export const generators = {
       categories: [...new Set([i % n.Category, (i * 7 + 3) % n.Category])].map((id) =>
         ref("Category", id),
       ),
-      tags: [...new Set([i % n.Tag, (i * 11 + 5) % n.Tag, (i * 17 + 1) % n.Tag])].map((id) =>
-        ref("Tag", id),
-      ),
+      tags: [
+        ...new Set(
+          [i, i * 11 + 5, i * 17 + 1, ...(large ? [i * 23 + 7, i * 29 + 2, i * 31 + 9] : [])].map(
+            (k) => k % n.Tag,
+          ),
+        ),
+      ].map((id) => ref("Tag", id)),
       hero: ref("Asset", i),
       related: [...related].map((id) => ref("Article", id)),
       blocks,
@@ -161,13 +174,13 @@ export const generators = {
       slug: `product-${i}`,
       name,
       sku: `SKU-${String(i).padStart(7, "0")}`,
-      description: `<p>${paragraph()}</p><p>${paragraph()}</p>`,
+      description: Array.from({ length: large ? 8 : 2 }, () => `<p>${paragraph()}</p>`).join(""),
       price: { amount, currency: "EUR" },
-      specs: Array.from({ length: 10 }, (_, k) => ({
+      specs: Array.from({ length: large ? 40 : 10 }, (_, k) => ({
         name: `Spec ${k}`,
         value: sentence(3).slice(0, -1),
       })),
-      variants: Array.from({ length: 1 + (i % 4) }, (_, k) => ({
+      variants: Array.from({ length: large ? 4 + (i % 9) : 1 + (i % 4) }, (_, k) => ({
         sku: `SKU-${String(i).padStart(7, "0")}-${k}`,
         name: sentence(2).slice(0, -1),
         price: { amount: amount + k * 100, currency: "EUR" },

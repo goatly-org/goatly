@@ -196,14 +196,15 @@ describe("adaptive query workers", () => {
   })
 
   it("start with one worker and add more when memory frees up", () => {
-    // (planning: room for one worker of 512 MB × 1.25 next to the reserve of 1000 MB and the main
-    // thread's room of 512 MB – 2152 to 2791 MB free)
+    // (planning: a seat of 512 MB × 1.25 + 64 MB beside the heap, next to the reserve of 1000 MB
+    // and a margin of half the rest – room for one worker with 2408 to 3815 MB free)
     const r = build(dir, { GOATLY_TEST_MEMORY: `0:${own + 2470},40:64000`, QUERY_MS: "12" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/query workers follow the free memory: 1 of at most 3 to start/)
     expect(r.counts[0], r.trace).toBe(1)
     expect(Math.max(...r.counts), r.trace).toBeGreaterThan(1)
-    expect(r.out, r.trace).toMatch(/query workers: 1 → 2/)
+    // (as many at once as fit)
+    expect(r.out, r.trace).toMatch(/query workers: 1 → [23]/)
     expect(new Set(r.queried).size).toBe(PAGES)
     expect(r.queried).toHaveLength(PAGES)
     expectAllPages(dir)

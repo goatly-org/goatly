@@ -1086,12 +1086,16 @@ describe("query workers' heap guard", () => {
       const { state, options } = heap({ used: 0.8, live: 0.8, released: 0.3 })
       const guard = createHeapGuard({ ...options, ceiling: () => 2 })
       guard.afterBatch()
+      // (what the heap has to hold, as far as it is known: what the release left)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0])
       // it came back: the next release waits 16 batches, for a heap of 95%
       run(guard, state, 16, 0.8)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0.8])
       run(guard, state, 1, 1)
       expect(guard.releases).toBe(2)
       // this one lasts: the heap stays at 30% for 64 batches
       run(guard, state, 64, 0.3)
+      expect([guard.left, guard.rebound]).toEqual([0.3, 0])
       run(guard, state, 1, 0.75)
       expect(guard.releases).toBe(3)
       // (when the next one doesn't last, the one after it waits 16 batches again, not 64)

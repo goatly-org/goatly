@@ -871,6 +871,18 @@ export function createHeapGuard(options: {
       return known ? live : 0
     },
     /**
+     * what the heap has to hold (shares of what `ratio` measures against), as far as the releases
+     * told: what the last one left, and what the heap came back to when one didn't last (0: none
+     * did). 0: no release yet. (The adaptive pool gives a worker no less than the larger one, see
+     * memory-governor.ts.)
+     */
+    get left() {
+      return releases ? floor : 0
+    },
+    get rebound() {
+      return releases ? need : 0
+    },
+    /**
      * The budget it measures against changed by `factor` (old / new): what it knows about the heap
      * stays true. A lower budget applies from the next batch – what holds a release back still
      * does: the batches since the last one, the time forced collections took, and what the worker
