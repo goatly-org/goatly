@@ -235,6 +235,11 @@ State it needs should come from `onPluginInit` or the plugin options. The plugin
 bootstrap left them, already for `onPluginInit`. `onCreateWebpackConfig` and `onCreateBabelConfig`
 run in the main process.
 
+A page links the CSS that its own modules import, plus the site's global CSS (what `gatsby-browser`
+imports), where Gatsby gives every page the CSS of the whole site. For a site whose pages rely on
+rules from other pages' CSS files, `vite: { build: { cssCodeSplit: false } }` builds one stylesheet
+with all of the site's CSS, which every page links (or inlines, with `inlineCss`).
+
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
 [`@goatly/redact`](packages/goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
