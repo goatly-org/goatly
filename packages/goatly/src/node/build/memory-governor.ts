@@ -310,10 +310,11 @@ export function createMemoryGovernor(options: GovernorOptions) {
   const history: Array<{ t: number; c: number; u: number; p: number; psi?: number }> = []
   const tracks = new Map<number, Track>()
   /**
-   * what the heap of each worker had to hold (MB), also of workers that are gone (by track: a
-   * worker's id is taken again – by its replacement, a worker that starts later, the next run)
+   * what the heap of each worker had to hold (MB) and whether the worker told so (else: its live
+   * heap, an upper bound), also of workers that are gone (by track: a worker's id is taken again –
+   * by its replacement, a worker that starts later, the next run)
    */
-  const needs = new Map<Track, number>()
+  const needs = new Map<Track, { mb: number; told: boolean }>()
   let lastT: number | undefined
   let lagPeak = 0
   /** when the governor began to watch the machine (s), and whether the bundles are built yet */
@@ -416,7 +417,7 @@ export function createMemoryGovernor(options: GovernorOptions) {
       k.known = (w.needMb ?? 0) > 0
       k.needMb = k.known ? w.needMb! : Math.max(0, w.liveMb - w.bufferedMb)
       if (k.known) k.probeUntil = undefined
-      if (settled(k, t)) needs.set(k, k.needMb)
+      if (settled(k, t)) needs.set(k, { mb: k.needMb, told: k.known })
     }
     for (const id of tracks.keys()) if (!ids.has(id)) tracks.delete(id)
   }
@@ -582,7 +583,17 @@ export function createMemoryGovernor(options: GovernorOptions) {
      */
     get learnedNeedMb(): number | undefined {
       let most = 0
-      for (const mb of needs.values()) most = Math.max(most, mb)
+      for (const need of needs.values()) most = Math.max(most, need.mb)
+      return most > 0 ? Math.ceil(most) : undefined
+    },
+
+    /**
+     * the most of what its workers told (see learnedNeedMb; undefined: none had to drop its
+     * caches) – a measurement, where the live heap of a worker that never told is an upper bound
+     */
+    get toldNeedMb(): number | undefined {
+      let most = 0
+      for (const need of needs.values()) if (need.told) most = Math.max(most, need.mb)
       return most > 0 ? Math.ceil(most) : undefined
     },
 

@@ -121,12 +121,26 @@ flowchart LR
   stay in the main thread – two workers cost more to start than they gain (4,954 pages: 5%
   slower, 9,905 pages: 10% faster) – and so does a build whose two workers don't both fit into
   memory at its start: one worker next to the main thread was 22% slower than the main thread
-  alone.
+  alone. With a store shared between threads (the default), whether both fit is decided by what
+  the workers of the last build that had workers told they need – what their heaps held after
+  they had to drop their caches, or came back to since. Where none had to, the build only knows
+  their heaps with the caches in them: an upper bound, which counts for no more than the 512 MB
+  of a first build here, because a build that starts no worker measures nothing and would be
+  decided by that bound again every time. So a need that workers told keeps both from starting
+  where two seats of it don't fit (`--verbose` says so), until a build with more memory starts
+  them again: if they have room for their caches then and tell nothing, the next build starts
+  both as a first build does – and where they don't fit after all, one retires and they tell
+  anew.
 
   The build starts as many workers as have a seat in the free memory, at least one (the memory
-  that is free when they start: the main thread has collected the garbage of sourcing). What a worker
+  that is free when they start: the main thread has collected the garbage of sourcing). Their
+  heaps – the limit, the young generation and the budget they start with – are planned with the
+  same memory, when they start (the young generation also by the pages of that run: a second
+  run, for pages whose queries read SitePage nodes, has few). What a worker
   needs depends on the site (its heap holds the nodes and caches its page queries read): the build
-  keeps the largest need of its workers in `.cache/worker-need.json`, and the next build plans
+  keeps the largest need of its workers in `.cache/worker-need.json` – and beside it the largest a
+  worker told after it had to drop its caches (the heap of a worker that never had to is an upper
+  bound: its caches are in it) –, and the next build plans
   with that – 512 MB when there is none yet (a custom store that is not shared between threads:
   about 1.25 × the main thread's heap plus 256 MB). A first build, which doesn't know, starts fewer
   workers than fit and adds the others within seconds, once the first ones told what they need
@@ -146,6 +160,16 @@ flowchart LR
   without the garbage of sourcing): their number and budgets stay as they were at the start, and
   `renderWorkers` / `GOATLY_RENDER_WORKERS` don't apply.
 
+  When the main thread ran the page queries (few of them changed, or parallel query running is
+  off) and 150 pages or more are rendered, render workers render them: as many as fit at 256 MB
+  each beside 1 GB for the main thread, at most one per batch of 32 pages, planned once when
+  rendering starts. If more would fit were all the memory of the build's process free, the main
+  thread first gives back what rendering doesn't read – the decoded nodes, slim nodes and plugin
+  cache values it keeps for reuse (read again if needed) and its garbage, as before query workers
+  start – and plans with the memory that is free then. The views, indexes and results the query
+  engine built stay: a query that runs again (in `onPostBuild`, say) takes longer to build them
+  anew than their memory gains. With memory to spare nothing is released or collected.
+
   Measured in containers ([Little memory: the adaptive pool](benchmarks.md#little-memory-the-adaptive-pool)):
   the 30,000 pages of the GraphQL benchmark site build with 3 workers in 1 GB (budgets of 128 MB
   each), and in 3 GB of which another process takes 1.2 GB during the build. The
@@ -155,8 +179,11 @@ flowchart LR
   process held 1.5 GB of a 4 GB container, its three workers kept building with budgets of 192 MB
   instead of 832 MB. The kernel killed nothing in any of these builds, on Node and on Bun.
 
-- Worker threads (query workers and render workers) get an equal share of the free memory among
-  them and the main thread as their heap limit, never less than Node's default (half the memory,
+- Worker threads (query workers and render workers) get an equal share of the memory that is free
+  when their run starts among them and the main thread as their heap limit (workers the adaptive
+  pool adds later keep that plan – only their budgets follow the memory; the query workers of a
+  fixed pool, `GOATLY_WORKERS`: of the memory that is free when the build plans it, without the
+  garbage of sourcing), never less than Node's default (half the memory,
   up to 2 GB; 4 GB with 15 GB of memory or more). A limit is a ceiling, not memory set aside. A
   limit you set for Node (`--max-old-space-size` or `--max-old-space-size-percentage` in
   `NODE_OPTIONS` or the node arguments, or `GOATLY_HEAP_LIMIT=<MB>`) applies to every worker

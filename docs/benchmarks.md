@@ -397,8 +397,13 @@ any of them (the cgroup's `oom_kill` stayed 0).
   thread built the last 63 and 73 pages.
 - Without a limit the pool starts 3 workers and changes nothing, before as after.
 - A warm build that only renders (a template changed) doesn't use the adaptive pool: its render
-  workers are planned once, from the memory that is free when it starts (the 30,000 pages: the
-  main thread alone in 1 GB, 2 workers in 2 GB – before as after).
+  workers are planned once, when rendering starts. That plan changed after the governor's rewrite
+  (the builds before it here are builds with the new governor): what the main thread still held
+  counted as memory in use, and now, when more workers would fit without it, the main thread
+  first drops its caches and collects its garbage. The large profile renders with 2 workers in
+  2 GB where the main thread rendered alone (the whole build 28–31 s instead of 37–40 s), and
+  with 3 instead of 2 in 3 GB. The 30,000 pages: the main thread alone in 1 GB (no worker fits
+  beside it) and 2 workers in 2 GB, before as after – 3 in 2.25 GB, where it was 2 or 3 before.
 
 ## Page queries
 

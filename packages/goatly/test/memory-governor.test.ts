@@ -685,6 +685,31 @@ describe("memory governor rules", () => {
     hold(g, 40_000, 5, (t) => input(t, 9000, [worker(0, { liveMb: 900, needMb: 210 })]))
     expect(g.learnedNeedMb).toBe(210)
   })
+
+  it("tells what its workers told apart from the heaps of those that never did", () => {
+    const g = createMemoryGovernor({ runtime: "node", maxWorkers: 2, needMb: 512 })
+    expect(g.toldNeedMb).toBeUndefined()
+    // no worker had to drop its caches: their live heaps are upper bounds
+    hold(g, 0, 5, (t) => input(t, 9000, [worker(0, { liveMb: 1500 }), worker(1, { liveMb: 900 })]))
+    expect([g.learnedNeedMb, g.toldNeedMb]).toEqual([1500, undefined])
+    // one tells: the most of all is still the other's heap
+    hold(g, 5250, 3, (t) =>
+      input(t, 9000, [worker(0, { liveMb: 1500 }), worker(1, { liveMb: 900, needMb: 150 })]),
+    )
+    expect([g.learnedNeedMb, g.toldNeedMb]).toEqual([1500, 150])
+    // (a worker that tells later replaces its own bound)
+    hold(g, 8500, 3, (t) =>
+      input(t, 9000, [
+        worker(0, { liveMb: 1500, needMb: 180 }),
+        worker(1, { liveMb: 900, needMb: 150 }),
+      ]),
+    )
+    expect([g.learnedNeedMb, g.toldNeedMb]).toEqual([180, 180])
+    // a later run whose worker never tells: what the earlier ones told stays
+    g.initialCount({ availMb: 9000, ownMb: 2000, limitMb: 16384, ageMs: 0 })
+    hold(g, 30_000, 5, (t) => input(t, 9000, [worker(0, { liveMb: 700 })]))
+    expect([g.learnedNeedMb, g.toldNeedMb]).toEqual([700, 180])
+  })
 })
 
 // ---- a model of a machine shared with other processes ---------------------------------------------
