@@ -129,6 +129,59 @@ pub fn load(path: &str, fail_on: &str) -> VResult<Loaded> {
   Ok(Loaded { image, _bytes: bytes })
 }
 
+impl Loaded {
+  /// The width and height of the upright image (swapped for EXIF orientations 5–8)
+  fn upright_size(&self) -> (f64, f64) {
+    let (width, height) = (self.image.get_width() as f64, self.image.get_height() as f64);
+    if self.image.get_orientation() >= 5 {
+      (height, width)
+    } else {
+      (width, height)
+    }
+  }
+
+  /// The image decoded `shrink` (2, 4 or 8) times smaller by libjpeg's shrink-on-load, which
+  /// skips most of the decoding work, when it is a JPEG
+  fn shrunk(self, path: &str, fail_on: &str, shrink: i32) -> VResult<Loaded> {
+    if shrink <= 1 || loader_format(&self.image) != "jpeg" {
+      return Ok(self);
+    }
+    let Loaded { image, _bytes } = self;
+    drop(image);
+    let image = VipsImage::new_from_buffer(&_bytes, &format!("fail-on={fail_on},shrink={shrink}"))
+      .ctx(&format!("Could not load {path}"))?;
+    Ok(Loaded { image, _bytes })
+  }
+}
+
+/// libjpeg's shrink-on-load for an image to be shrunk by `shrink`, as sharp chooses it (with its
+/// default `fastShrinkOnLoad`): 8, 4 or 2, the largest that is not more than `shrink`, but half of
+/// it when `shrink` is less than one more (libjpeg rounds the size), else 1
+fn jpeg_shrink(shrink: f64) -> i32 {
+  let mut factor = [8, 4, 2].into_iter().find(|&f| shrink >= f as f64).unwrap_or(1);
+  if factor > 1 && shrink as i32 == factor {
+    factor /= 2;
+  }
+  factor
+}
+
+/// The shrink-on-load for `operations` on an upright image of `width` × `height`: that of the
+/// largest output, as they are all made from the same decoded image. An output that needs all
+/// of the image (one without a size, a trim or a rotation) keeps it at 1.
+fn shrink_for(width: f64, height: f64, operations: &[Operation]) -> i32 {
+  let mut shrink = f64::INFINITY;
+  for operation in operations {
+    if operation.trim > 0.0 || operation.rotate.rem_euclid(360.0) != 0.0 {
+      return 1;
+    }
+    let Some((w, h)) = target_size(width, height, operation) else {
+      return 1;
+    };
+    shrink = shrink.min((width / w as f64).min(height / h as f64));
+  }
+  jpeg_shrink(shrink)
+}
+
 /// The image upright (EXIF orientation), the starting point of every operation
 fn upright(loaded: &Loaded) -> VResult<VipsImage> {
   ops::autorot(&loaded.image).ctx("autorot")
@@ -136,10 +189,15 @@ fn upright(loaded: &Loaded) -> VResult<VipsImage> {
 
 pub fn process(path: &str, operations: &[Operation], options: &Options) -> VResult<Vec<Output>> {
   let loaded = load(path, &options.fail_on)?;
+  let (width, height) = loaded.upright_size();
+  let shrink = shrink_for(width, height, operations);
+  let loaded = loaded.shrunk(path, &options.fail_on, shrink)?;
   let image = upright(&loaded)?;
+  // the sizes of the outputs are those for the image as it is, not as it was decoded
+  let size = if shrink > 1 { Some((width, height)) } else { None };
   if operations.len() == 1 {
     // (streamed from the file's pixels as they're decoded)
-    return Ok(vec![run(&image, &operations[0], options)
+    return Ok(vec![run(&image, &operations[0], options, size)
       .map_err(|e| format!("Processing {path} failed: {e}"))?]);
   }
   // decoded once for all of them
@@ -147,13 +205,18 @@ pub fn process(path: &str, operations: &[Operation], options: &Options) -> VResu
     Shared(VipsImage::image_copy_memory(image).ctx(&format!("Could not decode {path}"))?);
   operations
     .par_iter()
-    .map(|operation| run(image.get(), operation, options))
+    .map(|operation| run(image.get(), operation, options, size))
     .collect::<VResult<Vec<_>>>()
     .map_err(|e| format!("Processing {path} failed: {e}"))
 }
 
-fn run(source: &VipsImage, operation: &Operation, options: &Options) -> VResult<Output> {
-  let image = transform(source, operation)?;
+fn run(
+  source: &VipsImage,
+  operation: &Operation,
+  options: &Options,
+  size: Option<(f64, f64)>,
+) -> VResult<Output> {
+  let image = transform(source, operation, size)?;
   let width = image.get_width() as u32;
   let height = image.get_height() as u32;
   let data = encode(&image, operation, options)?;
@@ -175,8 +238,13 @@ fn run(source: &VipsImage, operation: &Operation, options: &Options) -> VResult<
 }
 
 /// Everything but the encoding, in sharp's order: trim, rotate, resize (and crop or letterbox),
-/// greyscale, then duotone (gatsby-plugin-sharp's, on the result)
-pub fn transform(source: &VipsImage, operation: &Operation) -> VResult<VipsImage> {
+/// greyscale, then duotone (gatsby-plugin-sharp's, on the result). `size`: the size of the image
+/// that the output's size is computed from, when `source` was decoded smaller (shrink-on-load).
+pub fn transform(
+  source: &VipsImage,
+  operation: &Operation,
+  size: Option<(f64, f64)>,
+) -> VResult<VipsImage> {
   let mut image = ops::copy(source).ctx("copy")?;
   if operation.trim > 0.0 {
     if let Some((left, top, width, height)) = trim_box(&image, operation.trim)? {
@@ -184,7 +252,7 @@ pub fn transform(source: &VipsImage, operation: &Operation) -> VResult<VipsImage
     }
   }
   image = rotate(image, operation.rotate, &operation.background)?;
-  image = resize(image, operation)?;
+  image = resize(image, operation, size)?;
   if operation.grayscale {
     image = ops::colourspace(&image, Interpretation::BW).ctx("colourspace")?;
   }
@@ -262,8 +330,9 @@ fn scale(image: &VipsImage, width: i32, height: i32, crop: Interesting) -> VResu
   to_srgb8(resized)
 }
 
-fn resize(image: VipsImage, operation: &Operation) -> VResult<VipsImage> {
-  let (width, height) = (image.get_width() as f64, image.get_height() as f64);
+fn resize(image: VipsImage, operation: &Operation, size: Option<(f64, f64)>) -> VResult<VipsImage> {
+  let (width, height) =
+    size.unwrap_or((image.get_width() as f64, image.get_height() as f64));
   let Some((w, h)) = target_size(width, height, operation) else {
     return to_srgb8(image);
   };
@@ -563,6 +632,8 @@ pub fn metadata(path: &str, fail_on: &str) -> VResult<Metadata> {
 /// fullest bin of a 16 × 16 × 16 histogram of its sRGB pixels, at the bin's middle
 pub fn dominant_color(path: &str, fail_on: &str) -> VResult<[u8; 3]> {
   let loaded = load(path, fail_on)?;
+  let (width, height) = loaded.upright_size();
+  let loaded = loaded.shrunk(path, fail_on, jpeg_shrink((width / 200.0).max(height / 200.0)))?;
   let image = upright(&loaded)?;
   let srgb = has_profile(&image);
   let small =
