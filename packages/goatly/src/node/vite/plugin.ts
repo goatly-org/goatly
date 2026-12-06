@@ -322,8 +322,9 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
             const requirers = requirersOf.get(key)
             if (!requirers) continue
             required = true
-            // (the next transform of each records it again)
-            requirersOf.delete(key)
+            // (the next transform of each records it again. The entry stays: code requires the
+            // file, also when it changes again before any of them is transformed)
+            requirersOf.set(key, new Map())
             for (const id of requirers.keys()) {
               const requirer = environment.moduleGraph.getModuleById(id)
               if (requirer) environment.moduleGraph.invalidateModule(requirer)
@@ -331,7 +332,8 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           }
           return required
         }
-        // (a file that no module requires: nothing to wait for)
+        // (a file that no module requires: nothing to wait for below, and the hooks of other
+        // plugins and the hot update wait for this hook)
         if (!invalidateRequirers()) return
         // Caught while it is being written (still empty): a request in the meantime has the calls
         // rewritten for an empty file, which is an ES module. Once more when it has its content.

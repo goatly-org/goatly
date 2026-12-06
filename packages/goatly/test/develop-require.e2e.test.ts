@@ -126,6 +126,10 @@ const rowsOf = (html: string) =>
 describe("e2e: require() in develop and in the build", () => {
   let dir: string
   let child: ChildProcess | undefined
+  /** what develop has printed */
+  let output = ""
+  /** the changes of the changing file that the dev server has heard of (see the site's plugin) */
+  const hotUpdates = () => output.split("hot update: started").length - 1
   const url = (pathname: string) => `http://localhost:${PORT}${pathname}`
 
   beforeAll(() => {
@@ -162,6 +166,7 @@ describe("e2e: require() in develop and in the build", () => {
       cwd: dir,
       stdio: "pipe",
     })
+    child.stdout!.on("data", (d) => (output += String(d)))
     await waitForOutput(child, "/___graphql", "dev server")
     const res = await fetch(url("/"), { headers: { accept: "text/html" } })
     const html = await res.text()
@@ -240,8 +245,11 @@ describe("e2e: require() in develop and in the build", () => {
     ] as const) {
       await pause()
       fs.writeFileSync(file, "")
-      // (a request in between: the call is rewritten for the empty file, which is an ES module)
-      await fetch(url("/"), { headers: { accept: "text/html" } })
+      // Requests in between, until one has the empty file: the call is rewritten for it, as for
+      // an ES module (and the page fails: the module exports nothing)
+      const end = Date.now() + 1000
+      let between = await rows()
+      while (between.length && Date.now() < end) between = await rows()
       fs.writeFileSync(file, content)
       await expect.poll(rows).toEqual(want)
     }
@@ -254,23 +262,31 @@ describe("e2e: require() in develop and in the build", () => {
     await pause()
     let started = waitForOutput(child!, "hot update: started", "the hot update")
     fs.writeFileSync(file, `${changing.esModule}// edited\n`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    fs.writeFileSync(file, changing.commonJs)
     await started
+    fs.writeFileSync(file, changing.commonJs)
     expect(await rows()).toEqual(expectedCommonJs)
     // the first save changes the form and the page is requested, then the second save changes it
     // back: the dev server finds that when it reads the file again. (Both saves get the same
-    // time, as on a file system that keeps whole seconds: the file's time doesn't tell either.)
-    await pause()
+    // time, as on a file system that keeps whole seconds: the file's time doesn't tell either.
+    // And when the two took longer than the watcher's 50 ms, on a slow machine, it reported the
+    // second one too: again then.)
     const time = new Date(Math.floor(Date.now() / 1000) * 1000)
-    started = waitForOutput(child!, "hot update: started", "the hot update")
-    fs.writeFileSync(file, `${changing.esModule}// edited\n`)
-    fs.utimesSync(file, time, time)
-    await started
-    expect(await rows()).toEqual(expected)
-    fs.writeFileSync(file, changing.commonJs)
-    fs.utimesSync(file, time, time)
-    await expect.poll(rows).toEqual(expectedCommonJs)
+    const save = (content: string) => {
+      fs.writeFileSync(file, content)
+      fs.utimesSync(file, time, time)
+    }
+    for (let attempt = 0, reported = 2; attempt < 3 && reported > 1; attempt++) {
+      await pause()
+      const before = hotUpdates()
+      started = waitForOutput(child!, "hot update: started", "the hot update")
+      save(`${changing.esModule}// edited\n`)
+      await started
+      expect(await rows()).toEqual(expected)
+      save(changing.commonJs)
+      await expect.poll(rows).toEqual(expectedCommonJs)
+      await pause()
+      reported = hotUpdates() - before
+    }
     // (as the site was)
     await pause()
     fs.writeFileSync(file, changing.esModule)

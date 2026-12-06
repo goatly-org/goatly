@@ -146,5 +146,8 @@ describe("goatly Vite plugin (develop): the modules that require a source file",
     await transform("a.js")
     await hotUpdate("empty.js", read)
     expect(read).toHaveBeenCalledTimes(1)
+    // (and for its next change too, before the module that requires it is transformed again)
+    await hotUpdate("empty.js", read)
+    expect(read).toHaveBeenCalledTimes(2)
   })
 })
