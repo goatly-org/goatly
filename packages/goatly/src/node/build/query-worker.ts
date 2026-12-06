@@ -279,9 +279,11 @@ async function main(data: QueryWorkerData) {
       cacheRun: data.cacheRun,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
+    /** the budget of a heap check that runs (one the main thread writes meanwhile applies next) */
+    let checkBudget: number | undefined
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
     const budget = () =>
-      (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
+      checkBudget ?? ((control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb)
     // (only without a budget – on Bun the statistics walk the whole heap)
     const v8 = await import("node:v8")
     let limitMb: number | undefined
@@ -424,16 +426,27 @@ async function main(data: QueryWorkerData) {
     let guardBudget = measuredAgainst()
     /**
      * the results (bytes) this worker held for rendering when the guard measured what the heap has
-     * to hold (its `need`), and when it last dropped the caches: they were in those heaps
+     * to hold – when it last dropped the caches, and when the heap came back after that: they were
+     * in those heaps
      */
-    let heldAtNeed = 0
     let heldAtRelease = 0
+    let heldAtRebound = 0
     /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: what the
      * guard knows about the heap follows a budget the adaptive pool changed (a lower one applies
      * with this check); the slim nodes follow it, too
      */
     const checkHeap = () => {
+      // (one budget for the whole check – the main thread may write another while a collection
+      // runs: what the guard measures would be shares of different budgets)
+      checkBudget = budget()
+      try {
+        measureHeap()
+      } finally {
+        checkBudget = undefined
+      }
+    }
+    function measureHeap() {
       const now = measuredAgainst()
       if (now && guardBudget && now !== guardBudget) guard.rescale(guardBudget / now)
       guardBudget = now
@@ -441,14 +454,11 @@ async function main(data: QueryWorkerData) {
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
       const releases = guard.releases
-      const needed = guard.need
+      const rebound = guard.rebound
       guard.afterBatch()
+      // (by the estimate the pool adds to the budget for the results held now, see `bufferedMb`)
       if (guard.releases !== releases) heldAtRelease = bufferedBytes
-      // (measured now: by a release, or by a heap that came back – else what the last release left
-      // counts again)
-      if (guard.need !== needed)
-        heldAtNeed =
-          guard.releases !== releases || guard.need > needed ? bufferedBytes : heldAtRelease
+      if (guard.rebound > rebound) heldAtRebound = bufferedBytes
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
       if (control) {
         const used = Math.round(heapUsedMb())
@@ -457,9 +467,13 @@ async function main(data: QueryWorkerData) {
         // (the caches were dropped and the memory went back to the OS: what the heap takes from
         // the machine starts here again)
         if (guard.releases !== releases) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
-        // what the heap has to hold, as the releases told – without the results it held for
-        // rendering then, which come and go (those held now are no measure of that heap)
-        const need = guard.need * (now ?? 0) - heldAtNeed / 1048576
+        // what the heap has to hold, as the releases told (what the last one left, or what the
+        // heap came back to) – without the results it held for rendering then, which come and go
+        // (those held now are no measure of those heaps)
+        const need = Math.max(
+          guard.left * (now ?? 0) - heldAtRelease / 1048576,
+          guard.rebound * (now ?? 0) - heldAtRebound / 1048576,
+        )
         if (need > 0) Atomics.store(control, WorkerControl.NEED, Math.max(1, Math.round(need)))
       }
       publish()

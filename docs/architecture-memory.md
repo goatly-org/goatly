@@ -59,9 +59,9 @@ flowchart LR
     a margin for what other processes take before the workers can answer: the most they were seen
     to take within that time (about 2 s: a lower budget takes effect at a worker's next heap
     check, a retirement after a moment), halved every 10 s. A machine that was not watched yet
-    gets a margin as large as the floor, which fades the same way – once the renderer bundles are
-    built: until then the bundler's process is sure to take memory. The margin is never more than
-    half of what the workers could have.
+    gets a margin as large as the floor, which fades the same way as it is watched – and stays
+    while the renderer bundles are built: the bundler's process is sure to take memory. The margin
+    is never more than half of what the workers could have.
   - **Budgets** are the pool in equal shares (steps of 64 MB, at least 128 MB), set at once in
     both directions. A worker measures its heap against its budget (it drops its caches, sizes its
     batches and buffers results by it); a lower budget takes effect after the worker's current
@@ -73,9 +73,8 @@ flowchart LR
   - **More workers** start when their seats stayed free: a seat is 1.25 × the largest need a
     worker told (before one did: the largest live heap of the workers that built pages for a
     moment – a worker that only loaded the site tells nothing yet) – at least 128 MB – plus what a
-    worker takes beside its heap, which is measured as workers are added (a sample counts as 32 to
-    256 MB: what the main thread took or gave back meanwhile is in it; before: what the previous
-    build measured, else 64 MB). When the
+    worker takes beside its heap, which is measured as workers are added (64 MB before; a sample
+    counts as 32 to 256 MB: what the main thread took or gave back meanwhile is in it). When the
     pool had room for seats beside what the running workers need for twice the time a worker
     takes to start (measured; at least 1 s), and the pages left take longer to build than the
     workers take to start, they start, several at once, up to the configured number
@@ -99,8 +98,8 @@ flowchart LR
     once half a worker no longer fits. Without stalls the cap doubles every 10 s (stalled 7% of
     the time, the two cancel out) until it is out of the way. Stalls that pass change nothing: a
     container at its limit stalls for a moment whenever the kernel has to drop file cache. While
-    macOS reports the level warn – memory is tight, which can last – no more workers start; none
-    has to go for it.
+    macOS reports the level warn – memory is tight, which can last – no more workers start (nor
+    at the level critical); none has to go for it.
 
   The CPUs are those the process may run on, on Linux at most the CPU quota of its cgroups,
   rounded down (`docker run --cpus=2`, a Kubernetes CPU limit: 2 CPUs, however many cores the host
@@ -127,8 +126,7 @@ flowchart LR
   The build starts as many workers as have a seat in the free memory, at least one (the memory
   that is free when they start: the main thread has collected the garbage of sourcing). What a worker
   needs depends on the site (its heap holds the nodes and caches its page queries read): the build
-  keeps the largest need of its workers in `.cache/worker-need.json` (and what a worker took beside
-  its heap), and the next build plans
+  keeps the largest need of its workers in `.cache/worker-need.json`, and the next build plans
   with that – 512 MB when there is none yet (a custom store that is not shared between threads:
   about 1.25 × the main thread's heap plus 256 MB). A first build, which doesn't know, starts fewer
   workers than fit and adds the others within seconds, once the first ones told what they need
