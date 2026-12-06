@@ -6,10 +6,12 @@ import { Worker } from "node:worker_threads"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   closeCaches,
+  commitCacheRun,
   getCache,
   getCacheRun,
   persistCaches,
   setCacheRoot,
+  setCacheRun,
   startCacheRun,
 } from "../src/node/cache"
 import { createSelfContainedNodeCodec } from "../src/node/datastore/codec"
@@ -153,5 +155,100 @@ describe("plugin cache between threads", () => {
     setCacheRoot(dir)
     startCacheRun()
     expect(await a.get("key")).toBeUndefined()
+  })
+
+  /**
+   * The main process as the bundler's process sees it, with connections of its own: commits the
+   * run it handed out (`run`), starts the next one, and reads the committed file – its readers
+   * keep a shared lock on it (`RunFile`), so a write to it waits the busy timeout (60 s) and
+   * fails. Returns the next run and what closes the reader.
+   */
+  const commitElsewhere = (run: number) => {
+    const { DatabaseSync } = require("node:sqlite")
+    const lsm = path.join(dir, "caches-lsm")
+    const meta = new DatabaseSync(path.join(lsm, "meta.sqlite"))
+    const next = Number(meta.prepare("INSERT INTO cache_runs DEFAULT VALUES RETURNING id").get().id)
+    meta
+      .prepare("INSERT INTO files (run, file, committed) VALUES (?, ?, 0)")
+      .run(next, `run-${next}.sqlite`)
+    meta.prepare("UPDATE files SET committed = 1, bytes = 1 WHERE run = ?").run(run)
+    meta.close()
+    const reader = new DatabaseSync(path.join(lsm, `run-${run}.sqlite`), { readOnly: true })
+    reader.exec("PRAGMA locking_mode = EXCLUSIVE")
+    reader.prepare("SELECT count(*) FROM cache").get()
+    return { next, close: () => reader.close() }
+  }
+
+  const keysOf = (run: number) => {
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(path.join(dir, "caches-lsm", `run-${run}.sqlite`))
+    try {
+      return db
+        .prepare("SELECT key FROM cache ORDER BY key")
+        .all()
+        .map((row: any) => row.key)
+    } finally {
+      db.close()
+    }
+  }
+
+  it("writes under the next run once the main process committed the adopted one", async () => {
+    const cache = getCache("plugin")
+    await cache.set("before", 1)
+    persistCaches()
+    // this thread as the bundler's process: it writes under the run the main process handed out
+    const run = getCacheRun()!
+    closeCaches()
+    setCacheRun(run)
+    const main = commitElsewhere(run)
+    try {
+      const started = performance.now()
+      await getCache("plugin").set("after", 2)
+      persistCaches()
+      // (not after the busy timeout)
+      expect(performance.now() - started).toBeLessThan(10_000)
+      expect(keysOf(run)).toEqual(["before"])
+      expect(keysOf(main.next)).toEqual(["after"])
+      expect(getCacheRun()).toBe(main.next)
+      expect(await getCache("plugin").get("before")).toBe(1)
+      expect(await getCache("plugin").get("after")).toBe(2)
+    } finally {
+      main.close()
+    }
+  }, 90_000)
+
+  it("a commit waits for the batch another thread is writing under the run", async () => {
+    const cache = getCache("plugin")
+    await cache.set("mine", 1)
+    persistCaches()
+    const run = getCacheRun()!
+    // a query worker in the middle of a batch: the commit takes the file's write lock after it
+    const worker = new Worker(
+      `
+      process.emitWarning = () => {}
+      const { workerData, parentPort } = require("node:worker_threads")
+      const { DatabaseSync } = require("node:sqlite")
+      const db = new DatabaseSync(workerData.file)
+      db.exec("PRAGMA busy_timeout = 60000")
+      db.exec("BEGIN IMMEDIATE")
+      db.prepare("INSERT OR REPLACE INTO cache (name, key, value, tombstone) VALUES (?, ?, ?, 0)")
+        .run("plugin", "theirs", workerData.value)
+      parentPort.postMessage("writing")
+      setTimeout(() => {
+        db.exec("COMMIT")
+        db.close()
+      }, 300)
+      `,
+      { eval: true, workerData: { file: runFile(), value: encode(2) } },
+    )
+    await new Promise((resolve, reject) => {
+      worker.once("message", resolve)
+      worker.once("error", reject)
+    })
+    await commitCacheRun()
+    // (the size the manifest lists is the file's with the batch)
+    expect(keysOf(run)).toEqual(["mine", "theirs"])
+    expect(await getCache("plugin").get("theirs")).toBe(2)
+    await new Promise((resolve) => worker.once("exit", resolve))
   })
 })
