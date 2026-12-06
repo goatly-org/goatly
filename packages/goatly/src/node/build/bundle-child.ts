@@ -87,20 +87,23 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCode
       },
     })
   const [clientConfig, ssrConfig] = await Promise.all(BUILD_STAGES.map(configFor))
-  // Vite's `build.cssCodeSplit` as the client build resolves it (also what a Vite plugin's `config`
-  // hook made of it): which stylesheets pages link depends on it (see AssetResolver)
-  let cssCodeSplit = true
+  // Vite's `build.cssCodeSplit` as the client build used it (also what a Vite plugin made of it):
+  // which stylesheets pages link depends on it (see AssetResolver). Read from the resolved config
+  // once the build is done: Vite reads it there when it writes the CSS, after every plugin's hooks.
+  let resolvedClient: ResolvedConfig | undefined
   const client = mergeConfig(clientConfig!, {
     plugins: [
       {
         name: "goatly:css-code-split",
         configResolved(resolved: ResolvedConfig) {
-          cssCodeSplit = (resolved.environments.client?.build ?? resolved.build).cssCodeSplit
+          resolvedClient = resolved
         },
       },
     ],
   })
   await Promise.all([viteBuild(client), viteBuild(ssrConfig!)])
+  const cssCodeSplit =
+    (resolvedClient?.environments.client?.build ?? resolvedClient?.build)?.cssCodeSplit ?? true
   // jobs the builds created (e.g. preprocessSource of a file the main process didn't extract
   // queries from): done before the child exits
   const { waitUntilAllJobsComplete } = await import("../actions/jobs")

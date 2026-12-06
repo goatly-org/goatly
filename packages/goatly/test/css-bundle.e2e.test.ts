@@ -18,7 +18,16 @@ const files: Record<string, string> = {
   "gatsby-config.mjs": `export default {
   trailingSlash: "always",
   inlineCss: process.env.INLINE_CSS === "1",
-  vite: { build: { cssCodeSplit: process.env.CSS_CODE_SPLIT === "1" } },
+  vite: {
+    build: { cssCodeSplit: process.env.CSS_CODE_SPLIT === "1" },
+    // (a plugin that turns code splitting off after every other plugin has seen the config)
+    plugins: process.env.CSS_CODE_SPLIT === "late-off" ? [{
+      name: "late-off",
+      enforce: "post",
+      config: () => ({ build: { cssCodeSplit: true } }),
+      configResolved(config) { config.environments.client.build.cssCodeSplit = false },
+    }] : [],
+  },
 }
 `,
   "gatsby-browser.js": `import "./src/global.css"\n`,
@@ -85,6 +94,15 @@ describe("e2e: build without CSS code splitting (Vite's build.cssCodeSplit: fals
       for (const rule of [".index{", ".about{"])
         expect([page, html.includes(rule)]).toEqual([page, true])
     }
+  })
+
+  it("goes by the setting the client build ends up with", () => {
+    // code splitting until a plugin's last hook: Vite builds the one stylesheet all the same
+    build({ CSS_CODE_SPLIT: "late-off" })
+    const css = fs.readdirSync(path.join(dir, "public/assets")).filter((f) => f.endsWith(".css"))
+    expect(css).toHaveLength(1)
+    for (const page of pages)
+      expect([page, stylesheets(page)]).toEqual([page, [`/assets/${css[0]}`]])
   })
 
   it("doesn't take a style.css that the site refers to by URL for it", () => {
