@@ -22,6 +22,7 @@ import {
   VIRTUAL,
 } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
+import { inlineJson } from "../../runtime/inline-json"
 import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
@@ -30,6 +31,7 @@ import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
+import { transformAroundMarkup } from "./page-markup"
 import { localUrl } from "./local-url"
 import { runtimeName } from "../utils/runtime"
 import { compatEnv } from "../utils/env"
@@ -298,8 +300,18 @@ export async function develop(options: DevelopOptions) {
     const visit = (mod: any) => {
       if (!mod || seen.has(mod.id ?? mod.url)) return
       seen.add(mod.id ?? mod.url)
+      const file: string | undefined = mod.id?.split("?")[0]
       if (mod.id && isCSSRequest(mod.id) && !/[?&](inline|raw|url)\b/.test(mod.id))
         cssIds.push(mod.id)
+      // The page's markup is left out of Vite's HTML transform (see transformAroundMarkup), which
+      // allowed the files its URLs name: the browser requests an imported image (e.g. from outside
+      // server.fs.allow) before the client has imported the module that imports it
+      else if (
+        file &&
+        path.isAbsolute(file) &&
+        (vite.config.assetsInclude(file) || /[?&]url\b/.test(mod.id))
+      )
+        vite.environments.client.addSafeModule(mod.id)
       for (const dep of mod.importedModules ?? []) visit(dep)
     }
     const toUrl = (file: string) =>
@@ -344,6 +356,7 @@ export async function develop(options: DevelopOptions) {
     const pageData = await getPageData(page)
     const clientScript = fsUrl(clientEntry)
     let html: string
+    let markup: string[] = []
     if (devSSR) {
       try {
         const mod = await ssrRunner.import(ssrEntry)
@@ -367,6 +380,7 @@ export async function develop(options: DevelopOptions) {
         // the body: the first occurrence is it.
         const css = await collectCss(page.componentPath)
         html = rendered.html.replace(DEV_CSS_MARKER, () => css)
+        markup = rendered.markup
       } catch (e) {
         if (e instanceof Error) {
           // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
@@ -383,12 +397,15 @@ export async function develop(options: DevelopOptions) {
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
-    return { status, html: await vite.transformIndexHtml(url, html) }
+    return {
+      status,
+      html: await transformAroundMarkup(html, markup, (h) => vite.transformIndexHtml(url, h)),
+    }
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
     // client-side rendering only (SSR disabled or failed)
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${JSON.stringify(pagePath)};window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};</script><script type="module" src="${clientScript}"></script></body></html>`
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};</script><script type="module" src="${clientScript}"></script></body></html>`
   }
 
   // ---- middlewares ---------------------------------------------------------------------------
