@@ -18,16 +18,30 @@ const PORT = 9421
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "dev-not-found-site", private: true, type: "module" }),
   "gatsby-config.js": `export default { trailingSlash: "always" }\n`,
-  "gatsby-node.js": `export const createPages = ({ actions }) => {
+  "gatsby-node.js": `import fs from "node:fs"
+import path from "node:path"
+export const createPages = ({ actions }) => {
   const redirectInBrowser = true
   actions.createRedirect({ fromPath: "/old", toPath: "/new/", isPermanent: true, redirectInBrowser })
   actions.createRedirect({ fromPath: "/Docs/Old.html", toPath: "/new/", redirectInBrowser, ignoreCase: true })
   // (one for the host: the browser doesn't follow it)
   actions.createRedirect({ fromPath: "/host-only", toPath: "/new/" })
+  // pages from data: one per file, with the same template
+  for (const name of fs.readdirSync("data"))
+    actions.createPage({
+      path: \`/data/\${name}/\`,
+      component: path.resolve("src/templates/data.tsx"),
+      context: { name },
+    })
 }
 `,
   "gatsby-browser.js": `export const onClientEntry = () => {
   window.__clientEntries = (window.__clientEntries || 0) + 1
+}
+`,
+  "data/one": "",
+  "src/templates/data.tsx": `export default function Data({ pageContext }: any) {
+  return <h1>data {pageContext.name}</h1>
 }
 `,
   "src/pages/index.tsx": "export default function Index() { return <h1>index</h1> }\n",
@@ -59,6 +73,7 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
     child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
       cwd: dir,
       stdio: "pipe",
+      env: { ...process.env, ENABLE_GOATLY_REFRESH_ENDPOINT: "true" },
     })
     await waitForOutput(child, "/___graphql", "dev server")
     if (chromium) browser = await chromium.launch()
@@ -111,23 +126,69 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
     // a click on a link of the page list)
     for (const replace of [false, true]) {
       const { page, errors } = await open()
+      /** the paths of the documents the page loaded */
+      const documents: string[] = []
+      page.on("request", (request: any) => {
+        if (request.isNavigationRequest()) documents.push(new URL(request.url()).pathname)
+      })
+      await page.goto(url("/"))
       await page.goto(url("/nowhere/"))
       await page.waitForFunction(() => (window as any).__clientEntries === 1)
+      const entries = await page.evaluate(() => history.length)
       await page.evaluate(
         (replace: boolean) => (window as any).___navigate("/new/", { replace }),
         replace,
       )
       await page.waitForURL(url("/new/"))
       await page.waitForSelector("h1:text-is('new')")
-      // a redirect is followed first, as on the site's pages
+      // `replace` takes the place of the 404 page in the history
+      expect([replace, await page.evaluate(() => history.length)]).toEqual([
+        replace,
+        replace ? entries : entries + 1,
+      ])
+      // a redirect is followed first, as on the site's pages: its target is the document loaded
       await page.goto(url("/nowhere/"))
       await page.waitForFunction(() => (window as any).__clientEntries === 1)
+      documents.length = 0
       await page.evaluate(() => (window as any).___navigate("/old"))
       await page.waitForURL(url("/new/"))
       await page.waitForSelector("h1:text-is('new')")
+      expect([replace, documents]).toEqual([replace, ["/new/"]])
       expect([replace, errors()]).toEqual([replace, []])
       await page.close()
     }
+  })
+
+  it.skipIf(!chromium)("shows the page of the URL once data creates it", async () => {
+    // (with a template that pages use already: the site's page components stay the same, so Vite
+    // has nothing to reload. The open page asks the dev server after the data update)
+    const { page, errors } = await open()
+    await page.goto(url("/data/two/"))
+    await page.waitForFunction(() => (window as any).__clientEntries === 1)
+    expect(await page.textContent("h1")).toBe("404: page not found")
+    fs.writeFileSync(path.join(dir, "data/two"), "")
+    expect((await fetch(url("/__refresh"), { method: "POST" })).status).toBe(200)
+    await page.waitForSelector("h1:text-is('data two')", { timeout: 20_000 })
+    expect(page.url()).toBe(url("/data/two/"))
+    // another data update leaves a 404 page whose URL still has no page as it is
+    const other = await open()
+    await other.page.goto(url("/data/three/"))
+    await other.page.waitForFunction(() => (window as any).__clientEntries === 1)
+    await other.page.evaluate(() => ((window as any).__same = true))
+    fs.writeFileSync(path.join(dir, "data/four"), "")
+    expect((await fetch(url("/__refresh"), { method: "POST" })).status).toBe(200)
+    await expect
+      .poll(
+        async () => (await fetch(url("/data/four/"), { headers: { accept: "text/html" } })).status,
+      )
+      .toBe(200)
+    // (time for the page's question and an answer)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await other.page.evaluate(() => (window as any).__same)).toBe(true)
+    expect(await other.page.textContent("h1")).toBe("404: page not found")
+    expect([errors(), other.errors()]).toEqual([[], []])
+    await page.close()
+    await other.page.close()
   })
 
   it.skipIf(!chromium)("shows the page of the URL once its file is added", async () => {

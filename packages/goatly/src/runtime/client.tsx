@@ -350,6 +350,14 @@ export async function startClient() {
   if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
     // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
     // There is no page to render, and no router: navigate() loads the document (navigateImpl).
+    // Data may create a page for the URL (createPages): after an update the dev server is asked,
+    // and the URL is loaded again when it has a document. (Not by a request for the page's data:
+    // "/index" would get the home page's, and a missing one is an error in the console.)
+    const hot = (import.meta as any).hot
+    hot?.on("goatly:data-update", () =>
+      hot.send("goatly:dev-not-found", { pathname: window.location.pathname }),
+    )
+    hot?.on("goatly:dev-found", () => window.location.reload())
     return
   }
 

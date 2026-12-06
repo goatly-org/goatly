@@ -134,15 +134,6 @@ function notFoundPage(rawPath: string): Page | undefined {
 }
 
 /**
- * The 404 page of develop, for a URL without a page in a site without a 404 page. It starts the
- * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
- * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
- * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
- * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
- * document. Vite's client reloads the page when the site's page components change (a page file was
- * added), as it reloads the site's pages.
- */
-/**
  * The URL Vite gets for an HTML document (transformIndexHtml), which it decodes: one whose path
  * has a malformed %-escape ("/100%") throws there. The documents here have no relative URLs, so
  * such a request is transformed as "/".
@@ -156,6 +147,22 @@ function htmlUrl(url: string): string {
   }
 }
 
+/** The browser's question of the development 404 page whether its URL has a document by now */
+const DEV_NOT_FOUND_EVENT = "goatly:dev-not-found"
+/** The answer that it has: the page loads the URL again */
+const DEV_FOUND_EVENT = "goatly:dev-found"
+
+/**
+ * The 404 page of develop, for a URL without a page in a site without a 404 page. It starts the
+ * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
+ * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
+ * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
+ * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
+ * document. The open page is loaded again once the URL has a page: Vite's client reloads it when
+ * the site's page components change (a page file was added), as it reloads the site's pages, and
+ * after a data update the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a
+ * page that createPages created from data).
+ */
 function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
@@ -311,6 +318,12 @@ export async function develop(options: DevelopOptions) {
     HYDRATION_EVENT,
     createHydrationReportListener((text) => reporter.warn(text)),
   )
+  // an open development 404 page (see dev404Html): the same lookup as for the document
+  vite.environments.client.hot.on(DEV_NOT_FOUND_EVENT, (data: any, client: any) => {
+    const pathname: unknown = data?.pathname
+    if (typeof pathname !== "string" || !pathname.startsWith("/")) return
+    if (findPageForPath(pathname) ?? notFoundPage(pathname)) client.send(DEV_FOUND_EVENT, {})
+  })
 
   const clientWarmed = new Set<string>()
   /** Where renderPage puts the head HTML, replaced with the page's CSS after the render. */
