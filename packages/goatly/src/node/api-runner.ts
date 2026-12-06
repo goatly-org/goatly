@@ -210,6 +210,8 @@ function implementingPlugins(api: string, pluginSource?: string): readonly Flatt
  * its own.
  */
 interface PageRun {
+  /** the page's path when the run started: a plugin may assign `page.path` */
+  readonly path: string
   deleted: boolean
 }
 const pageRuns = new Map<string, Set<PageRun>>()
@@ -219,16 +221,23 @@ onAction("DELETE_PAGE", (action) => {
 })
 
 function startPageRun(pagePath: string): PageRun {
-  const run: PageRun = { deleted: false }
+  const run: PageRun = { path: pagePath, deleted: false }
   let runs = pageRuns.get(pagePath)
   if (!runs) pageRuns.set(pagePath, (runs = new Set()))
   runs.add(run)
   return run
 }
 
-function endPageRun(pagePath: string, run: PageRun) {
-  const runs = pageRuns.get(pagePath)
-  if (runs?.delete(run) && runs.size === 0) pageRuns.delete(pagePath)
+function endPageRun(run: PageRun) {
+  const runs = pageRuns.get(run.path)
+  if (runs?.delete(run) && runs.size === 0) pageRuns.delete(run.path)
+}
+
+/** (tests) the onCreatePage runs in progress */
+export function pageRunsInProgress(): number {
+  let count = 0
+  for (const runs of pageRuns.values()) count += runs.size
+  return count
 }
 
 /**
@@ -294,7 +303,7 @@ export async function apiRunnerNode(
       }
     }
   } finally {
-    if (page && pageRun) endPageRun(page.path, pageRun)
+    if (pageRun) endPageRun(pageRun)
   }
   if (args.waitForCascadingActions) await waitForCascade(args.traceId)
   return results

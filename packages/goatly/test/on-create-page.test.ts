@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import { actionsFor, freshState } from "./helpers"
 import { normalizeConfig } from "../src/node/config"
 import { createProd404Plugin } from "../src/node/internal-plugins/data-bridge"
-import { cascadeIdle, waitForCascade } from "../src/node/api-runner"
+import { cascadeIdle, pageRunsInProgress, waitForCascade } from "../src/node/api-runner"
 import { getActionsForApi } from "../src/node/actions"
 import { store } from "../src/node/redux"
 import type { FlattenedPlugin } from "../src/node/types"
@@ -192,6 +192,41 @@ describe("onCreatePage", () => {
     create("/a/")
     await waitForCascade()
     expect(later).toEqual(["/a/", "/b/", "/a/"])
+  })
+
+  it("a plugin that moves the page it gets (assigns page.path) ends the page's run", async () => {
+    // gatsby-plugin-remove-trailing-slashes: the path is changed on the page object the run has
+    const later: string[] = []
+    const mover = {
+      name: "mover",
+      module: {
+        onCreatePage: ({ page, actions }: any) => {
+          if (!page.path.endsWith("/")) return
+          const oldPage = { ...page }
+          page.path = page.path.slice(0, -1)
+          actions.deletePage(oldPage)
+          actions.createPage(page)
+        },
+      },
+    }
+    setup(
+      [
+        mover,
+        { name: "later", module: { onCreatePage: ({ page }: any) => void later.push(page.path) } },
+      ],
+      { trailingSlash: "ignore" },
+    )
+    const before = pageRunsInProgress()
+    for (const round of [1, 2]) {
+      create("/a/")
+      create("/b/")
+      await waitForCascade()
+      expect(cascadeIdle()).toBe(true)
+      // the runs of /a/ and /b/ stopped where they were deleted, and none is left behind
+      expect([round, later]).toEqual([round, ["/a", "/b"]])
+      expect(pageRunsInProgress()).toBe(before)
+      later.length = 0
+    }
   })
 
   it("a page doesn't reach the plugin that created it (pluginSource)", async () => {
