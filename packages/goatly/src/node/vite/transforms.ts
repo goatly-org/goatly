@@ -105,16 +105,52 @@ export function transformHtmlBodyJsx(code: string, id: string, headTagsModule: s
 const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !== undefined && Object.keys(ns).filter((k) => k !== "default" && k !== "__esModule" && k !== "module.exports").length === 0) return ns.default; return ns && ns.__esModule ? ns : (ns && ns.default && typeof ns.default === "object" ? Object.assign({}, ns.default, ns) : ns) }`
 
 /**
+ * What `require(x)` of an ES module returns, given `import * as ns from x`: an object with the
+ * module's exports and `__esModule`, as Rolldown builds it in production builds (`__toCommonJS`)
+ * and webpack in Gatsby. `require("./logo.png").default` is the image's URL there, and
+ * `require("./layout").default` the component. The interop above takes a module with only a default
+ * export for a converted CommonJS module, and returns that export itself.
+ */
+const REQUIRE_ES_MODULE = `function __goatly_es_module(ns) { const m = Object.defineProperty({}, "__esModule", { value: true }); for (const k of Object.getOwnPropertyNames(ns)) if (k !== "__esModule") Object.defineProperty(m, k, { get: () => ns[k], enumerable: true }); return m }`
+
+/**
+ * Whether the dev server serves what `spec` resolves to as an ES module of its own: one of the
+ * site's or its plugins', or what Vite makes of a file that is no JavaScript (an image, `?raw`,
+ * `?url`). Not a CommonJS module it converts, nor a dependency, whose form differs between the
+ * browser (pre-bundled) and server rendering (loaded by Node): those keep the interop above.
+ */
+export type ResolvesToEsModule = (spec: string) => boolean | Promise<boolean>
+
+/** the helper call that turns the namespace of each call's module into what `require` returns */
+async function requireHelpers(
+  calls: { spec: string }[],
+  resolvesToEsModule: ResolvesToEsModule | undefined,
+): Promise<{ helperOf: Map<string, string>; declarations: string }> {
+  const helperOf = new Map<string, string>()
+  for (const { spec } of calls) {
+    if (helperOf.has(spec)) continue
+    const esModule = resolvesToEsModule ? await resolvesToEsModule(spec) : false
+    helperOf.set(spec, esModule ? "__goatly_es_module" : "__goatly_interop")
+  }
+  const esModules = [...helperOf.values()].includes("__goatly_es_module")
+  return {
+    helperOf,
+    declarations: esModules ? `${REQUIRE_INTEROP}\n${REQUIRE_ES_MODULE}` : REQUIRE_INTEROP,
+  }
+}
+
+/**
  * Converts a CommonJS gatsby-browser / gatsby-ssr file (`exports.onRouteUpdate = ...`,
  * `require("./global.css")`) into ESM so Vite can serve it unbundled in development. Export names
  * found statically (`exports.a = `, `module.exports = { a, b }`) also become named exports, so
  * ESM modules can `import { a } from` it, as with bundlers.
  */
-export function transformCommonJsApiFile(
+export async function transformCommonJsApiFile(
   code: string,
   file?: string,
   defines?: Record<string, string>,
-): string | null {
+  resolvesToEsModule?: ResolvesToEsModule,
+): Promise<string | null> {
   const named = file
     ? getStaticExports(file, code).filter(
         (name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "default" && name !== "__esModule",
@@ -122,17 +158,18 @@ export function transformCommonJsApiFile(
     : []
   const calls = findStaticRequires(code, file ?? "module.cjs", "commonjs", defines)
   if (!calls) return null // a syntax error: left to Vite's transform, which reports it
+  const { helperOf, declarations } = await requireHelpers(calls, resolvesToEsModule)
   const imports: string[] = []
   const s = new MagicString(code)
   calls.forEach((call, i) => {
     const local = `__goatly_req_${i}`
     imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
-    imports.push(`const ${local} = __goatly_interop(${local}__ns);`)
+    imports.push(`const ${local} = ${helperOf.get(call.spec)}(${local}__ns);`)
     s.overwrite(call.start, call.end, local)
   })
   // a function body, as Node.js runs CommonJS: top-level `return` works and `this` is `exports`
   return `${imports.join("\n")}
-${REQUIRE_INTEROP}
+${declarations}
 const module = { exports: {} };
 (function (exports, module) {
 ${s.toString()}
@@ -149,13 +186,21 @@ ${named.length ? `export { ${named.map((name, i) => `__goatly_export_${i} as ${n
  * imports, so the module also runs unbundled in development, where `require` is not defined (in
  * the browser and in Vite's SSR module runner). Only calls with a static string are rewritten; the
  * imports are hoisted, so the required modules are evaluated before the module, not at the call.
- * Scopes that bind `require` themselves are left alone.
+ * Scopes that bind `require` themselves are left alone. A call gets what it gets in a production
+ * build: of an ES module (`resolvesToEsModule`) an object with its exports, as `default` the URL
+ * of an image; of a CommonJS module its `module.exports`.
  */
-export function transformRequireInEsm(code: string, id: string, defines?: Record<string, string>) {
+export async function transformRequireInEsm(
+  code: string,
+  id: string,
+  defines?: Record<string, string>,
+  resolvesToEsModule?: ResolvesToEsModule,
+) {
   if (!/\brequire\s*\(/.test(code)) return null
   const file = id.split("?")[0]!
   const calls = findStaticRequires(code, file, "module", defines)
   if (!calls?.length) return null
+  const { helperOf, declarations } = await requireHelpers(calls, resolvesToEsModule)
   const s = new MagicString(code)
   const locals = new Map<string, string>()
   const imports: string[] = []
@@ -165,11 +210,11 @@ export function transformRequireInEsm(code: string, id: string, defines?: Record
       local = `__goatly_esm_req_${locals.size}`
       locals.set(call.spec, local)
       imports.push(`import * as ${local}__ns from ${JSON.stringify(call.spec)};`)
-      imports.push(`const ${local} = __goatly_interop(${local}__ns);`)
+      imports.push(`const ${local} = ${helperOf.get(call.spec)}(${local}__ns);`)
     }
     s.overwrite(call.start, call.end, local)
   }
-  s.prepend(`${imports.join("\n")}\n${REQUIRE_INTEROP}\n`)
+  s.prepend(`${imports.join("\n")}\n${declarations}\n`)
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
 }
 

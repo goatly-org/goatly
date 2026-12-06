@@ -200,6 +200,51 @@ async function cjsExportsOf(
   return exports
 }
 
+/** JavaScript and TypeScript files: an ES or a CommonJS module, by what they contain */
+const SCRIPT_FILE_RE = /\.[cm]?[jt]sx?$/
+/** queries that make Vite serve any file as a module with a default export (a URL, a string) */
+const ASSET_QUERY_RE = /[?&](?:url|raw|inline|no-inline)(?:&|$)/
+/** per source file: whether it is an ES module (not a CommonJS module the dev server converts) */
+const esModuleSourceCache = new Map<string, { mtimeMs: number; esModule: boolean }>()
+
+/**
+ * Whether the dev server serves what `spec` (required by `importer`) resolves to as an ES module of
+ * its own (see `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a
+ * production build. That is a file that is no script (an image or another asset, CSS, what a plugin
+ * compiles to a module) or one with a query such as `?raw`, and an ES module among the source files
+ * (the site's and its plugins'). Not JSON and CommonJS modules, whose `require()` returns the value
+ * itself, nor dependencies: Vite pre-bundles them for the browser and Node loads them for server
+ * rendering, and the interop of `require()` covers both forms.
+ */
+async function resolvesToEsModule(
+  plugin: Rolldown.PluginContext,
+  spec: string,
+  importer: string,
+  isSource: (file: string) => boolean,
+): Promise<boolean> {
+  const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
+  if (!resolved || resolved.external || resolved.id.startsWith("\0")) return false
+  const file = resolved.id.split("?")[0]!
+  if (ASSET_QUERY_RE.test(resolved.id)) return true
+  if (file.endsWith(".json")) return false
+  if (!SCRIPT_FILE_RE.test(file)) return true
+  if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file)) return false
+  if (/\.m[jt]s$/.test(file)) return true
+  if (/\.c[jt]s$/.test(file)) return false
+  try {
+    const { mtimeMs } = fs.statSync(file)
+    let cached = esModuleSourceCache.get(file)
+    if (cached?.mtimeMs !== mtimeMs) {
+      cached = { mtimeMs, esModule: !isCommonJsSource(fs.readFileSync(file, "utf8")) }
+      if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
+      esModuleSourceCache.set(file, cached)
+    }
+    return cached.esModule
+  } catch {
+    return false
+  }
+}
+
 export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
   const program = () => store.getState().program
   const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
@@ -286,7 +331,9 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           !file.includes("/.cache/vite/") &&
           isCommonJsSource(code)
         ) {
-          const converted = transformCommonJsApiFile(code, file, defines)
+          const converted = await transformCommonJsApiFile(code, file, defines, (spec) =>
+            resolvesToEsModule(this, spec, id, isUserFile),
+          )
           if (converted != null) {
             code = converted
             result = { code }
@@ -299,7 +346,9 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         ) {
           // ES modules of the site that also call `require()` (webpack accepted that); not
           // dependencies, whose `require()` calls are often optional and guarded
-          const r = transformRequireInEsm(code, id, defines)
+          const r = await transformRequireInEsm(code, id, defines, (spec) =>
+            resolvesToEsModule(this, spec, id, isUserFile),
+          )
           if (r) {
             code = r.code
             result = r
