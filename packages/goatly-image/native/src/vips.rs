@@ -37,6 +37,16 @@ static ERRORS: Mutex<()> = Mutex::new(());
 pub fn init() -> VResult<&'static VipsApp> {
   APP
     .get_or_init(|| {
+      // libvips loads its modules (AVIF and HEIF, JPEG XL, PDF… in Debian's and Homebrew's
+      // builds) from the libdir it works out when it starts, from the environment variable
+      // VIPSHOME first. Another libvips sets VIPSHOME when it starts: sharp's to its build prefix
+      // (/target), so in a process that had loaded sharp (a plugin such as
+      // gatsby-plugin-manifest, or a parent process) this libvips would find no modules and
+      // could not write AVIF. It keeps the first libdir it works out: work it out first, from a
+      // variable of this addon (GOATLY_IMAGE_VIPSHOME, unset: libvips' own location).
+      unsafe {
+        bindings::vips_guess_libdir(c"goatly-image".as_ptr(), c"GOATLY_IMAGE_VIPSHOME".as_ptr());
+      }
       let app = VipsApp::new("goatly-image", false)
         .map_err(|e| format!("Could not start libvips: {e:?}"))?;
       // jobs run side by side on our own threads (see lib.rs), each image's pipeline on one

@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { hasNative, loadNative, type NativeBinding } from "../src/node/native"
 
@@ -71,6 +73,17 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
     const info = native.info()
     expect(info.vips).toMatch(/^8\.\d+/)
     expect(info.formats).toEqual(expect.arrayContaining(["jpg", "png", "webp"]))
+  })
+
+  it("finds the libvips modules (e.g. AVIF) when another libvips set VIPSHOME", () => {
+    // (sharp's libvips sets VIPSHOME to its build prefix when it starts)
+    const script = `import("${pathToFileURL(path.resolve(import.meta.dirname, "../dist/node/native.js")).href}").then((m) => console.log(JSON.stringify(m.loadNative().info().formats)))`
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      env: { ...process.env, VIPSHOME: "/target" },
+      encoding: "utf8",
+    })
+    expect(result.stderr).toBe("")
+    expect(JSON.parse(result.stdout)).toEqual(native.info().formats)
   })
 
   it("reads the size, format and dominant color", async () => {
