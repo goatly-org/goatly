@@ -101,6 +101,39 @@ describe("goatly Vite plugin (develop): the modules that require a source file",
     expect(invalidated).toEqual([])
   })
 
+  it("rewrites the calls for a changed file whatever it contains when the change is reported", async () => {
+    const { invalidated, write, transform, hotUpdate } = develop()
+    write("a.js", `export const viaRequire = () => require("./h.js")\n`)
+    write("h.js", esModule)
+    expect(await transform("a.js")).toContain("__goatly_es_module(")
+    // two saves, of which the file watcher reports the first: that one keeps the file's form
+    write("h.js", `${esModule}// edited\n`)
+    await hotUpdate("h.js", async () => "")
+    expect(invalidated).toEqual(["a.js"])
+    write("h.js", commonJs)
+    expect(await transform("a.js")).toContain("__goatly_interop(")
+  })
+
+  it("rewrites the calls once more for a required file that a save emptied first", async () => {
+    const { invalidated, write, transform, hotUpdate } = develop()
+    write("a.js", `export const viaRequire = () => require("./h.js")\n`)
+    write("h.js", commonJs)
+    expect(await transform("a.js")).toContain("__goatly_interop(")
+    // the file watcher reports the save while the file is empty
+    write("h.js", "")
+    let written!: () => void
+    const read = () => new Promise<string>((resolve) => (written = () => resolve(commonJs)))
+    const handled = hotUpdate("h.js", read)
+    expect(invalidated).toEqual(["a.js"])
+    // a request in the meantime: the call is rewritten for an empty file, which is an ES module
+    expect(await transform("a.js")).toContain("__goatly_es_module(")
+    write("h.js", commonJs)
+    written()
+    await handled
+    expect(invalidated).toEqual(["a.js", "a.js"])
+    expect(await transform("a.js")).toContain("__goatly_interop(")
+  })
+
   it("waits for the content of an empty file only when a module requires it", async () => {
     const { write, transform, hotUpdate } = develop()
     const read = vi.fn(async () => "")
