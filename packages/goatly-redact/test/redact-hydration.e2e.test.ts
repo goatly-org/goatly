@@ -122,9 +122,25 @@ export default function HydrationStructure() {
   )
 }
 `,
-  // Redact counts useId ids in render order: a hook call only in the browser shifts later ids
+  // useId calls only in the browser (motion's `layout`: MeasureLayout → usePresence → useId)
+  // do not move later ids: they follow the tree, like React's (see src/redact-patches/use-id.ts)
+  "src/components/lazy-id.tsx": `
+import { useId } from "react"
+
+export default function LazyId() {
+  const id = useId()
+  return (
+    <p>
+      <label id="lazy-label" htmlFor={id}>Lazy</label>
+      <input id={id} />
+    </p>
+  )
+}
+`,
   "src/pages/hydration-id.tsx": `
-import { useEffect, useId, useState } from "react"
+import { lazy, Suspense, useEffect, useId, useState } from "react"
+
+const LazyId = lazy(() => import("../components/lazy-id"))
 
 const server = typeof window === "undefined"
 
@@ -132,6 +148,55 @@ function BrowserOnlyId() {
   if (!server) useId()
   return null
 }
+
+function MeasureLayout() {
+  useId()
+  useId()
+  return null
+}
+
+function Layout({ children }: { children: any }) {
+  return (
+    <>
+      {children}
+      {!server && <MeasureLayout />}
+    </>
+  )
+}
+
+function Field({ name }: { name: string }) {
+  const id = useId()
+  const [found, setFound] = useState("?")
+  useEffect(() => setFound(document.getElementById(id) ? "found" : "missing"), [id])
+  return (
+    <p>
+      <label id={name + "-label"} htmlFor={id}>Name</label>
+      <input id={id} />
+      <span id={name + "-found"}>{found}</span>
+    </p>
+  )
+}
+
+export default function HydrationId() {
+  return (
+    <main>
+      <BrowserOnlyId />
+      <Layout><Field name="first" /></Layout>
+      <Suspense fallback={null}>
+        <BrowserOnlyId />
+        <LazyId />
+      </Suspense>
+      <Field name="second" />
+      ${remember(["first-label", "second-label", "lazy-label"])}
+    </main>
+  )
+}
+`,
+  // a tree that differs (an array only in the browser): the id differs, and the DOM is re-created
+  "src/pages/hydration-id-tree.tsx": `
+import { useEffect, useId, useState } from "react"
+
+const server = typeof window === "undefined"
 
 function Field() {
   const id = useId()
@@ -146,13 +211,8 @@ function Field() {
   )
 }
 
-export default function HydrationId() {
-  return (
-    <main>
-      <BrowserOnlyId />
-      <Field />
-    </main>
-  )
+export default function HydrationIdTree() {
+  return <main>{server ? <Field /> : [<Field key="f" />]}</main>
 }
 `,
 }
@@ -234,7 +294,17 @@ describe("the hydration patch", () => {
     const hasId = new Function(`${definition}\nreturn goatlyHasHydrationId`)() as (
       v: unknown,
     ) => boolean
-    for (const value of [":R0", ":R0-label", "field-:R3", ":R1a :R2", ":Rz"])
+    for (const value of [
+      ":R0",
+      ":R0-label",
+      "field-:R3",
+      ":R1a :R2",
+      ":Rz",
+      "_R_0_",
+      "_R_5b_-label",
+      "field-_R_2H1_",
+      "_R_1_ _R_2_",
+    ])
       expect(hasId(value), value).toBe(true)
     for (const value of [
       "mailto:Robin@example.com",
@@ -242,6 +312,8 @@ describe("the hydration patch", () => {
       "Time:Remaining",
       ":r0",
       "R0",
+      "_r_0_",
+      "_R__",
       7,
       null,
     ])
@@ -322,8 +394,37 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
       await page.close()
     })
 
-    it("re-creates the DOM when useId ids differ (Redact counts them in render order)", async () => {
+    it("keeps the server's DOM when the browser calls useId more often (ids follow the tree, like React)", async () => {
+      const html = read("hydration-id/index.html")
       const { page, errors } = await load("/hydration-id/")
+      await expect.poll(() => page.textContent("#first-found")).toBe("found")
+      await expect.poll(() => page.textContent("#second-found")).toBe("found")
+      // (the lazy component suspends on the server: its boundary is rendered later)
+      await page.waitForFunction(() => document.getElementById("lazy-label")?.getAttribute("for"))
+      const s = await page.evaluate(() =>
+        ["first", "second", "lazy"].map((name) => {
+          const label = document.getElementById(name + "-label")!
+          return {
+            kept: label === (window as any).__server[name + "-label"],
+            for: label.getAttribute("for"),
+            input: label.nextElementSibling!.id,
+          }
+        }),
+      )
+      for (const field of s) {
+        expect(field.kept).toBe(true)
+        expect(field.for).toMatch(/^_R_[0-9a-v]+_$/)
+        expect(field.input).toBe(field.for)
+        expect(html).toContain(`for="${field.for}"`)
+      }
+      expect(new Set(s.map((field: { for: string | null }) => field.for)).size).toBe(3)
+      expect(await page.evaluate(() => !!(window as any).__ssrNode?.isConnected)).toBe(true)
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
+    it("re-creates the DOM when useId ids differ (another tree in the browser)", async () => {
+      const { page, errors } = await load("/hydration-id-tree/")
       // keeping the server's ids would leave the client's id pointing to nothing
       await expect.poll(() => page.textContent("#found")).toBe("found")
       const ids = await page.evaluate(() => [
@@ -331,6 +432,7 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
         document.querySelector("#label + input")!.id,
       ])
       expect(ids[0]).toBe(ids[1])
+      expect(read("hydration-id-tree/index.html")).not.toContain(`for="${ids[0]}"`)
       expect(errors).toEqual([])
       await page.close()
     })
