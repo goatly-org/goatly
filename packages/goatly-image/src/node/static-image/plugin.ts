@@ -12,13 +12,20 @@ import { findStaticImages, IMAGE_MODULES, type FoundImage } from "./evaluate"
 type ParseSync = (filename: string, code: string, options?: ParserOptions) => ParseResult
 let parseSync: ParseSync | undefined
 
-/** oxc's parser as compiled into the rolldown that Vite runs (as goatly does) */
+/**
+ * oxc's parser as compiled into the rolldown that Vite runs (as goatly does): goatly's Vite, found
+ * from goatly (`gatsby`, a peer dependency), as this package doesn't depend on Vite itself (a strict
+ * install such as pnpm's would not let it find one)
+ */
 function parse(file: string, code: string): ParseResult {
-  parseSync ??= (
-    createRequire(createRequire(import.meta.url).resolve(`vite/package.json`))(
-      `rolldown/utils`,
-    ) as { parseSync: ParseSync }
-  ).parseSync
+  parseSync ??= (() => {
+    const goatly = createRequire(createRequire(import.meta.url).resolve(`gatsby/package.json`))
+    return (
+      createRequire(goatly.resolve(`vite/package.json`))(`rolldown/utils`) as {
+        parseSync: ParseSync
+      }
+    ).parseSync
+  })()
   const ext = path.extname(file).toLowerCase()
   const lang =
     ext === `.tsx` ? `tsx` : ext === `.ts` || ext === `.mts` || ext === `.cts` ? `ts` : `jsx`
