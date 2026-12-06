@@ -45,7 +45,7 @@ export const createPages = ({ actions }) => {
   for (let k = 0; k < 128 * (Number(process.env.GARBAGE_MB) || 0); k++)
     garbage.push(new Array(1024).fill(k))
   garbage = undefined
-  for (let i = 1; i <= ${PAGES}; i++)
+  for (let i = 1; i <= (Number(process.env.PAGES) || ${PAGES}); i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
 }
 `,
@@ -252,12 +252,58 @@ describe("render workers of a build whose main thread ran the page queries", () 
 
   it("fit once the main thread gave back what it held for nothing", () => {
     // (2.1 GB, of which sourcing left 0.8 GB as garbage in the main thread: no worker fits beside
-    // it. Bun has collected that by then: all three fit at once)
+    // it. Where the runtime has given that back by then, all three fit at once, without a release)
     const r = build(dir, { ...env, GOATLY_TEST_MEMORY: "2100" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/releasing its caches and garbage|render workers: 3,/)
     // (where it was measured: elsewhere the system may not count the memory as free at once)
     if (process.platform === "linux") expect(r.out).toMatch(/render workers: [23],/)
     expectAllPages(dir)
+  })
+})
+
+describe("a build on 2 CPUs: both query workers, or the main thread", () => {
+  const dir = createSite()
+  const file = path.join(dir, ".cache", "worker-need.json")
+  /** a build of 8,200 pages (from 8,000 it wants two workers) in 3 GB, after one that saved this */
+  const buildAfter = (saved: object) => {
+    fs.rmSync(path.join(dir, ".cache"), { recursive: true, force: true })
+    fs.rmSync(path.join(dir, "public"), { recursive: true, force: true })
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(saved))
+    return build(
+      dir,
+      {
+        GOATLY_CPU_COUNT: "2",
+        GOATLY_RENDER_WORKERS: "",
+        GOATLY_MEMORY_RESERVE_MB: "",
+        GOATLY_TEST_MEMORY: "0:3000",
+        PAGES: "8200",
+        QUERY_MS: "0",
+      },
+      { clean: false },
+    )
+  }
+
+  it("starts both when no worker told a need: their heaps with the caches in them don't decide", () => {
+    // (heaps of 1.5 GB: two seats of that size don't fit, and a build that starts none of them
+    // would save nothing else for the next one)
+    const r = buildAfter({ version: 2, needMb: 1500 })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/query workers follow the free memory: 2 of at most 2 to start/)
+    expect(r.out).not.toMatch(/running the page queries in the main thread/)
+    expect(fs.existsSync(path.join(dir, "public", "p8200", "index.html"))).toBe(true)
+  })
+
+  it("stays in the main thread when a worker told that it needs as much", () => {
+    const saved = { version: 2, needMb: 1500, toldMb: 1400 }
+    const r = buildAfter(saved)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(
+      /not enough memory for 2 query workers – running the page queries in the main thread/,
+    )
+    expect(r.out).not.toMatch(/query workers follow the free memory/)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(saved)
+    expect(fs.existsSync(path.join(dir, "public", "p8200", "index.html"))).toBe(true)
   })
 })

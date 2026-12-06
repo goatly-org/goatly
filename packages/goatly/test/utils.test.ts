@@ -471,6 +471,28 @@ describe("planQueryWorkers", () => {
     expect(copied.perWorkerMb).toBe(copy.perWorkerMb)
   })
 
+  it("plans the heaps for the workers that start, when more start than fit here", () => {
+    const inputs = {
+      ...machine,
+      runtime: "node" as const,
+      wanted: 2,
+      heapUsedMb: 100,
+      sharedDatastore: true,
+      learnedNeedMb: 1500,
+      availableMb: 3900,
+      pages: 9000,
+    }
+    // 1.5 GB each: one fits beside the main thread's reserve – (3900 − 1024) / (it + the main thread)
+    const one = planQueryWorkers(inputs)
+    expect([one.count, one.heap.budgetMb, one.heap.youngMb]).toEqual([1, 1438, 96])
+    // both start all the same (2 CPUs: decided when more was free): a share among three
+    const both = planQueryWorkers({ ...inputs, starting: 2 })
+    expect([both.count, both.heap.budgetMb, both.heap.youngMb]).toEqual([1, 958, undefined])
+    // (never for fewer than fit: more start when memory frees up)
+    const plenty = { ...inputs, availableMb: 9000 }
+    expect(planQueryWorkers({ ...plenty, starting: 1 })).toEqual(planQueryWorkers(plenty))
+  })
+
   it("takes the worker heap limit from GOATLY_WORKER_HEAP_MB", () => {
     const plan = planQueryWorkers({
       ...machine,

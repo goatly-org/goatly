@@ -289,10 +289,28 @@ const MAX_LEARNED_NEED_MB = 4096
 /**
  * the version of the file: with 2, `needMb` is what a worker's heap had to hold – the most of what
  * the workers told or, for those that never had to drop their caches, of their live heaps – and
- * `toldMb` the most of what they told (left out: none did). A file without a version holds a
- * budget: 1.25 × a live heap, which no worker told
+ * `toldMb` the most of what they told (left out: none did, in no build – see writeWorkerNeed). A
+ * file without a version holds a budget: 1.25 × a live heap, which no worker told
  */
 const WORKER_NEED_VERSION = 2
+
+/** what the file holds (MB; `toldMb` 0: no worker told) – undefined without a valid one */
+function readNeedFile(cacheDir: string): { needMb: number; toldMb: number } | undefined {
+  try {
+    const { version, needMb, toldMb } = JSON.parse(
+      fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"),
+    )
+    if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
+    if (version !== undefined && version !== WORKER_NEED_VERSION) return undefined
+    return {
+      // (rounded down: 1.25 × the result is no more than the budget it was)
+      needMb: version === undefined ? Math.floor(needMb / 1.25) : Math.round(needMb),
+      toldMb: typeof toldMb === "number" && Number.isFinite(toldMb) && toldMb > 0 ? toldMb : 0,
+    }
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * What the heap of the site's query workers had to hold in the last build (MB, see the governor's
@@ -306,36 +324,31 @@ const WORKER_NEED_VERSION = 2
  * the same bound every time.
  */
 export function readWorkerNeed(cacheDir: string, allOrNone = false): number | undefined {
-  try {
-    const { version, needMb, toldMb } = JSON.parse(
-      fs.readFileSync(path.join(cacheDir, WORKER_NEED_FILE), "utf8"),
-    )
-    if (typeof needMb !== "number" || !Number.isFinite(needMb) || needMb <= 0) return undefined
-    if (version !== undefined && version !== WORKER_NEED_VERSION) return undefined
-    // (rounded down: 1.25 × the result is no more than the budget it was)
-    let need = version === undefined ? Math.floor(needMb / 1.25) : Math.round(needMb)
-    if (allOrNone) {
-      const told = typeof toldMb === "number" && toldMb > 0 ? toldMb : 0
-      need = Math.min(need, Math.max(Math.round(told), DEFAULT_WORKER_NEED_MB))
-    }
-    return Math.min(MAX_LEARNED_NEED_MB, Math.max(1, need))
-  } catch {
-    return undefined
-  }
+  const saved = readNeedFile(cacheDir)
+  if (!saved) return undefined
+  const need = allOrNone
+    ? Math.min(saved.needMb, Math.max(Math.round(saved.toldMb), DEFAULT_WORKER_NEED_MB))
+    : saved.needMb
+  return Math.min(MAX_LEARNED_NEED_MB, Math.max(1, need))
 }
 
 /**
  * keeps what the site's query workers needed for the next build (see readWorkerNeed): the most of
- * all (`needMb`), and of what they told (`toldMb`, when a worker did)
+ * all (`needMb`), and of what they told (`toldMb`). When none told in this build, what workers
+ * told in an earlier one stays: a measurement, which heaps with their caches in them (workers that
+ * had memory to spare) don't replace – unless these heaps held less. Else the next build that
+ * starts all workers or none would start them by a first build's assumption again, although
+ * workers told it more.
  */
 export function writeWorkerNeed(cacheDir: string, needMb: number, toldMb?: number) {
+  const told = Math.round(toldMb ?? Math.min(needMb, readNeedFile(cacheDir)?.toldMb ?? 0))
   try {
     writeFileIfChanged(
       path.join(cacheDir, WORKER_NEED_FILE),
       JSON.stringify({
         version: WORKER_NEED_VERSION,
         needMb: Math.round(needMb),
-        ...(toldMb ? { toldMb: Math.round(toldMb) } : {}),
+        ...(told > 0 ? { toldMb: told } : {}),
       }) + "\n",
       { atomic: true },
     )
@@ -346,8 +359,9 @@ export function writeWorkerNeed(cacheDir: string, needMb: number, toldMb?: numbe
  * The adaptive pool of a build (see AdaptivePool): `maxWorkers` is the most query workers, the
  * heap limits planned for a run of the workers stay their hard limits (budgets are kept below
  * them).
- * `planHeap`: the workers' heaps for the memory (MB) that is free when a run of them starts – else
- * the plan's, made when the build planned (the main thread's garbage counted as memory in use).
+ * `planHeap`: the heaps of the `starting` workers of a run, for the memory (MB) that is free when
+ * they start and the `pages` whose queries the run runs (the build's, when not given) – else the
+ * plan's, made when the build planned (the main thread's garbage counted as memory in use).
  * GOATLY_MEMORY_RESERVE_MB: the memory always left free; internal (tests):
  * GOATLY_GOVERNOR_TIME_SCALE, GOATLY_GOVERNOR_TRACE=<file>, GOATLY_TEST_MEMORY.
  * `cacheDir`: where what the workers needed is kept for the next build's plan (on close).
@@ -357,7 +371,7 @@ export function createAdaptivePool(
   plan: QueryWorkerPlan,
   env: NodeJS.ProcessEnv = process.env,
   cacheDir?: string,
-  planHeap: (availableMb: number) => WorkerHeap = () => plan.heap,
+  planHeap: (availableMb: number, starting: number, pages?: number) => WorkerHeap = () => plan.heap,
 ) {
   const sampler = createMemorySampler({ env })
   const reserve = Number(env.GOATLY_MEMORY_RESERVE_MB)
@@ -381,18 +395,19 @@ export function createAdaptivePool(
   const sample = (progress: { queried: number }) => sampler.sample(progress)
   /**
    * How many workers a run starts with – those whose seats fit into the memory that is free now,
-   * `atLeast` or more –, with which heaps, and how to say so. At least one: with little memory a
-   * worker that renders as it goes, on a small budget, needs less than the main thread, which holds
-   * every result until it renders – and more workers can start once memory frees up; when even
-   * that one has to stop, the main thread builds the rest a render batch at a time
+   * `atLeast` or more –, with which heaps (`pages`: see planHeap), and how to say so. At least
+   * one: with little memory a worker that renders as it goes, on a small budget, needs less than
+   * the main thread, which holds every result until it renders – and more workers can start once
+   * memory frees up; when even that one has to stop, the main thread builds the rest a render
+   * batch at a time
    */
-  const startPlan = (atLeast = 1) => {
+  const startPlan = (atLeast = 1, pages?: number) => {
     const now = sample({ queried: 0 })
     const count = Math.max(atLeast, 1, Math.min(maxWorkers, governor.initialCount(now)))
     return {
       count,
-      // (planned like their number: by the memory that is free now)
-      heap: planHeap(Math.max(0, Math.floor(now.availMb))),
+      // (planned like their number, and for it: by the memory that is free now)
+      heap: planHeap(Math.max(0, Math.floor(now.availMb)), count, pages),
       text: `query workers follow the free memory: ${count} of at most ${maxWorkers} to start (${formatMb(now.availMb)} free of ${formatMb(now.limitMb)}, this build uses ${formatMb(now.ownMb)})${count < maxWorkers ? " – more start when memory frees up" : ""}`,
     }
   }

@@ -71,9 +71,38 @@ describe("what the site's query workers needed (worker-need.json)", () => {
       toldMb: 600,
     })
     expect(readWorkerNeed(dir)).toBe(1500)
-    // (no worker told: left out)
-    writeWorkerNeed(dir, 1500)
-    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: 2, needMb: 1500 })
+    // a build whose workers had memory to spare and told nothing: what was told stays – their
+    // heaps with the caches in them are no measurement to replace it
+    writeWorkerNeed(dir, 1700)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+      version: 2,
+      needMb: 1700,
+      toldMb: 600,
+    })
+    // … unless these heaps held less
+    writeWorkerNeed(dir, 450.3)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+      version: 2,
+      needMb: 450,
+      toldMb: 450,
+    })
+    // told again: that
+    writeWorkerNeed(dir, 900, 800)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+      version: 2,
+      needMb: 900,
+      toldMb: 800,
+    })
+    // (nothing told in any build: left out – also after a file that tells nothing valid)
+    for (const earlier of [
+      { needMb: 1875 },
+      { version: 3, needMb: 9, toldMb: 9 },
+      { version: 2 },
+    ]) {
+      fs.writeFileSync(file, JSON.stringify(earlier))
+      writeWorkerNeed(dir, 1500)
+      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: 2, needMb: 1500 })
+    }
   })
 
   it("all workers or none: a need no worker told counts for no more than a first build's", () => {
@@ -92,7 +121,9 @@ describe("what the site's query workers needed (worker-need.json)", () => {
     expect(read({ version: 2, needMb: 1500, toldMb: 600 })).toEqual([1500, 600])
     expect(read({ version: 2, needMb: 1500, toldMb: 60 })).toEqual([1500, 512])
     expect(read({ version: 2, needMb: 99999, toldMb: 99999 })).toEqual([4096, 4096])
-    expect(read({ version: 2, needMb: 1500, toldMb: "big" })).toEqual([1500, 512])
+    // (not a number: no worker told)
+    expect(read({ version: 2, needMb: 1500, toldMb: "600" })).toEqual([1500, 512])
+    expect(read({ version: 2, needMb: 1500, toldMb: null })).toEqual([1500, 512])
     // (the file of an earlier version: a budget by a live heap)
     expect(read({ needMb: 1875 })).toEqual([1500, 512])
   })
@@ -126,8 +157,16 @@ describe("the adaptive pool of a build", () => {
     expect(plan.heap.budgetMb).toBe(894)
     // (7.5 GB, less what this process uses: a share between 1 and 2 GB)
     const env = { GOATLY_TEST_MEMORY: "7500" }
-    const pool = createAdaptivePool(3, plan, env, undefined, (availableMb) => {
-      return planQueryWorkers({ ...inputs, wanted: 3, availableMb }).heap
+    const asked: [starting: number, pages: number | undefined][] = []
+    const pool = createAdaptivePool(3, plan, env, undefined, (availableMb, starting, pages) => {
+      asked.push([starting, pages])
+      return planQueryWorkers({
+        ...inputs,
+        wanted: 3,
+        availableMb,
+        starting,
+        pages: pages ?? inputs.pages,
+      }).heap
     })
     try {
       const start = pool.startPlan()
@@ -135,6 +174,13 @@ describe("the adaptive pool of a build", () => {
       expect(start.heap.youngMb).toBe(96)
       expect(start.heap.limitMb).toBe(2096)
       expect(start.heap.budgetMb).toBeGreaterThan(1024)
+      // a second run, of 3,000 pages: 1,000 for each worker – V8's young generation
+      expect(pool.startPlan(1, 3000).heap.youngMb).toBeUndefined()
+      // (for the workers that start, and the pages of the run)
+      expect(asked.slice(-2)).toEqual([
+        [3, undefined],
+        [3, 3000],
+      ])
     } finally {
       pool.close()
     }
@@ -150,9 +196,8 @@ describe("the adaptive pool of a build", () => {
   it("both workers or none: kept from starting by what workers told, not by their heaps", () => {
     const dir = tmp()
     const file = path.join(dir, WORKER_NEED_FILE)
-    const env = { GOATLY_TEST_MEMORY: "0:4096" }
-    /** the pool of a build on 2 CPUs, with the need the last build saved */
-    const pool = () =>
+    /** the pool of a build on 2 CPUs in `memoryMb`, with the need the last build saved */
+    const pool = (memoryMb = 4096) =>
       createAdaptivePool(
         2,
         planQueryWorkers({
@@ -160,9 +205,9 @@ describe("the adaptive pool of a build", () => {
           wanted: 2,
           heapUsedMb: 100,
           learnedNeedMb: readWorkerNeed(dir, true),
-          availableMb: 4096,
+          availableMb: memoryMb,
         }),
-        env,
+        { GOATLY_TEST_MEMORY: `0:${memoryMb}` },
         dir,
       )
     const worker = (id: number, needMb?: number): WorkerView => ({
@@ -217,5 +262,20 @@ describe("the adaptive pool of a build", () => {
       needMb: 1500,
       toldMb: 1400,
     })
+    // with twice the memory both start, and with room for their caches they tell nothing: what
+    // a worker told stays beside their heaps
+    const roomy = pool(8192)
+    expect(roomy.initialCount).toBe(2)
+    run(roomy, [worker(0), worker(1)])
+    roomy.close()
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+      version: 2,
+      needMb: 1500,
+      toldMb: 1400,
+    })
+    // … so back in 4 GB the main thread builds: not both workers again, as a first build would
+    const back = pool()
+    expect(back.initialCount).toBe(1)
+    back.close()
   })
 })

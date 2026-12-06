@@ -504,9 +504,10 @@ async function runBuild(
   const workerPlan = planQueryWorkers(planInputs)
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
   // follow the free memory during the run – `workerCount` is the most. The heaps of its workers
-  // are planned like their number, when a run of them starts: this plan counts the garbage of
-  // sourcing as memory in use (it is collected by then), and not what the bundler's process and
-  // persisting the nodes take until then
+  // are planned like their number, when a run of them starts – for the workers that start, and the
+  // pages of that run: this plan counts the garbage of sourcing as memory in use (it is collected
+  // by then; both workers or none: already for this plan, see above), and not what the bundler's
+  // process and persisting the nodes take until then
   const adaptive =
     wantParallel && workerCount > 1 && fixedWorkers === undefined
       ? createAdaptivePool(
@@ -514,7 +515,8 @@ async function runBuild(
           workerPlan,
           process.env,
           program.cacheDir,
-          (availableMb) => planQueryWorkers({ ...planInputs, availableMb }).heap,
+          (availableMb, starting, pages = dirty.length) =>
+            planQueryWorkers({ ...planInputs, pages, availableMb, starting }).heap,
         )
       : undefined
   if (adaptive) workerPlan.count = adaptive.initialCount
@@ -670,13 +672,20 @@ async function runBuild(
           previous: previous?.pages[page.path],
         })
       let startedWorkers = 0
-      /** builds the items in query workers (`withSitePages`: their nodes include SitePage nodes) */
-      const runWorkers = async (work: WorkItem[], withSitePages: boolean) => {
+      /**
+       * builds the items in query workers (`withSitePages`: their nodes include SitePage nodes;
+       * `queries`: the pages among them whose queries the workers run)
+       */
+      const runWorkers = async (work: WorkItem[], withSitePages: boolean, queries: number) => {
         // (as many as fit into the memory that is free now – the main thread's garbage is
         // collected –, at least one; 2 CPUs: both, as the build decided, on its first run)
-        const planned = adaptive?.startPlan(allOrNone && !startedWorkers ? workerPlan.count : 1)
+        const planned = adaptive?.startPlan(
+          allOrNone && !startedWorkers ? workerPlan.count : 1,
+          queries,
+        )
         const count = planned?.count ?? workerPlan.count
-        // (… and their heaps by the same memory; a fixed pool keeps the plan of the build's start)
+        // (… and their heaps by the same memory, for these workers and the pages of this run; a
+        // fixed pool keeps the plan of the build's start)
         const heap = planned?.heap ?? workerPlan.heap
         if (planned) {
           reporter.verbose(`query workers: ${count}, ${heapText(heap)}`)
@@ -722,7 +731,7 @@ async function runBuild(
         }
         return result
       }
-      let res = await runWorkers(items, sitePageNodes)
+      let res = await runWorkers(items, sitePageNodes, dirty.length)
       // SitePage nodes read in a worker: created now (and up front by the next build)
       if (res.sitePagesRead || res.deferred.length)
         readSitePageNodes("a page query in a query worker")
@@ -739,7 +748,7 @@ async function runBuild(
         await commitCacheRun(() => ds.persist!())
         // (… and these workers start with the main thread's garbage collected, too)
         collectGarbage()
-        res = mergeRunResults(res, await runWorkers(res.deferred, true))
+        res = mergeRunResults(res, await runWorkers(res.deferred, true, rebuilt))
       }
       adaptive?.close()
       setup = await setupPromise
@@ -929,8 +938,9 @@ async function runBuild(
       // render workers: at most one per batch, as many as fit into memory (pages query workers
       // left – none could start any more – are rendered here, in the main thread). When more
       // would fit without what this thread still holds of sourcing and of its queries, it gives
-      // that back first, as before query workers start: the caches rendering doesn't read (slim
-      // nodes, decoded nodes, plugin cache values – read again if needed) and its garbage
+      // that back first, as a query worker over its budget does: the caches rendering doesn't
+      // read (the query engine's – slim nodes, views, indexes, results –, decoded nodes, plugin
+      // cache values: built or read again if needed) and its garbage
       const renderWorkers = fixedWorkers ?? workersFor(outdated.length)
       const renderPlan =
         outdated.length < IN_PROCESS_THRESHOLD || renderWorkers === 1 || parallel
@@ -945,7 +955,7 @@ async function runBuild(
                 reporter.verbose(
                   "render workers: more fit without what the main thread holds – releasing its caches and garbage",
                 )
-                clearSlimNodes()
+                clearQueryEngineCaches()
                 ds.trimCache?.()
                 releaseCaches()
                 collectGarbage()
