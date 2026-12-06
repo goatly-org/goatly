@@ -140,8 +140,8 @@ On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the wh
 system when the image is done: glibc would raise the mmap threshold to the largest mapped block
 freed so far (up to 32 MiB), and the trim threshold to twice that, and keep freed image memory in
 the heaps of the threads that processed them. In the benchmarks, peak memory was 39–53% lower that
-way in a cold build, in develop and in image processing alone, with CPU time within the spread of
-the runs (2% more in one session that interleaved runs with and without them)
+way in a cold build, in develop and in image processing alone, for 2–5% more CPU time in image
+processing alone (and 2% less in a cold build, in runs hours apart)
 ([BENCHMARKS.md](BENCHMARKS.md#where-the-difference-comes-from)).
 `GOATLY_IMAGE_MMAP_THRESHOLD` sets another size in bytes (`0`: glibc's own thresholds). When
 glibc's own settings fix the thresholds (`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`,
@@ -184,20 +184,21 @@ camera-sized photos and 4 small ones, a gallery's queries, a 4-core Linux VM wit
 libvips), in [BENCHMARKS.md](BENCHMARKS.md):
 
 - **Builds**: 1.3× faster with AVIF: Ubuntu 24.04's AVIF encoder (libheif 1.17, aom 3.8) takes
-  28% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings. Its files are 11%
+  28–32% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings. Its files are 11%
   smaller in all (larger at 150 px), with a slightly lower PSNR and SSIM: the two don't do the same
   work, and which is faster at equal quality wasn't measured. Without AVIF, gatsby-plugin-sharp
   builds 1.17× faster: the addon's build takes about as much CPU time (3% more), but its jobs with
-  several outputs keep fewer cores busy (3.1 against 3.6).
-- **develop**: an image's first request (six at a time) is answered 2.3× faster (1.17× without
+  several outputs keep fewer cores busy (3.1 against 3.5).
+- **develop**: an image's first request (six at a time) is answered 2.3× faster (1.18× without
   AVIF). In image processing alone with a job per output, as develop runs them, most of the lead
   without AVIF is gatsby-plugin-sharp's job queue, which runs one job fewer than the physical
   cores: with one more job at a time, it is faster than the addon for JPEG and WebP. For AVIF, the
   queue and the encoder both count. develop itself wasn't measured with a longer queue.
-- **Memory**: 20–52% less at the peak. On Node with AVIF (the one setup measured both ways), most
-  of that is malloc's thresholds (see [Plugin options](#plugin-options)), which
-  gatsby-plugin-sharp can get from environment variables: with the same thresholds, 13–16% less
-  in a cold build and in develop, 36% more in image processing alone.
+- **Memory**: 20–52% less at the peak. In a cold build and in develop on Node with AVIF (the one
+  setup measured both ways), most of that is malloc's thresholds (see
+  [Plugin options](#plugin-options)), which gatsby-plugin-sharp can get from environment variables:
+  with the same thresholds, the addon uses 13–16% less there, and 36% more in image processing
+  alone.
 
 The numbers depend on the libraries that the system's libvips uses (sharp bundles newer ones).
 
