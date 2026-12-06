@@ -175,13 +175,14 @@ with (`GOATLY_IMAGE_THREADS=2 goatly build`), not in JavaScript.
 
 ## Performance
 
-Compared with gatsby-plugin-image and gatsby-plugin-sharp on the same goatly site (104
-camera-sized photos, a gallery's queries, a 4-core Linux VM with Ubuntu 24.04's libvips), in
-[BENCHMARKS.md](BENCHMARKS.md):
+Compared with gatsby-plugin-image and gatsby-plugin-sharp on the same goatly site (100 generated
+camera-sized photos and 4 small ones, a gallery's queries, a 4-core Linux VM with Ubuntu 24.04's
+libvips), in [BENCHMARKS.md](BENCHMARKS.md):
 
 - **Builds**: 1.3× faster with AVIF, whose encoder is faster in Ubuntu's libvips than in sharp's;
   without AVIF, gatsby-plugin-sharp builds 1.17× faster.
-- **develop**: an image's first request is 2.3× faster (1.17× without AVIF).
+- **develop**: an image's first request (six at a time) is answered 2.3× faster (1.17× without
+  AVIF).
 - **Memory**: 20–52% less at the peak, in builds and in develop.
 
 The numbers depend on the libraries that the system's libvips uses (sharp bundles newer ones).
@@ -190,10 +191,11 @@ The numbers depend on the libraries that the system's libvips uses (sharp bundle
 
 - The generated files have other names (`/static/<content digest>/<10 hex digits>/<name>.<ext>`):
   the digest covers the libvips operation.
-- Output bytes differ a little from sharp's. JPEGs and WebPs are sharp's, byte for byte, when an
-  image has one output (on the benchmark's photos); when it has several, the smaller ones are
-  resized from the image decoded for the largest one, and differ a little (about 1% larger, with
-  the same quality). AVIF files depend on the libheif and aom versions of the system's libvips:
+- Output bytes differ a little from sharp's. On the benchmark's photos, JPEGs and WebPs are
+  sharp's, byte for byte, when a job has one output (as in develop), and so is the largest output
+  of each job. A job's smaller outputs are resized from the image decoded for its largest one, and
+  differ a little: 1–2% larger for JPEG, 3–5% for WebP, with the same or a slightly higher PSNR
+  and SSIM. AVIF files depend on the libheif and aom versions of the system's libvips:
   with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same `quality` gives files about 10% smaller
   than sharp's (libheif 1.23, aom 3.15), with the same PSNR and a slightly lower SSIM (see
   [BENCHMARKS.md](BENCHMARKS.md#output-size-and-quality)).
