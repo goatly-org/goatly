@@ -41,6 +41,7 @@ export interface QueryWorkerData {
 export interface WorkerRenderJob {
   renderer: RendererOptions
   manifest: Manifest
+  cssCodeSplit: boolean
   root: string
   base: string
   pagePrefix: string
@@ -715,7 +716,7 @@ async function main(data: QueryWorkerData) {
         await renderThread?.close()
         renderThread = undefined
         try {
-          assets = new AssetResolver(job.manifest, job.root, job.base)
+          assets = new AssetResolver(job.manifest, job.root, job.base, job.cssCodeSplit)
           renderer =
             (wantsRenderThread(true) ? await startRenderThreadFor(job.renderer) : undefined) ??
             (await createRenderer(job.renderer))
