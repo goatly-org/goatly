@@ -175,6 +175,7 @@ async function cjsExportsOf(
   spec: string,
   importer: string,
   isUserFile: (file: string) => boolean,
+  onSourceFile?: (file: string) => void,
 ): Promise<CjsExports | null> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
@@ -190,6 +191,8 @@ async function cjsExportsOf(
     !isUserFile(file)
   )
     return null
+  // (how the import is rewritten depends on what the file is now: see the plugin's `importersOf`)
+  if (isUserFile(file)) onSourceFile?.(file)
   let exports = cjsExportsCache.get(file)
   if (exports === undefined) {
     let code: string | undefined
@@ -292,6 +295,13 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
    */
   const requirersOf = new Map<string, Map<string, boolean>>()
   const requiredKey = (environment: string, file: string) => `${environment}\0${file}`
+  /**
+   * Like `requirersOf`, for `import`: by environment and source file (the site's and its local
+   * plugins'), the modules whose imports of it were rewritten for what it was (a CommonJS module or
+   * not, its static export names: see `transformCjsImportsInEsm`). Vite keeps the transform of a
+   * module whose import changed, so they are transformed again whenever it changes (`hotUpdate`).
+   */
+  const importersOf = new Map<string, Set<string>>()
   /** the file change that `hotUpdate` has handled (Vite calls it once per environment) */
   let handledChange = ""
   return {
@@ -331,18 +341,27 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         const invalidateRequirers = () => {
           // (its time may be the same as before on a file system with coarse times)
           esModuleSourceCache.delete(file)
+          cjsExportsCache.delete(file)
           let required = false
           for (const environment of Object.values(server.environments)) {
             const key = requiredKey(environment.name, file)
+            const invalidate = (id: string) => {
+              const module = environment.moduleGraph.getModuleById(id)
+              if (module) environment.moduleGraph.invalidateModule(module)
+            }
             const requirers = requirersOf.get(key)
-            if (!requirers) continue
-            required = true
-            // (the next transform of each records it again. The entry stays: code requires the
-            // file, also when it changes again before any of them is transformed)
-            requirersOf.set(key, new Map())
-            for (const id of requirers.keys()) {
-              const requirer = environment.moduleGraph.getModuleById(id)
-              if (requirer) environment.moduleGraph.invalidateModule(requirer)
+            if (requirers) {
+              required = true
+              // (the next transform of each records it again. The entry stays: code requires the
+              // file, also when it changes again before any of them is transformed)
+              requirersOf.set(key, new Map())
+              for (const id of requirers.keys()) invalidate(id)
+            }
+            const importers = importersOf.get(key)
+            if (importers) {
+              required = true
+              importersOf.set(key, new Set())
+              for (const id of importers) invalidate(id)
             }
           }
           return required
@@ -470,7 +489,12 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           // plugins' browser entries or the site's: they resolve into its deps cache, and its
           // interop applies)
           const imports = await transformCjsImportsInEsm(code, id, (spec) =>
-            cjsExportsOf(this, spec, id, isUserFile),
+            cjsExportsOf(this, spec, id, isUserFile, (imported) => {
+              const key = requiredKey(environment, imported)
+              let importers = importersOf.get(key)
+              if (!importers) importersOf.set(key, (importers = new Set()))
+              importers.add(id)
+            }),
           )
           if (imports) {
             code = imports.code
