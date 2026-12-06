@@ -276,6 +276,9 @@ pub struct JsInfo {
   /// the output formats it can write
   pub formats: Vec<String>,
   pub threads: u32,
+  /// the size in bytes from which glibc's malloc maps a block of its own, as the addon set it (0:
+  /// not set, see vips.rs)
+  pub mmap_threshold: u32,
 }
 
 /// The libvips version and what it can write
@@ -286,5 +289,6 @@ pub fn info() -> Result<JsInfo> {
     vips: vips::version(),
     formats: pipeline::writable_formats().into_iter().map(String::from).collect(),
     threads: threads() as u32,
+    mmap_threshold: vips::mmap_threshold(),
   })
 }

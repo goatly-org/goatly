@@ -68,7 +68,7 @@ export interface NativeBinding {
   ): Promise<NativeOutput[]>
   metadata(input: string, options?: NativeOptions): Promise<NativeMetadata>
   dominantColor(input: string, options?: NativeOptions): Promise<string>
-  info(): { vips: string; formats: string[]; threads: number }
+  info(): { vips: string; formats: string[]; threads: number; mmapThreshold: number }
 }
 
 function linuxLibc(): "gnu" | "musl" {

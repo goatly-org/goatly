@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { hasNative, loadNative, type NativeBinding } from "../src/node/native"
+import { binaryName, hasNative, loadNative, type NativeBinding } from "../src/node/native"
 
 /** The Rust addon (libvips): skipped where it isn't built (pnpm --filter @goatly/image build:native) */
 const photos = path.resolve(import.meta.dirname, "../../../examples/gallery-libvips/content/photos")
@@ -75,15 +75,37 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
     expect(info.formats).toEqual(expect.arrayContaining(["jpg", "png", "webp"]))
   })
 
-  it("finds the libvips modules (e.g. AVIF) when another libvips set VIPSHOME", () => {
-    // (sharp's libvips sets VIPSHOME to its build prefix when it starts)
-    const script = `import("${pathToFileURL(path.resolve(import.meta.dirname, "../dist/node/native.js")).href}").then((m) => console.log(JSON.stringify(m.loadNative().info().formats)))`
+  /** info() of the addon in a process of its own, with these environment variables */
+  function infoWith(env: NodeJS.ProcessEnv): ReturnType<NativeBinding["info"]> {
+    const script = `import(${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../dist/node/native.js")).href)}).then((m) => console.log(JSON.stringify(m.loadNative().info())))`
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-      env: { ...process.env, VIPSHOME: "/target" },
+      env,
       encoding: "utf8",
     })
     expect(result.stderr).toBe("")
-    expect(JSON.parse(result.stdout)).toEqual(native.info().formats)
+    return JSON.parse(result.stdout)
+  }
+
+  it("finds the libvips modules (e.g. AVIF) when another libvips set VIPSHOME", () => {
+    // (sharp's libvips sets VIPSHOME to its build prefix when it starts)
+    expect(infoWith({ ...process.env, VIPSHOME: "/target" }).formats).toEqual(native.info().formats)
+  })
+
+  it("sets glibc's mmap threshold (image memory is returned when an image is done)", () => {
+    const env = { ...process.env }
+    for (const name of ["MALLOC_MMAP_THRESHOLD_", "GLIBC_TUNABLES", "GOATLY_IMAGE_MMAP_THRESHOLD"])
+      delete env[name]
+    const glibc = binaryName().endsWith("-gnu.node")
+    expect(infoWith(env).mmapThreshold).toBe(glibc ? 1 << 20 : 0)
+    expect(infoWith({ ...env, GOATLY_IMAGE_MMAP_THRESHOLD: "524288" }).mmapThreshold).toBe(
+      glibc ? 524288 : 0,
+    )
+    expect(infoWith({ ...env, GOATLY_IMAGE_MMAP_THRESHOLD: "0" }).mmapThreshold).toBe(0)
+    // glibc's own settings are the user's
+    expect(infoWith({ ...env, MALLOC_MMAP_THRESHOLD_: "2097152" }).mmapThreshold).toBe(0)
+    expect(
+      infoWith({ ...env, GLIBC_TUNABLES: "glibc.malloc.mmap_threshold=2097152" }).mmapThreshold,
+    ).toBe(0)
   })
 
   it("reads the size, format and dominant color", async () => {
