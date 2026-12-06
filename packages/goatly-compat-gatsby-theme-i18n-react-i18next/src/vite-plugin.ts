@@ -71,6 +71,11 @@ export function themeI18nReactI18nextResources(dir: string): Plugin {
           const mod = env.moduleGraph.getModuleById(RESOLVED_ID)
           if (mod) env.moduleGraph.invalidateModule(mod)
         }
+        // The server renderer's module runner first: it keeps the modules it evaluated (the old
+        // resources) until it hears of a reload, and the browser's reload requests the page at once
+        // (rendered with the old translations, the page wouldn't hydrate)
+        for (const env of Object.values(server.environments))
+          if (env.name !== "client") env.hot.send({ type: "full-reload" })
         server.ws.send({ type: "full-reload" })
       }
       server.watcher.on("add", changed)
