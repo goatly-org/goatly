@@ -242,6 +242,11 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
       return
     }
   }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page renders no router (see startClient): navigation loads the document
+    window.location[options.replace ? "replace" : "assign"](to)
+    return
+  }
   if (window.___swUpdated) {
     window.location.href = pathname + search + hash
     return
@@ -344,12 +349,7 @@ export async function startClient() {
   }
   if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
     // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
-    // There is no page to render; the URL is loaded again once it has one (or a 404 page).
-    const { pathname, search } = window.location
-    ;(import.meta as any).hot?.on("goatly:data-update", async () => {
-      const loaded = await loader.loadPageDataJson(pathname + search).catch(() => null)
-      if (loaded?.pageData) window.location.reload()
-    })
+    // There is no page to render, and no router: navigate() loads the document (navigateImpl).
     return
   }
 

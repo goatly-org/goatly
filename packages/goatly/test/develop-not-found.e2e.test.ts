@@ -70,7 +70,8 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
   })
 
   it("serves the 404 page with the site's client entry", async () => {
-    for (const pathname of ["/nowhere/", "/old", "/host-only"]) {
+    // (also for a URL that cannot be decoded, which Vite's HTML transform doesn't take)
+    for (const pathname of ["/nowhere/", "/old", "/host-only", "/100%", "/a%zz/"]) {
       const res = await fetch(url(pathname), { headers: { accept: "text/html" } })
       const html = await res.text()
       expect([pathname, res.status]).toEqual([pathname, 404])
@@ -105,7 +106,32 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
     }
   })
 
-  it.skipIf(!chromium)("shows the page of the URL once it exists", async () => {
+  it.skipIf(!chromium)("loads the document when the site navigates", async () => {
+    // (the 404 page renders no router: e.g. gatsby-plugin-catch-links, which calls navigate() for
+    // a click on a link of the page list)
+    for (const replace of [false, true]) {
+      const { page, errors } = await open()
+      await page.goto(url("/nowhere/"))
+      await page.waitForFunction(() => (window as any).__clientEntries === 1)
+      await page.evaluate(
+        (replace: boolean) => (window as any).___navigate("/new/", { replace }),
+        replace,
+      )
+      await page.waitForURL(url("/new/"))
+      await page.waitForSelector("h1:text-is('new')")
+      // a redirect is followed first, as on the site's pages
+      await page.goto(url("/nowhere/"))
+      await page.waitForFunction(() => (window as any).__clientEntries === 1)
+      await page.evaluate(() => (window as any).___navigate("/old"))
+      await page.waitForURL(url("/new/"))
+      await page.waitForSelector("h1:text-is('new')")
+      expect([replace, errors()]).toEqual([replace, []])
+      await page.close()
+    }
+  })
+
+  it.skipIf(!chromium)("shows the page of the URL once its file is added", async () => {
+    // (Vite's client reloads the 404 page, as it reloads the site's pages)
     const { page, errors } = await open()
     await page.goto(url("/added/"))
     await page.waitForFunction(() => (window as any).__clientEntries === 1)

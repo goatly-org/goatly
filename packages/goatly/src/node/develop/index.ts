@@ -138,8 +138,24 @@ function notFoundPage(rawPath: string): Page | undefined {
  * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
  * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
  * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
- * (`___devNotFound`): there is no page of the site to render.
+ * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
+ * document. Vite's client reloads the page when the site's page components change (a page file was
+ * added), as it reloads the site's pages.
  */
+/**
+ * The URL Vite gets for an HTML document (transformIndexHtml), which it decodes: one whose path
+ * has a malformed %-escape ("/100%") throws there. The documents here have no relative URLs, so
+ * such a request is transformed as "/".
+ */
+function htmlUrl(url: string): string {
+  try {
+    decodeURIComponent(url.split(/[?#]/)[0]!)
+    return url
+  } catch {
+    return "/"
+  }
+}
+
 function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
@@ -390,7 +406,7 @@ export async function develop(options: DevelopOptions) {
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
-    return { status, html: await vite.transformIndexHtml(url, html) }
+    return { status, html: await vite.transformIndexHtml(htmlUrl(url), html) }
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
@@ -516,7 +532,7 @@ export async function develop(options: DevelopOptions) {
           return res
             .status(404)
             .type("html")
-            .send(await vite.transformIndexHtml(req.url ?? pathname, html))
+            .send(await vite.transformIndexHtml(htmlUrl(req.url ?? pathname), html))
         }
       }
       const { html } = await renderHtml(req.url ?? pathname, page, status)

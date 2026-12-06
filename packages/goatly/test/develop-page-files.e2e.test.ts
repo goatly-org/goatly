@@ -114,6 +114,12 @@ describe("e2e: develop with page files added and removed", () => {
     "/de/404.html": 200,
   }
 
+  it("answers a URL that cannot be decoded with the 404 page", async () => {
+    // (Vite's HTML transform throws for the URL of such a document)
+    expect(await served("/100%")).toEqual({ status: 404, h1: "not found" })
+    expect(await served("/de/a%zz/")).toEqual({ status: 404, h1: "nicht gefunden" })
+  })
+
   it("keeps serving the other pages and serves the added page until its file is removed", async () => {
     expect(await statuses(...Object.keys(others), "/added/")).toEqual({ ...others, "/added/": 404 })
 
