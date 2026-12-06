@@ -115,9 +115,10 @@ const REQUIRE_ES_MODULE = `function __goatly_es_module(ns) { const m = Object.de
 
 /**
  * Whether the dev server serves what `spec` resolves to as an ES module of its own: one of the
- * site's or its plugins', or what Vite makes of a file that is no JavaScript (an image, `?raw`,
- * `?url`). Not a CommonJS module it converts, nor a dependency, whose form differs between the
- * browser (pre-bundled) and server rendering (loaded by Node): those keep the interop above.
+ * site's or its plugins', what Vite makes of a file that is no JavaScript (an image, `?raw`,
+ * `?url`), or a module that a Vite plugin provides. Not a CommonJS module it converts, nor a
+ * dependency, whose form differs between the browser (pre-bundled) and server rendering (loaded by
+ * Node): those keep the interop above.
  */
 export type ResolvesToEsModule = (spec: string) => boolean | Promise<boolean>
 

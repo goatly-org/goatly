@@ -22,9 +22,28 @@ const png = Buffer.from(
   "base64",
 )
 
+/** a module in both forms: `require()` of it gives another value */
+const changing = {
+  esModule: `export default function changing() { return "ES module" }\n`,
+  commonJs: `module.exports = function changing() { return "CommonJS" }\n`,
+}
+
 const files: Record<string, string | Buffer> = {
   "package.json": JSON.stringify({ name: "require-site", private: true }),
-  "gatsby-config.js": `module.exports = { trailingSlash: "always" }\n`,
+  // (with a module that a Vite plugin provides: an ES module too)
+  "gatsby-config.js": `module.exports = {
+  trailingSlash: "always",
+  vite: {
+    plugins: [
+      {
+        name: "virtual-thing",
+        resolveId: (id) => (id === "virtual:thing" ? "\\0virtual:thing" : null),
+        load: (id) => (id === "\\0virtual:thing" ? "export default { v: 1 }" : null),
+      },
+    ],
+  },
+}
+`,
   // CommonJS files that require ES modules
   "gatsby-ssr.js": `module.exports = require("./gatsby-shared")\n`,
   "gatsby-browser.js": `module.exports = require("./gatsby-shared")\n`,
@@ -47,6 +66,8 @@ export default "named"
 `,
   "src/lib/cjs-object.js": `exports.name = "cjs"\n`,
   "src/lib/cjs-function.js": `module.exports = function cjs() { return "called" }\n`,
+  // (rewritten as a CommonJS module while develop runs)
+  "src/lib/changing.js": changing.esModule,
   "src/pages/index.tsx": `import * as React from "react"
 const shape = (v: any) =>
   \`\${typeof v} [\${Object.keys(v).sort().join(" ")}] __esModule:\${v.__esModule} default:\${typeof v.default}\`
@@ -59,6 +80,8 @@ const rows = [
   \`json: \${require("../data.json").a} \${require("../data.json").b[0]}\`,
   \`commonjs object: \${require("../lib/cjs-object").name}\`,
   \`commonjs function: \${typeof require("../lib/cjs-function")} \${require("../lib/cjs-function")()}\`,
+  \`virtual: \${shape(require("virtual:thing"))} \${require("virtual:thing").default.v}\`,
+  \`changing: \${typeof require("../lib/changing")} \${(require("../lib/changing").default ?? require("../lib/changing"))()}\`,
 ]
 export default function Index() {
   return (
@@ -79,7 +102,11 @@ const expected = [
   "json: 1 2",
   "commonjs object: cjs",
   "commonjs function: function called",
+  "virtual: object [default] __esModule:true default:object 1",
+  "changing: object ES module",
 ]
+/** the rows once src/lib/changing.js is a CommonJS module */
+const expectedCommonJs = [...expected.slice(0, -1), "changing: function CommonJS"]
 
 const rowsOf = (html: string) =>
   [...html.matchAll(/<li data-row="true">(.*?)<\/li>/g)].map((m) => m[1]!)
@@ -135,21 +162,50 @@ describe("e2e: require() in develop and in the build", () => {
     expect([image.status, image.headers.get("content-type")]).toEqual([200, "image/png"])
   })
 
-  it.skipIf(!chromium)("develop gives the same in the browser", async () => {
+  const rowsInBrowser = async () => {
     const browser = await chromium.launch()
     try {
       const { page, errors } = await newPage(browser, { warnings: true })
       await page.goto(url("/"))
       await page.waitForFunction(() => (window as any).___loader)
       await page.waitForSelector("[data-layout] li[data-row]")
-      expect(
-        await page.$$eval("li[data-row]", (rows: Element[]) => rows.map((r) => r.textContent)),
-      ).toEqual(expected)
-      expect(await page.getAttribute("[data-layout]", "data-layout")).toBe("string")
-      expect(await page.$eval("img", (img: HTMLImageElement) => img.naturalWidth)).toBe(1)
-      expect(errors).toEqual([])
+      const rows = await page.$$eval("li[data-row]", (rows: Element[]) =>
+        rows.map((r) => r.textContent),
+      )
+      const layout = await page.getAttribute("[data-layout]", "data-layout")
+      const width = await page.$eval("img", (img: HTMLImageElement) => img.naturalWidth)
+      return { rows, layout, width, errors }
     } finally {
       await browser.close()
+    }
+  }
+
+  it.skipIf(!chromium)("develop gives the same in the browser", async () => {
+    expect(await rowsInBrowser()).toEqual({
+      rows: expected,
+      layout: "string",
+      width: 1,
+      errors: [],
+    })
+  })
+
+  it("follows a required file that becomes a CommonJS module, and an ES module again", async () => {
+    // (the page that requires it is not touched: the dev server made its code for the other form)
+    const rows = async () =>
+      rowsOf(await (await fetch(url("/"), { headers: { accept: "text/html" } })).text())
+    for (const [content, want] of [
+      [changing.commonJs, expectedCommonJs],
+      [changing.esModule, expected],
+    ] as const) {
+      fs.writeFileSync(path.join(dir, "src/lib/changing.js"), content)
+      await expect.poll(rows).toEqual(want)
+      if (chromium)
+        expect(await rowsInBrowser()).toEqual({
+          rows: want,
+          layout: "string",
+          width: 1,
+          errors: [],
+        })
     }
   })
 })
