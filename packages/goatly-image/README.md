@@ -136,9 +136,11 @@ of CPUs).
 
 ## How it works
 
-- **The addon** (`native/`): a napi-rs addon built on the `libvips` crate. Each call loads the
+- **The addon** (`native/`): a napi-rs addon built on the `libvips` crate. Each call decodes the
   source image once and writes all of its outputs (sizes and formats) from it on a thread pool of
-  its own, not on libuv's (whose threads also do Node's file system work). libvips' operation cache
+  its own, not on libuv's (whose threads also do Node's file system work). A JPEG is decoded 2, 4
+  or 8 times smaller when its largest output is that much smaller (libjpeg's shrink-on-load, with
+  sharp's choice of the factor), which skips most of the decoding work. libvips' operation cache
   is off: each image is processed once. Resizing uses `vips_thumbnail_image` on the decoded image
   (images with an embedded ICC profile are converted to sRGB, as sharp does), and the savers get
   sharp's settings: progressive JPEGs with optimized Huffman
