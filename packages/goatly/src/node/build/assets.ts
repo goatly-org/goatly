@@ -59,14 +59,23 @@ const CSS_BUNDLE = "style.css"
  * The stylesheet of a build without CSS code splitting (Vite's `build.cssCodeSplit: false`, set in
  * gatsby-config's `vite` or by `onCreateViteConfig`): all of the site's CSS in one file, as Gatsby
  * builds it. No chunk lists it as its CSS; Vite's manifest has it as an asset named `style.css`,
- * and Vite links it in the HTML it builds itself. `undefined` for a build with code splitting,
- * where chunks list their CSS (a `style.css` in the manifest is then a file of the site).
+ * and Vite links it in the HTML it builds itself.
+ *
+ * `undefined` when the `style.css` of the manifest is a file of the site: Vite gives a `style.css`
+ * at the site's root that code refers to by URL (`new URL("./style.css", import.meta.url)`) the
+ * same key. That is the case when chunks list their CSS (a build with code splitting), and when a
+ * chunk lists the file among its assets (the chunk that refers to it: Vite's stylesheet is no
+ * chunk's asset), also in a site that bundles no CSS, where Vite writes no stylesheet of its own
+ * with either setting.
  */
 export function cssBundle(manifest: Manifest): string | undefined {
   const asset = manifest[CSS_BUNDLE]
   if (!asset || asset.src !== CSS_BUNDLE || asset.isEntry || !asset.file.endsWith(".css"))
     return undefined
-  for (const key in manifest) if (manifest[key]!.css?.length) return undefined
+  for (const key in manifest) {
+    const chunk = manifest[key]!
+    if (chunk.css?.length || chunk.assets?.includes(asset.file)) return undefined
+  }
   return asset.file
 }
 

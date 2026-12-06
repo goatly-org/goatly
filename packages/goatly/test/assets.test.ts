@@ -83,8 +83,12 @@ describe("AssetResolver", () => {
 
   it("takes a style.css in the manifest of a build with code splitting for a file of the site", () => {
     expect(cssBundle(split)).toBeUndefined()
-    // e.g. `import url from "./style.css?url"` at the site's root
-    const withAsset: Manifest = { ...split, "style.css": single["style.css"]! }
+    // e.g. `new URL("./style.css", import.meta.url)` at the site's root
+    const withAsset: Manifest = {
+      ...split,
+      [ENTRY]: { ...split[ENTRY]!, assets: ["assets/style-1.css"] },
+      "style.css": single["style.css"]!,
+    }
     expect(cssBundle(withAsset)).toBeUndefined()
     expect(
       new AssetResolver(withAsset, "/site", "/").forComponents(["/site/src/pages/index.tsx"])
@@ -96,5 +100,27 @@ describe("AssetResolver", () => {
     ).toBeUndefined()
     const { "style.css": _, ...noCss } = single
     expect(cssBundle(noCss)).toBeUndefined()
+  })
+
+  it("takes a style.css that a chunk refers to by URL for a file of the site", () => {
+    // a site that bundles no CSS (CSS-in-JS), with or without code splitting: Vite writes no
+    // stylesheet of its own, and the chunk that refers to the site's file lists it as its asset
+    const byUrl: Manifest = {
+      ...single,
+      "src/pages/about.tsx": {
+        ...single["src/pages/about.tsx"]!,
+        assets: ["assets/logo-1.svg", "assets/style-1.css"],
+      },
+    }
+    expect(cssBundle(byUrl)).toBeUndefined()
+    const assets = new AssetResolver(byUrl, "/site", "/")
+    for (const component of ["/site/src/pages/index.tsx", "/site/src/pages/about.tsx"])
+      expect(assets.forComponents([component]).stylesheets).toEqual([])
+    // other assets of chunks don't matter: the stylesheet is Vite's
+    const otherAssets: Manifest = {
+      ...single,
+      [ENTRY]: { ...single[ENTRY]!, assets: ["assets/logo-1.svg", "assets/print-1.css"] },
+    }
+    expect(cssBundle(otherAssets)).toBe("assets/style-1.css")
   })
 })

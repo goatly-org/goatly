@@ -18,7 +18,7 @@ const files: Record<string, string> = {
   "gatsby-config.mjs": `export default {
   trailingSlash: "always",
   inlineCss: process.env.INLINE_CSS === "1",
-  vite: { build: { cssCodeSplit: false } },
+  vite: { build: { cssCodeSplit: process.env.CSS_CODE_SPLIT === "1" } },
 }
 `,
   "gatsby-browser.js": `import "./src/global.css"\n`,
@@ -84,6 +84,40 @@ describe("e2e: build without CSS code splitting (Vite's build.cssCodeSplit: fals
       expect(html).toContain('data-identity="gatsby-global-css"')
       for (const rule of [".index{", ".about{"])
         expect([page, html.includes(rule)]).toEqual([page, true])
+    }
+  })
+
+  it("doesn't take a style.css that the site refers to by URL for it", () => {
+    // Vite's manifest has a file of the site's root that code refers to by URL under the key of
+    // its own stylesheet (above its limit for inlining assets: a file of its own)
+    const siteCss = `.print-only { color: black }\n/* ${"x".repeat(5000)} */\n`
+    const write = (file: string, content: string) => fs.writeFileSync(path.join(dir, file), content)
+    const byUrl = `export const onClientEntry = () => {
+  window.printStylesheet = new URL("./style.css", import.meta.url).href
+}
+`
+    const assets = () =>
+      fs.readdirSync(path.join(dir, "public/assets")).filter((f) => f.endsWith(".css"))
+    const isSiteCss = (f: string) => read(`assets/${f}`) === siteCss
+    write("style.css", siteCss)
+    write("gatsby-browser.js", `import "./src/global.css"\n${byUrl}`)
+    build()
+    // next to Vite's: pages link that one
+    expect(assets().filter(isSiteCss)).toHaveLength(1)
+    const bundle = assets().filter((f) => !isSiteCss(f))
+    expect(bundle).toHaveLength(1)
+    expect(read(`assets/${bundle[0]}`)).toContain(".shared{")
+    for (const page of pages)
+      expect([page, stylesheets(page)]).toEqual([page, [`/assets/${bundle[0]}`]])
+
+    // a site that bundles no CSS: Vite writes no stylesheet, with or without code splitting
+    write("gatsby-browser.js", byUrl)
+    for (const page of ["index", "about"])
+      write(`src/pages/${page}.tsx`, `export default function Page() { return <h1>${page}</h1> }\n`)
+    for (const split of ["", "1"]) {
+      build({ CSS_CODE_SPLIT: split })
+      expect([split, assets().map(isSiteCss)]).toEqual([split, [true]])
+      for (const page of pages) expect([split, page, stylesheets(page)]).toEqual([split, page, []])
     }
   })
 })
