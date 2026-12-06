@@ -39,8 +39,18 @@ const files: Record<string, string | Buffer> = {
         name: "virtual-thing",
         resolveId: (id) => (id === "virtual:thing" ? "\\0virtual:thing" : null),
         load: (id) => (id === "\\0virtual:thing" ? "export default { v: 1 }" : null),
-        // (a hook that waits, as plugins have that look at the changed file)
-        hotUpdate: async ({ read }) => void (await read()),
+        // A hook that asks to run before those of other plugins and that waits, as plugins do
+        // that look at the changed file. It says when it starts for the browser (Vite then has
+        // not called any hook for server rendering yet) and when it runs for server rendering.
+        hotUpdate: {
+          order: "pre",
+          async handler({ file }) {
+            if (!file.endsWith("/changing.js")) return
+            if (this.environment.name !== "client") return console.log("hot update: done")
+            console.log("hot update: started")
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          },
+        },
       },
     ],
   },
@@ -191,25 +201,24 @@ describe("e2e: require() in develop and in the build", () => {
     })
   })
 
+  const rows = async () =>
+    rowsOf(await (await fetch(url("/"), { headers: { accept: "text/html" } })).text())
+
   it("follows a required file that becomes a CommonJS module, and an ES module again", async () => {
     // (the page that requires it is not touched: the dev server made its code for the other form)
-    const rows = async () =>
-      rowsOf(await (await fetch(url("/"), { headers: { accept: "text/html" } })).text())
-    for (const [content, was, want] of [
-      [changing.commonJs, expected, expectedCommonJs],
-      [changing.esModule, expectedCommonJs, expected],
+    for (const [content, want] of [
+      [changing.commonJs, expectedCommonJs],
+      [changing.esModule, expected],
     ] as const) {
+      const started = waitForOutput(child!, "hot update: started", "the hot update")
+      const done = waitForOutput(child!, "hot update: done", "the hot update")
       fs.writeFileSync(path.join(dir, "src/lib/changing.js"), content)
-      // (never the file's new content with the call that was written for its other form)
-      const seen = new Set<string>()
-      await expect
-        .poll(async () => {
-          const now = await rows()
-          seen.add(now.at(-1)!)
-          return now
-        })
-        .toEqual(want)
-      expect([...seen].filter((row) => row !== was.at(-1) && row !== want.at(-1))).toEqual([])
+      // As soon as the dev server has the change, and while other plugins' hooks still wait: the
+      // call is the one for the file's new form (not the old call with the new content)
+      await started
+      expect(await rows()).toEqual(want)
+      // (the browser's page is not reloaded under the test)
+      await done
       if (chromium)
         expect(await rowsInBrowser()).toEqual({
           rows: want,
@@ -217,6 +226,22 @@ describe("e2e: require() in develop and in the build", () => {
           width: 1,
           errors: [],
         })
+    }
+  })
+
+  it("follows a required file that a save empties before it writes it", async () => {
+    const file = path.join(dir, "src/lib/changing.js")
+    for (const [content, want] of [
+      [changing.commonJs, expectedCommonJs],
+      [changing.esModule, expected],
+    ] as const) {
+      // (a save of its own: the watcher drops changes within 50 ms of the one before)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      fs.writeFileSync(file, "")
+      // (a request in between: the call is rewritten for the empty file, which is an ES module)
+      await fetch(url("/"), { headers: { accept: "text/html" } })
+      fs.writeFileSync(file, content)
+      await expect.poll(rows).toEqual(want)
     }
   })
 })

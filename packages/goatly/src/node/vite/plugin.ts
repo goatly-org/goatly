@@ -218,7 +218,7 @@ const esModuleSourceCache = new Map<string, { mtimeMs: number; esModule: boolean
  * pre-bundles them for the browser and Node loads them for server rendering, and the interop of
  * `require()` covers both forms.
  *
- * `onSourceKind` gets the source files whose content decided (the answer changes when they are
+ * `onSourceFile` gets the source files whose content decides (the answer changes when they are
  * rewritten in the other form: see the plugin's `hotUpdate`).
  */
 async function resolvesToEsModule(
@@ -226,7 +226,7 @@ async function resolvesToEsModule(
   spec: string,
   importer: string,
   isSource: (file: string) => boolean,
-  onSourceKind?: (file: string, esModule: boolean) => void,
+  onSourceFile?: (file: string) => void,
 ): Promise<boolean> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external) return false
@@ -240,6 +240,8 @@ async function resolvesToEsModule(
   if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file)) return false
   if (/\.m[jt]s$/.test(file)) return true
   if (/\.c[jt]s$/.test(file)) return false
+  // (also when it can't be read right now, e.g. while it is being replaced)
+  onSourceFile?.(file)
   try {
     const { mtimeMs } = fs.statSync(file)
     let cached = esModuleSourceCache.get(file)
@@ -248,7 +250,6 @@ async function resolvesToEsModule(
       if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
       esModuleSourceCache.set(file, cached)
     }
-    onSourceKind?.(file, cached.esModule)
     return cached.esModule
   } catch {
     return false
@@ -266,12 +267,15 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
   // Vite's `define` (with the definitions of onCreateWebpackConfig), for `require(DEFINED)`
   let defines: Record<string, string> = {}
   /**
-   * Per environment and source file that modules require, by the id of each of those modules:
-   * whether the file was an ES module when the module's `require()` call was rewritten (the call's
-   * helper depends on it: see `resolvesToEsModule`). (The files that code requires: few.)
+   * Per environment and source file that modules require: the ids of those modules. The helper of
+   * a `require()` call depends on whether the file was an ES module when the call was rewritten
+   * (see `resolvesToEsModule`), so they are transformed again when the file changes (see
+   * `hotUpdate`). (The files that code requires: few.)
    */
-  const requiredAsEsModule = new Map<string, Map<string, boolean>>()
+  const requirersOf = new Map<string, Set<string>>()
   const requiredKey = (environment: string, file: string) => `${environment}\0${file}`
+  /** the file change that `hotUpdate` has handled (Vite calls it once per environment) */
+  let handledChange = ""
   return {
     name: "goatly",
     enforce: "pre",
@@ -283,39 +287,51 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
       ) as Record<string, string>
     },
     /**
-     * A source file that code requires was rewritten from an ES module to a CommonJS module, or the
-     * other way round (also: the file was still empty when the `require()` call was written). The
-     * modules whose calls were written for the other form are transformed again: Vite keeps what it
-     * made of the modules that import a changed one.
+     * A source file that code requires changed: it may have been rewritten from an ES module to a
+     * CommonJS module or the other way round, and the `require()` calls were written for the form
+     * it had. The modules that require it are transformed again: Vite keeps what it made of the
+     * modules that import a changed one.
+     *
+     * Vite has made the changed file's module new by now, so until the requiring modules are too,
+     * a request gets their old calls with the file's new content. Hence: before the hooks of other
+     * plugins (which may wait), for every environment in the first call (Vite calls the hooks of
+     * all plugins for the browser before those for server rendering), and without reading the file
+     * (that takes time, and Vite's `read` waits for the content of a file that is still empty).
+     * (A request that arrives before the watcher's event can still get such a mix, once.)
      */
-    async hotUpdate({ type, file, read, server }) {
-      if (type === "delete") return
-      // (its time may be the same as before on a file system with coarse times)
-      esModuleSourceCache.delete(file)
-      // In every environment at once, and without waiting: Vite has only soft-invalidated the
-      // requiring modules, so until they are invalidated here a request gets their old code with
-      // the file's new content (this hook runs for the client first, and other plugins' hooks
-      // may wait before it runs for server rendering).
-      const affected = Object.values(server.environments).flatMap((environment) => {
-        const requirers = requiredAsEsModule.get(requiredKey(environment.name, file))
-        return requirers?.size ? [{ graph: environment.moduleGraph, requirers }] : []
-      })
-      if (!affected.length) return
-      let esModule: boolean
-      try {
-        // (empty: caught while it is being written, which Vite's `read` waits for)
-        esModule = !isCommonJsSource(fs.readFileSync(file, "utf8") || (await read()))
-      } catch {
-        return
-      }
-      for (const { graph, requirers } of affected)
-        for (const [id, was] of requirers) {
-          if (was === esModule) continue
-          // (its next transform records the form it then finds)
-          requirers.delete(id)
-          const requirer = graph.getModuleById(id)
-          if (requirer) graph.invalidateModule(requirer)
+    hotUpdate: {
+      order: "pre",
+      async handler({ type, file, timestamp, read, server }) {
+        if (type === "delete") return
+        const change = `${timestamp}\0${file}`
+        if (handledChange === change) return
+        handledChange = change
+        const invalidateRequirers = () => {
+          // (its time may be the same as before on a file system with coarse times)
+          esModuleSourceCache.delete(file)
+          for (const environment of Object.values(server.environments)) {
+            const key = requiredKey(environment.name, file)
+            const requirers = requirersOf.get(key)
+            if (!requirers) continue
+            // (the next transform of each records it again)
+            requirersOf.delete(key)
+            for (const id of requirers) {
+              const requirer = environment.moduleGraph.getModuleById(id)
+              if (requirer) environment.moduleGraph.invalidateModule(requirer)
+            }
+          }
         }
+        invalidateRequirers()
+        // Caught while it is being written (still empty): a request in the meantime has the calls
+        // rewritten for an empty file, which is an ES module. Once more when it has its content.
+        try {
+          if (fs.statSync(file).size > 0) return
+          await read()
+        } catch {
+          return
+        }
+        invalidateRequirers()
+      },
     },
     resolveId(id) {
       // the renderer's runtime modules are real files (see node/renderer.ts)
@@ -376,11 +392,11 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         let result: { code: string; map?: any } | null = null
         const environment: string = (this as any).environment?.name ?? ""
         const requiresEsModule = (spec: string) =>
-          resolvesToEsModule(this, spec, id, isUserFile, (required, esModule) => {
+          resolvesToEsModule(this, spec, id, isUserFile, (required) => {
             const key = requiredKey(environment, required)
-            let requirers = requiredAsEsModule.get(key)
-            if (!requirers) requiredAsEsModule.set(key, (requirers = new Map()))
-            requirers.set(id, esModule)
+            let requirers = requirersOf.get(key)
+            if (!requirers) requirersOf.set(key, (requirers = new Set()))
+            requirers.add(id)
           })
         // CommonJS modules served unbundled (the site's own files, e.g. gatsby-browser/gatsby-ssr or a
         // helper they require, npm plugins' files, and CommonJS dependencies imported by path) are
