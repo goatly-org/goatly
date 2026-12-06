@@ -89,8 +89,13 @@ const sweptDirs = new Set<string>()
  * threads), and on the host by the system. Once per directory, and on the main thread only:
  * workers load files from the directories it loaded from, and the main thread's start is the
  * process's.
+ *
+ * `written` is a file the caller has just written in `dir`: its time is the file system's "now".
+ * That clock isn't always this process's (a share whose server's clock is behind, a faked clock),
+ * and a temp module that another process wrote a moment ago must not look hours old: a build's
+ * bundling process would remove the ones its query workers are importing.
  */
-export function removeStaleTempModules(dir: string): void {
+export function removeStaleTempModules(dir: string, written?: string): void {
   if (!isMainThread || sweptDirs.has(dir)) return
   sweptDirs.add(dir)
   let names: string[]
@@ -99,7 +104,12 @@ export function removeStaleTempModules(dir: string): void {
   } catch {
     return
   }
-  const now = Date.now()
+  let now = Date.now()
+  try {
+    if (written) now = fs.statSync(written).mtimeMs
+  } catch {
+    // (this process's time then)
+  }
   const started = now - process.uptime() * 1000
   for (const name of names) {
     const pid = Number(TEMP_MODULE.exec(name)?.[1])
@@ -154,10 +164,10 @@ export async function importModule<T = any>(
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
   // Write next to the original so that bare specifiers resolve exactly like in the source.
   const tmpFile = `${file}.goatly-${hash}-${process.pid}-${threadId}.mjs`
-  removeStaleTempModules(path.dirname(tmpFile))
   removeOnExit(tmpFile)
   try {
     await fs.promises.writeFile(tmpFile, code)
+    removeStaleTempModules(path.dirname(tmpFile), tmpFile)
     return (await import(pathToFileURL(tmpFile).href)) as T
   } finally {
     await fs.promises.rm(tmpFile, { force: true })

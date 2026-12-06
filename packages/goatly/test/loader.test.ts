@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   importModule,
   loadViteRolldown,
@@ -85,6 +85,26 @@ describe("module loader (TypeScript / ESM / CommonJS)", () => {
       fs.writeFileSync(path.join(dir, "gatsby-node.ts"), `export const a: number = 1`)
       expect((await importModule(path.join(dir, "gatsby-node.ts"))).a).toBe(1)
       expect(fs.readdirSync(dir)).toEqual(["gatsby-node.ts"])
+    })
+
+    it("measures their age with the file system's clock, not this machine's", async () => {
+      const dir = tmp()
+      // one that another running process wrote a moment ago, and one that is hours old – while this
+      // machine's clock is two hours ahead of the file system's (a share whose server's clock is
+      // behind, a faked clock)
+      const running = temp(process.ppid)
+      const old = temp(process.ppid, 3)
+      write(dir, running)
+      write(dir, old, 2 * 3600_000)
+      fs.writeFileSync(path.join(dir, "gatsby-node.ts"), `export const a: number = 1`)
+      const now = Date.now()
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 2 * 3600_000)
+      try {
+        expect((await importModule(path.join(dir, "gatsby-node.ts"))).a).toBe(1)
+      } finally {
+        clock.mockRestore()
+      }
+      expect(fs.readdirSync(dir).sort()).toEqual([running, "gatsby-node.ts"].sort())
     })
   })
 
