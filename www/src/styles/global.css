@@ -1,0 +1,539 @@
+@import "tailwindcss";
+/* Archivo, the typeface of the wordmark, for headlines and numbers */
+@import "@fontsource-variable/archivo/wght.css";
+@import "./sections.css";
+
+/* brand colours, see assets/brand/README.md */
+@theme {
+  --color-charcoal: #1e2227;
+  --color-shadow: #2e333a;
+  --color-cream: #f3ede2;
+  --color-paper: #fbf8f2;
+  --color-hat: #ffb800;
+  --color-hat-shade: #e59e00;
+  --color-horn: #c9b79c;
+  --color-ear: #e2d6c3;
+  --color-slate: #5a5f66;
+  --color-edge: #3b4048;
+  /* below charcoal: the dark panels in dark mode */
+  --color-night: #14171b;
+  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-cream text-charcoal antialiased dark:bg-charcoal dark:text-cream;
+  }
+}
+
+/*
+ * The climb (see components/goat.tsx and layout.tsx). `--climb` goes from 0 to 1 while the
+ * homepage is scrolled, in three phases:
+ *   a (0 … 0.25):   the hero goat's shadow opens into a hole; the header tile appears with a hole
+ *   b (0.25 … 0.85): the hero goat climbs into its hole, the header goat climbs out of its hole
+ *   c (0.85 … 1):   the hero hole closes, the header hole shrinks back to the goat's shadow
+ *
+ * The hole opens wider than the goat, and the goat gets a little smaller as it goes in or out, so
+ * it never crosses the ground outside the hole.
+ */
+@property --climb {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/*
+ * Where the browser supports scroll-driven animations, --climb follows the scroll position
+ * natively: correct from the first frame (also when a reload restores the scroll position) and in
+ * sync with scrolling. Elsewhere layout.tsx sets it from a scroll listener. --climb-distance is
+ * CLIMB_DISTANCE of layout.tsx (set on <html> by gatsby-ssr.tsx).
+ */
+@supports (animation-timeline: scroll()) {
+  html:has([data-climb-hero]) {
+    animation: climb linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0px var(--climb-distance);
+  }
+  /* reduced motion: from the hero to the header halfway, without the motion in between */
+  @media (prefers-reduced-motion: reduce) {
+    html:has([data-climb-hero]) {
+      animation-name: climb-snap;
+    }
+  }
+}
+
+@keyframes climb {
+  from {
+    --climb: 0;
+  }
+  to {
+    --climb: 1;
+  }
+}
+
+@keyframes climb-snap {
+  0%,
+  49.99% {
+    --climb: 0;
+  }
+  50%,
+  100% {
+    --climb: 1;
+  }
+}
+
+.wordmark,
+.goat-scene {
+  --a: clamp(0, var(--climb) / 0.25, 1);
+  --b: clamp(0, (var(--climb) - 0.25) / 0.6, 1);
+  --c: clamp(0, (var(--climb) - 0.85) / 0.15, 1);
+}
+
+/*
+ * While the header tile is hidden, the lettering is centred on its own: the lettering spans
+ * x 128 … 408 of the 410 wide wordmark, so its centre is 63 units right of the wordmark's. In the
+ * first half of phase a it slides over to make room; in the second half the tile appears.
+ */
+.wordmark[data-variant="rise"] .lettering {
+  transform-box: view-box;
+  translate: calc((1 - clamp(0, var(--climb) / 0.125, 1)) * -63px) 0;
+}
+
+.wordmark[data-variant="rise"] .goat-scene {
+  --a: clamp(0, (var(--climb) - 0.125) / 0.125, 1);
+}
+
+.goat-scene {
+  --shadow: var(--color-shadow);
+  --hole: #0b0d10;
+}
+
+.goat-scene .tile,
+.goat-scene .hole,
+.goat-scene .climber {
+  transform-box: view-box;
+}
+
+.goat-scene .hole {
+  transform-origin: 100px 171px;
+  fill: var(--shadow);
+}
+
+/* the hooves */
+.goat-scene .climber {
+  transform-origin: 100px 168px;
+}
+
+/* the hero goat stands on the page, not on the tile */
+.goat-scene[data-variant="sink"] {
+  --shadow: var(--color-ear);
+}
+
+@media (prefers-color-scheme: dark) {
+  .goat-scene[data-variant="sink"] {
+    --shadow: var(--color-shadow);
+  }
+}
+
+.goat-scene[data-variant="sink"] .hole {
+  fill: color-mix(in oklab, var(--shadow), var(--hole) calc(var(--a) * 100%));
+  stroke: color-mix(in oklab, transparent, var(--color-horn) calc(var(--a) * 60%));
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  transform: scale(
+    calc((1 + 0.4 * var(--a)) * (1 - var(--c))),
+    calc((1 + 1.6 * var(--a)) * (1 - var(--c)))
+  );
+}
+
+/* tips forward (head first), shrinks a little and wriggles on its way down */
+.goat-scene[data-variant="sink"] .climber {
+  transform: translateY(calc(var(--b) * 140px)) scale(calc(1 - 0.18 * min(var(--b) * 3, 1)))
+    rotate(calc(min(var(--b) * 4, 1) * 8deg + sin(var(--b) * 18.85rad) * 2.5deg));
+}
+
+.goat-scene[data-variant="rise"] .hole {
+  fill: color-mix(in oklab, var(--shadow), var(--hole) calc((1 - var(--c)) * 100%));
+  /* a lighter rim, so the hole stands out on the charcoal tile */
+  stroke: color-mix(in oklab, transparent, var(--color-horn) calc((1 - var(--c)) * 60%));
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  transform: scale(
+    calc(var(--a) * (1.4 - 0.4 * var(--c))),
+    calc(var(--a) * (2.6 - 1.6 * var(--c)))
+  );
+}
+
+/* head first out of the hole, wriggling, then grows back to full size and levels out */
+.goat-scene[data-variant="rise"] .climber {
+  transform: translateY(calc((1 - var(--b)) * 140px))
+    scale(calc(1 - 0.18 * min((1 - var(--b)) * 3, 1)))
+    rotate(calc(min((1 - var(--b)) * 4, 1) * -8deg + sin(var(--b) * 18.85rad) * 2.5deg));
+}
+
+/* on the homepage the header tile appears with its hole, before the goat climbs out */
+.goat-scene[data-variant="rise"] .tile {
+  transform-origin: 100px 100px;
+  opacity: var(--a);
+  transform: scale(calc(0.6 + 0.4 * var(--a)));
+}
+
+/*
+ * The pinned hero. Its sizes are plain CSS, so the layout is final before any script runs (no jump
+ * when a reload restores the scroll position halfway down the page):
+ *
+ * - the section is as high as the screen below the header plus the climb distance, so the stage
+ *   (goat and headline) stays pinned while the page scrolls by that distance;
+ * - the stage centres the goat and the headline between two spacers. In the first half of the climb
+ *   the one below shrinks to half, so the headline drifts down a little and then stays;
+ * - the text after the hero is pulled up by the part of the free space still below the headline at
+ *   the end (a third of it: the spacers end up 1 : 0.5), so it slides in below the pinned headline
+ *   and follows it with its usual gap when the pin ends. The free space is calculated from the
+ *   goat's size and the headline, which always has two lines.
+ */
+.hero {
+  --stage: calc(100svh - 4.25rem); /* below the fixed header */
+  --goat-width: min(20rem, 70vw, 40svh);
+  --goat-height: calc(var(--goat-width) * 170 / 160); /* the hero goat's viewBox: 160 × 170 */
+  --headline: clamp(1.75rem, 7.5vw, 3.75rem);
+  --content: calc(var(--goat-height) + 1rem + var(--headline) * 2 * 1.05);
+  height: calc(var(--stage) + var(--climb-distance));
+  margin-bottom: calc(max(0px, var(--stage) - var(--content)) / -3);
+}
+.hero-stage {
+  top: 4.25rem;
+  height: var(--stage);
+}
+.hero-goat {
+  width: var(--goat-width);
+}
+.hero-headline {
+  font-size: var(--headline);
+  line-height: 1.05;
+}
+.hero-spacer-top {
+  flex-grow: 1;
+}
+.hero-spacer-bottom {
+  flex-grow: calc(1 - 0.5 * min(var(--climb) * 2, 1));
+}
+
+/* a hint to scroll, gone as soon as the climb starts */
+.hero-cue {
+  position: absolute;
+  bottom: 1.5rem;
+  left: calc(50% - 0.75rem);
+  width: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: calc(0.45 - var(--climb) * 6);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-cue {
+    animation: hero-cue 1.8s ease-in-out infinite;
+  }
+}
+@keyframes hero-cue {
+  50% {
+    translate: 0 0.4rem;
+  }
+}
+
+/* the hero text below the goat slides in and fades in as it scrolls into view */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 10% cover 30%;
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    translate: 0 3rem;
+  }
+}
+
+/*
+ * Goat motion from assets/brand/motion: the hat drop of goatly-hat-drop.svg once on load
+ * (.goat-hat-drop, the hero goat) and the idle loops of goatly-idle.svg (.goat-idle): breathing,
+ * blinking, ear and tail flicks and a look up, each at its own pace.
+ */
+.goat-scene .head {
+  transform-origin: 146px 64px;
+}
+.goat-scene .hat {
+  transform-origin: 159px 39px;
+}
+.goat-scene .ear {
+  transform-origin: 149px 48px;
+}
+.goat-scene .eye {
+  transform-origin: 162px 45px;
+}
+.goat-scene .tail {
+  transform-origin: 101px 59px;
+}
+.goat-scene .body {
+  transform-origin: 122px 80px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .goat-hat-drop .hat {
+    animation: goatly-hd-hat 2.7s ease-in-out both;
+  }
+  .goat-hat-drop .head {
+    animation: goatly-hd-head 2.7s ease-in-out both;
+  }
+  .goat-idle .head {
+    animation: goatly-look 11s ease-in-out infinite;
+  }
+  /* after a hat drop, the look up starts once the hat has landed */
+  .goat-idle.goat-hat-drop .head {
+    animation:
+      goatly-hd-head 2.7s ease-in-out both,
+      goatly-look 11s ease-in-out 2.7s infinite;
+  }
+  /* a reload or back/forward navigation skips the hat drop (see gatsby-ssr.tsx) */
+  .is-restored .goat-hat-drop .hat {
+    animation: none;
+  }
+  .is-restored .goat-hat-drop .head {
+    animation: none;
+  }
+  .is-restored .goat-idle.goat-hat-drop .head {
+    animation: goatly-look 11s ease-in-out infinite;
+  }
+  .goat-idle .body {
+    animation: goatly-breathe 4.5s ease-in-out infinite;
+  }
+  .goat-idle .eye {
+    animation: goatly-blink 5.3s infinite;
+  }
+  .goat-idle .ear {
+    animation: goatly-earflick 7.7s infinite;
+  }
+  .goat-idle .tail {
+    animation: goatly-tailflick 6.4s infinite;
+  }
+}
+
+/*
+ * Hat tip (assets/brand/motion/goatly-hat-tip.svg) on .goat-tip: the hat goes up right away (without
+ * the file's short pause, so it reacts instantly) while the pointer is over the goat (or the header link has keyboard focus), stays up, and comes down with a little
+ * overshoot when the pointer leaves. Transitions instead of keyframes, so leaving halfway lowers it
+ * from where it is. On touch screens layout.tsx sets data-tipped for a moment after a tap.
+ *
+ * Nod (goatly-nod.svg) on .head-nod: played by layout.tsx on every click.
+ */
+.goat-scene .head-nod,
+.goat-scene .head-tip {
+  transform-origin: 146px 64px;
+}
+.goat-scene .hat-tip {
+  transform-origin: 159px 39px;
+}
+.goat-scene .eye-wink {
+  transform-origin: 162px 45px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .goat-tip .hat-tip,
+  .goat-tip .head-tip {
+    /* lowering: like the end of goatly-hat-tip.svg, overshoots a little and settles */
+    transition: transform 0.65s cubic-bezier(0.3, 1.6, 0.55, 1);
+  }
+
+  .goat-tip[data-tipped] .hat-tip,
+  a:focus-visible .goat-tip .hat-tip {
+    transform: translate(-2px, -12px) rotate(-22deg);
+    transition: transform 0.4s ease-out;
+  }
+  .goat-tip[data-tipped] .head-tip,
+  a:focus-visible .goat-tip .head-tip {
+    transform: rotate(-5deg);
+    transition: transform 0.4s ease-out;
+  }
+  .goat-tip[data-tipped] .eye-wink,
+  a:focus-visible .goat-tip .eye-wink {
+    animation: goatly-wink 0.48s ease-in-out 0.4s both;
+  }
+
+  /* only where hovering is real (a mouse or trackpad); a tap would leave :hover stuck */
+  @media (hover: hover) {
+    .goat-tip:hover .hat-tip {
+      transform: translate(-2px, -12px) rotate(-22deg);
+      transition: transform 0.4s ease-out;
+    }
+    .goat-tip:hover .head-tip {
+      transform: rotate(-5deg);
+      transition: transform 0.4s ease-out;
+    }
+    .goat-tip:hover .eye-wink {
+      animation: goatly-wink 0.48s ease-in-out 0.4s both;
+    }
+  }
+}
+
+@keyframes goatly-wink {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  25%,
+  75% {
+    transform: scale(1, 0.15);
+  }
+}
+
+@keyframes goatly-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.015, 1.045);
+  }
+}
+
+@keyframes goatly-blink {
+  0%,
+  92% {
+    transform: scale(1, 1);
+  }
+  94% {
+    transform: scale(1, 0.1);
+  }
+  96%,
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes goatly-earflick {
+  0%,
+  84% {
+    transform: rotate(0deg);
+  }
+  87% {
+    transform: rotate(-16deg);
+  }
+  90% {
+    transform: rotate(5deg);
+  }
+  93%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes goatly-tailflick {
+  0%,
+  80% {
+    transform: rotate(0deg);
+  }
+  83% {
+    transform: rotate(-22deg);
+  }
+  86% {
+    transform: rotate(6deg);
+  }
+  89% {
+    transform: rotate(-14deg);
+  }
+  92%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes goatly-look {
+  0%,
+  30% {
+    transform: rotate(0deg);
+  }
+  40%,
+  60% {
+    transform: rotate(-4deg);
+  }
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes goatly-hd-hat {
+  0% {
+    transform: translate(-110px, -70px) rotate(-240deg) scale(1, 1);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.25, 0.7, 0.4, 1);
+  }
+  5.88235% {
+    opacity: 1;
+  }
+  23.5294% {
+    transform: translate(-45px, -38px) rotate(-120deg) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.6);
+  }
+  38.2353% {
+    transform: translate(0px, 0px) rotate(10deg) scale(1.1, 0.85);
+  }
+  45.5882% {
+    transform: translate(0px, -3px) rotate(-6deg) scale(0.96, 1.06);
+  }
+  52.9412% {
+    transform: translate(0px, 0px) rotate(3deg) scale(1, 1);
+  }
+  60.2941% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+  }
+  73.5294% {
+    transform: translate(1px, -1px) rotate(5deg) scale(1, 1);
+  }
+  83.8235% {
+    transform: translate(0px, 0px) rotate(-2deg) scale(1, 1);
+  }
+  91.1765%,
+  100% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1, 1);
+    opacity: 1;
+  }
+}
+
+@keyframes goatly-hd-head {
+  0%,
+  11.7647% {
+    transform: rotate(0deg);
+  }
+  23.5294% {
+    transform: rotate(-7deg);
+  }
+  35.2941% {
+    transform: rotate(-5deg);
+  }
+  41.1765% {
+    transform: rotate(7deg);
+  }
+  50% {
+    transform: rotate(-2deg);
+  }
+  64.7059%,
+  79.4118% {
+    transform: rotate(-9deg);
+  }
+  91.1765% {
+    transform: rotate(1deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}

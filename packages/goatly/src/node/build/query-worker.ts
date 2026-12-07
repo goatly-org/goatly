@@ -41,6 +41,7 @@ export interface QueryWorkerData {
 export interface WorkerRenderJob {
   renderer: RendererOptions
   manifest: Manifest
+  cssCodeSplit: boolean
   root: string
   base: string
   pagePrefix: string
@@ -279,19 +280,29 @@ async function main(data: QueryWorkerData) {
       cacheRun: data.cacheRun,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
+    /** the budget of a heap check that runs (one the main thread writes meanwhile applies next) */
+    let checkBudget: number | undefined
     /** the heap (MB) this worker measures itself against: the budget it was given, if any */
     const budget = () =>
-      (control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb
+      checkBudget ?? ((control && Atomics.load(control, WorkerControl.BUDGET)) || data.heapBudgetMb)
     // (only without a budget – on Bun the statistics walk the whole heap)
     const v8 = await import("node:v8")
     let limitMb: number | undefined
     const heapLimitMb = () => (limitMb ??= v8.getHeapStatistics().heap_size_limit / 1048576)
     let slimFor = budget() ?? heapLimitMb()
     setSlimNodesHeap(slimFor)
+    /**
+     * the most the heap was (MB) since this worker last gave memory back to the OS (a release of
+     * its caches ends with a memory-reducing collection): V8 keeps the pages of a heap that
+     * shrinks, so this is what the heap took from the machine
+     */
+    let peakMb = 0
     /** publishes the heap in use (the adaptive pool sizes budgets and picks workers by it) */
     const publish = () => {
       if (!control) return
-      Atomics.store(control, WorkerControl.HEAP, Math.round(heapUsedMb()))
+      const used = Math.round(heapUsedMb())
+      Atomics.store(control, WorkerControl.HEAP, used)
+      if (used > peakMb) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
       Atomics.add(control, WorkerControl.BEAT, 1)
     }
     // pages whose queries read SitePage nodes these nodes don't have (also while starting, e.g. in
@@ -378,7 +389,10 @@ async function main(data: QueryWorkerData) {
     let collectedMb: number | undefined
     const gcWatch = watchGarbageCollections(({ start, ms, major }) => {
       work.collected(start, ms)
-      if (major) collectedMb = heapUsedMb()
+      if (!major) return
+      collectedMb = heapUsedMb()
+      // (an upper bound of the live heap, for the adaptive pool – at no cost)
+      if (control) Atomics.store(control, WorkerControl.LIVE, Math.round(collectedMb))
     })
     /**
      * the heap (MB) the guard measures against (see heapRatio): the budget, at most the heap limit
@@ -412,22 +426,57 @@ async function main(data: QueryWorkerData) {
     /** what the guard measured against at its last check */
     let guardBudget = measuredAgainst()
     /**
+     * the results (bytes) this worker held for rendering when the guard measured what the heap has
+     * to hold – when it last dropped the caches, and when the heap came back after that: they were
+     * in those heaps
+     */
+    let heldAtRelease = 0
+    let heldAtRebound = 0
+    /**
      * Checks the heap after a batch (see createHeapGuard) against the current budget: what the
      * guard knows about the heap follows a budget the adaptive pool changed (a lower one applies
      * with this check); the slim nodes follow it, too
      */
     const checkHeap = () => {
+      // (one budget for the whole check – the main thread may write another while a collection
+      // runs: what the guard measures would be shares of different budgets)
+      checkBudget = budget()
+      try {
+        measureHeap()
+      } finally {
+        checkBudget = undefined
+      }
+    }
+    function measureHeap() {
       const now = measuredAgainst()
       if (now && guardBudget && now !== guardBudget) guard.rescale(guardBudget / now)
       guardBudget = now
       const forSlim = budget() ?? heapLimitMb()
       if (Math.abs(forSlim - slimFor) >= 0.25 * slimFor) setSlimNodesHeap((slimFor = forSlim))
       const checks = guard.checks
+      const releases = guard.releases
+      const rebound = guard.rebound
       guard.afterBatch()
+      // (by the estimate the pool adds to the budget for the results held now, see `bufferedMb`)
+      if (guard.releases !== releases) heldAtRelease = bufferedBytes
+      if (guard.rebound > rebound) heldAtRebound = bufferedBytes
       timings.guard = { ms: guard.forcedMs, releases: guard.releases }
-      // (the live heap, right after a check: the adaptive pool sizes what a worker needs by it)
-      if (control && guard.checks !== checks)
-        Atomics.store(control, WorkerControl.LIVE, Math.round(heapUsedMb()))
+      if (control) {
+        const used = Math.round(heapUsedMb())
+        // (the live heap, right after a check: an upper bound of what the worker needs)
+        if (guard.checks !== checks) Atomics.store(control, WorkerControl.LIVE, used)
+        // (the caches were dropped and the memory went back to the OS: what the heap takes from
+        // the machine starts here again)
+        if (guard.releases !== releases) Atomics.store(control, WorkerControl.PEAK, (peakMb = used))
+        // what the heap has to hold, as the releases told (what the last one left, or what the
+        // heap came back to) – without the results it held for rendering then, which come and go
+        // (those held now are no measure of those heaps)
+        const need = Math.max(
+          guard.left * (now ?? 0) - heldAtRelease / 1048576,
+          guard.rebound * (now ?? 0) - heldAtRebound / 1048576,
+        )
+        if (need > 0) Atomics.store(control, WorkerControl.NEED, Math.max(1, Math.round(need)))
+      }
       publish()
     }
 
@@ -667,7 +716,7 @@ async function main(data: QueryWorkerData) {
         await renderThread?.close()
         renderThread = undefined
         try {
-          assets = new AssetResolver(job.manifest, job.root, job.base)
+          assets = new AssetResolver(job.manifest, job.root, job.base, job.cssCodeSplit)
           renderer =
             (wantsRenderThread(true) ? await startRenderThreadFor(job.renderer) : undefined) ??
             (await createRenderer(job.renderer))

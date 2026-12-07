@@ -29,7 +29,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,345 packages, 443 MB, with 46 npm audit vulnerabilities; goatly 0.1.1 installs 51 packages, 53 MB, with 0 vulnerabilities." />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,343 packages, 442 MB, with 64 npm audit vulnerabilities; goatly 0.3.1 installs 50 packages, 53 MB, with 0 vulnerabilities." />
 </picture>
 
 How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size).
@@ -234,6 +234,11 @@ plugins' `onPluginInit`, like in Gatsby's workers, but without `onPreInit` and w
 State it needs should come from `onPluginInit` or the plugin options. The plugin options arrive as
 bootstrap left them, already for `onPluginInit`. `onCreateWebpackConfig` and `onCreateBabelConfig`
 run in the main process.
+
+A page links the CSS that its own modules import, plus the site's global CSS (what `gatsby-browser`
+imports), where Gatsby gives every page the CSS of the whole site. For a site whose pages rely on
+rules from other pages' CSS files, `vite: { build: { cssCodeSplit: false } }` builds one stylesheet
+with all of the site's CSS, which every page links (or inlines, with `inlineCss`).
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from

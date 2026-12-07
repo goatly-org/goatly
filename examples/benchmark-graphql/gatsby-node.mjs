@@ -24,6 +24,15 @@ import {
 //
 // Unlike the toolkit it doesn't page with cursors, alias fields with arguments or source changes
 // only (sourceNodeChanges): every build fetches every entry.
+//
+// PROFILE=large (set it for the API, too: its entries are bigger then) adds the pages of a
+// content-heavy site, whose queries read far more than a page's own entry:
+//
+// - every article page lists the newest articles that share one of its tags;
+// - /search/ holds an index of every article and product, as sites with a local search build it;
+// - /archive/<year>/<month>/ lists the articles of a month (a range of dates);
+// - /feeds/<category>/ has the newest 100 articles of a category with their full text.
+const large = process.env.PROFILE === "large"
 const apiUrl = process.env.GRAPHQL_URL ?? "http://127.0.0.1:4200/graphql"
 const prefix = "Cms_"
 const perPage = 100
@@ -197,6 +206,7 @@ export const createPages = async ({ graphql, actions }) => {
         nodes {
           id
           slug
+          ${large ? "publishedAt tags { slug }" : ""}
         }
       }
       allCmsProduct {
@@ -247,7 +257,14 @@ export const createPages = async ({ graphql, actions }) => {
         context: { id: node.id, slug: node.slug },
       })
   }
-  pagesOf(data.allCmsArticle.nodes, "articles", template("article"))
+  if (large) {
+    for (const node of data.allCmsArticle.nodes)
+      actions.createPage({
+        path: `/articles/${node.slug}/`,
+        component: template("article"),
+        context: { id: node.id, slug: node.slug, large, tags: node.tags.map((tag) => tag.slug) },
+      })
+  } else pagesOf(data.allCmsArticle.nodes, "articles", template("article"))
   pagesOf(data.allCmsProduct.nodes, "products", template("product"))
   pagesOf(data.allCmsLanding.nodes, "landing", template("landing"))
   pagesOf(data.allCmsAuthor.nodes, "authors", template("author"))
@@ -262,5 +279,29 @@ export const createPages = async ({ graphql, actions }) => {
       path: i === 0 ? "/" : `/page/${i + 1}/`,
       component: template("list"),
       context: { limit: perList, skip: i * perList, numPages, currentPage: i + 1 },
+    })
+  if (!large) return
+  actions.createPage({ path: "/search/", component: template("search"), context: {} })
+  // (the articles are sorted by date: the months from the oldest to the newest)
+  const month = (date) => date.slice(0, 7)
+  const newest = new Date(data.allCmsArticle.nodes[0].publishedAt)
+  const oldest = new Date(data.allCmsArticle.nodes.at(-1).publishedAt)
+  for (
+    let from = new Date(Date.UTC(oldest.getUTCFullYear(), oldest.getUTCMonth(), 1));
+    from <= newest;
+  ) {
+    const to = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1))
+    actions.createPage({
+      path: `/archive/${month(from.toISOString()).replace("-", "/")}/`,
+      component: template("archive"),
+      context: { from: from.toISOString(), to: to.toISOString(), month: month(from.toISOString()) },
+    })
+    from = to
+  }
+  for (const node of data.allCmsCategory.nodes)
+    actions.createPage({
+      path: `/feeds/${node.slug}/`,
+      component: template("feed"),
+      context: { id: node.id, slug: node.slug },
     })
 }

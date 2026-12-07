@@ -8,9 +8,8 @@ import type { RedactPatch } from "../redact-patches"
  * practice the page) on any difference. React 19 never patches up attributes: it keeps the server's
  * element with the server's attribute values, style and inner HTML (it only warns in development,
  * here through onRecoverableError), and so does this patch; production builds skip the comparison,
- * like React. One exception: a value with one of Redact's `useId` ids (`:R…`) still re-creates the
- * DOM, because Redact counts those ids in render order where React's follow the tree, so they differ
- * when the order differs, and keeping the server's ids would leave the client's pointing to nothing.
+ * like React. One exception: a value with a `useId` id (`_R_…_`, or Redact's own `:R…`) still
+ * re-creates the DOM: keeping the server's ids would leave the client's pointing to nothing.
  *
  * Text differences still re-create the DOM (React does too), except inside an element with
  * `suppressHydrationWarning` (also when it is the element's only content and the server rendered
@@ -24,13 +23,14 @@ export const patches: RedactPatch[] = [
     name: "hydration keeps the server's attributes, style and inner HTML (like React 19)",
     file: "dist/dom/features/hydration/full.js",
     edits: [
-      // Redact's useId counts in render order (React's ids follow the tree), so an id that differs
-      // is a different render order: those differences still re-create the DOM, else the client's
-      // ids would point to nothing. An id (`:R` and base 36) on its own or in a value derived from
-      // it (`:R1-label`, `field-:R3`, `:R1 :R2`), not inside a word (`mailto:Robin@…`).
+      // An id that differs means the tree differs (with the use-id patch; else Redact's ids count
+      // in render order): those differences still re-create the DOM, else the client's ids would
+      // point to nothing. An id on its own or in a value derived from it: React's form
+      // (`_R_1_`, `_R_1H2_`, see use-id.ts) anywhere, or Redact's (`:R` and base 36, `:R1-label`,
+      // `field-:R3`, `:R1 :R2`), not inside a word (`mailto:Robin@…`).
       [
         "let hydrationProbeDocument;\n",
-        'let hydrationProbeDocument;\nconst goatlyHasHydrationId = (value) => typeof value === "string" && /(?:^|[^0-9A-Za-z]):R[0-9a-z]+/.test(value);\n',
+        'let hydrationProbeDocument;\nconst goatlyHasHydrationId = (value) => typeof value === "string" && /_R_[0-9a-v]+(?:H[0-9a-v]+)?_|(?:^|[^0-9A-Za-z]):R[0-9a-z]+/.test(value);\n',
       ],
       // like React, production builds do not compare the other attributes (nothing would change)
       [
