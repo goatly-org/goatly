@@ -12,8 +12,8 @@ import { hasNative } from "../src/node/native"
 
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery-libvips")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const PORT = 9411
-const DEV_PORT = 9412
+const PORT = 9461
+const DEV_PORT = 9462
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const PAGES = ["index.html", "about/index.html", "photos/sea/index.html", "legacy/index.html"]
 
