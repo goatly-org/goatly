@@ -31,7 +31,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,345 packages, 443 MB, with 46 npm audit vulnerabilities; goatly 0.1.1 installs 51 packages, 53 MB, with 0 vulnerabilities." />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,343 packages, 442 MB, with 64 npm audit vulnerabilities; goatly 0.3.1 installs 50 packages, 53 MB, with 0 vulnerabilities." />
 </picture>
 
 How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size).
