@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from "react"
-import { Link } from "goatly"
+import { Link, graphql, useStaticQuery } from "goatly"
 import { useReveal } from "./in-view"
 import { Wordmark } from "./wordmark"
 
 export const GITHUB = "https://github.com/goatly-org/goatly"
+const NPM = "https://www.npmjs.com/package/goatly"
 
 export const link =
   "underline underline-offset-3 hover:decoration-hat focus-visible:outline-2 focus-visible:outline-hat"
@@ -115,11 +116,29 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
   useClimbProgress(isHome)
   useGoatReactions()
   useReveal(pathname)
+  const { site } = useStaticQuery<{ site: { siteMetadata: { version: string } } }>(graphql`
+    query SiteVersion {
+      site {
+        siteMetadata {
+          version
+        }
+      }
+    }
+  `)
+  const { version } = site.siteMetadata
   return (
     <>
       <header className="fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">
         <nav className="mx-auto grid max-w-5xl grid-cols-[1fr_auto_1fr] items-center gap-6 px-6 py-4">
-          <div className="flex items-center gap-6" />
+          <div className="flex items-center gap-6">
+            <a
+              href={NPM}
+              aria-label={`goatly ${version} on npm`}
+              className="rounded-full border border-ear px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat dark:border-edge dark:hover:border-hat"
+            >
+              v{version}
+            </a>
+          </div>
           <Link
             to="/"
             aria-label="goatly home"

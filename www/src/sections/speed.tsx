@@ -22,7 +22,8 @@ export function SpeedSection() {
           eyebrow="21,022 pages"
           title={
             <>
-              Up to <span className="text-hat">6×</span> faster builds.
+              <span className="text-hat">2×</span> to <span className="text-hat">6×</span> faster
+              builds.
             </>
           }
         />
@@ -35,23 +36,24 @@ export function SpeedSection() {
             <CountUp to={75} suffix="%" className="stat-number text-hat" />
             <span className="stat-label text-cream">less peak memory</span>
             <Meter share={1057 / 4245} />
-            <span className="stat-note">1,057 MB. Gatsby: 4,245 MB</span>
+            <span className="stat-note">Cold build on Node: 1,057 MB. Gatsby: 4,245 MB</span>
           </li>
           <li data-reveal="" className="rise" style={nth(1)}>
             <CountUp to={20} suffix="×" className="stat-number text-hat" />
             <span className="stat-label text-cream">faster bundling</span>
             <Meter share={0.8 / 16.3} />
-            <span className="stat-note">Rolldown 0.8 s. webpack: 16.3 s</span>
+            <span className="stat-note">One phase of the cold build: 0.8 s. Gatsby: 16.3 s</span>
           </li>
           <li data-reveal="" className="rise" style={nth(2)}>
             <CountUp to={105022} duration={2200} className="stat-number text-hat" />
             <span className="stat-label text-cream">pages in one build</span>
-            <span className="stat-note">274 s cold, 21 s warm, 1.8 GB</span>
+            <span className="stat-note">On Node: 274 s cold, 21 s warm, 1.8 GB</span>
           </li>
         </ul>
 
         <p className="footnote text-cream/60">
-          20,000 Markdown posts on 4 cores and 15 GB, against Gatsby 5.16.1.{" "}
+          One benchmark site: 20,000 Markdown posts on machines with 4 cores and 15 GB, against
+          Gatsby 5.16.1. Other sites will differ.{" "}
           <a href={`${GITHUB}/blob/develop/docs/benchmarks.md`} className={link}>
             Benchmarks
           </a>

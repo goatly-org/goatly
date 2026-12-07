@@ -152,8 +152,8 @@
 }
 
 /*
- * Install: one dot per package. All of Gatsby's 1,345 dots are there at first; then they fade row
- * by row from the bottom, and the first row (goatly's 51) turns yellow.
+ * Install: one dot per package. All of Gatsby's dots are there at first; then they fade row
+ * by row from the bottom, and the first row (goatly's) turns yellow.
  */
 .package-dots .dot-old {
   fill: var(--color-cream);

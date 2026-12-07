@@ -3,12 +3,14 @@ import { CountUp } from "../components/count-up"
 import { GITHUB, link } from "../components/layout"
 import { container, nth, SectionHead } from "../components/section"
 
-// docs/benchmarks.md#install-size: a fresh npm install with React 18, Gatsby 5.16.1 and goatly 0.1.1
-const GATSBY = { packages: 1345, megabytes: 443, vulnerabilities: 46 }
-const GOATLY = { packages: 51, megabytes: 53, vulnerabilities: 0 }
+// docs/benchmarks.md#install-size: a fresh npm install with React 18 and npm audit on 7 December
+// 2026, of Gatsby 5.16.1 and goatly 0.3.1
+const MEASURED = { gatsby: "5.16.1", goatly: "0.3.1", on: "7 December 2026" }
+const GATSBY = { packages: 1343, megabytes: 442, vulnerabilities: 64 }
+const GOATLY = { packages: 50, megabytes: 53, vulnerabilities: 0 }
 
-// One dot per package, 51 in a row: goatly's packages are the first row, Gatsby's fill 26 rows
-// and 19 dots of the next one.
+// One dot per package, 50 in a row: goatly's packages are the first row, Gatsby's fill 26 rows
+// and 43 dots of the next one.
 const COLUMNS = GOATLY.packages
 const FULL_ROWS = Math.floor(GATSBY.packages / COLUMNS)
 const REST = GATSBY.packages % COLUMNS
@@ -158,8 +160,8 @@ export function InstallSection() {
         </div>
       </div>
       <p className="footnote">
-        <code>npm install</code> and <code>npm audit</code> with React 18: Gatsby 5.16.1 and goatly
-        0.1.1.{" "}
+        A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {MEASURED.on}:
+        goatly {MEASURED.goatly} and Gatsby {MEASURED.gatsby}.{" "}
         <a href={`${GITHUB}/blob/develop/docs/benchmarks.md#install-size`} className={link}>
           How it was measured
         </a>

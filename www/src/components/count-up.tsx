@@ -11,7 +11,7 @@ function format(value: number, decimals: number) {
 /**
  * A number that counts from `from` to `to` when it scrolls into view. The markup holds the final
  * number. An invisible copy of it keeps the width while the digits change, unless the count starts
- * from a wider number (1,345 down to 51): then what follows the number moves along with it.
+ * from a wider number (1,343 down to 50): then what follows the number moves along with it.
  */
 export function CountUp({
   from = 0,
