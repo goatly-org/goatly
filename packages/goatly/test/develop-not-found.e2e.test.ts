@@ -200,15 +200,21 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
       await held
       await route.continue()
     })
+    let connected!: () => void
+    const clientConnected = new Promise<void>((resolve) => (connected = resolve))
     const announced = new Promise<void>((resolve) => {
       page.on("websocket", (socket: any) =>
         socket.on("framereceived", (frame: any) => {
-          if (String(frame.payload).includes("goatly:data-update")) resolve()
+          const payload = String(frame.payload)
+          if (payload.includes(`"type":"connected"`)) connected()
+          if (payload.includes("goatly:data-update")) resolve()
         }),
       )
     })
     const response = await page.goto(url("/data/five/"), { waitUntil: "commit" })
     expect(response.status()).toBe(404)
+    // (an update sent before Vite's client connects never reaches the page)
+    await clientConnected
     fs.writeFileSync(path.join(dir, "data/five"), "")
     expect((await fetch(url("/__refresh"), { method: "POST" })).status).toBe(200)
     await announced
