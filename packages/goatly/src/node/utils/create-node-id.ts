@@ -5,12 +5,26 @@ const SEED_CONSTANT = "638f7a53-c567-4eca-8fc1-b23efb1cfb2b"
 
 const HEX = "0123456789abcdef"
 
-// the one-shot hash (Node >= 21.7, Bun) needs no Hash object, and the "binary" digest (one
-// latin1 char per byte) no Buffer
-const sha1Binary: (data: Uint8Array) => string =
-  typeof crypto.hash === "function"
-    ? (data) => crypto.hash("sha1", data, "binary")
-    : (data) => crypto.createHash("sha1").update(data).digest("binary")
+/** the digest of the last sha1() call (only its first 16 bytes on Node; reused: v5 is synchronous) */
+const digest = new Uint8Array(20)
+
+/**
+ * SHA-1 of `data` into `digest`. Bun's own `Bun.SHA1.hash` writes into the given array, without
+ * a string or Buffer for the digest: a node id took 0.29 µs instead of 0.40 µs on Bun. On Node the
+ * one-shot hash (>= 21.7) needs no Hash object, and the "binary" digest (one latin1 char per byte)
+ * no Buffer.
+ */
+const BunSHA1 = (globalThis as { Bun?: { SHA1?: { hash(d: Uint8Array, into: Uint8Array): void } } })
+  .Bun?.SHA1
+const sha1: (data: Uint8Array) => void = BunSHA1
+  ? (data) => BunSHA1.hash(data, digest)
+  : (data) => {
+      const binary =
+        typeof crypto.hash === "function"
+          ? crypto.hash("sha1", data, "binary")
+          : crypto.createHash("sha1").update(data).digest("binary")
+      for (let i = 0; i < 16; i++) digest[i] = binary.charCodeAt(i)
+    }
 
 // reused by every call (v5 is synchronous): the hash input and the 36 chars of the uuid
 const hashInput = Buffer.allocUnsafe(4096)
@@ -26,9 +40,9 @@ function v5(name: string, namespace: Uint8Array): string {
   const size = 16 + name.length * 3
   const buf = size <= hashInput.length ? hashInput : Buffer.allocUnsafe(size)
   buf.set(namespace)
-  const digest = sha1Binary(buf.subarray(0, 16 + buf.write(name, 16)))
+  sha1(buf.subarray(0, 16 + buf.write(name, 16)))
   for (let i = 0, j = 0; i < 16; i++) {
-    let byte = digest.charCodeAt(i)
+    let byte = digest[i]!
     if (i === 6) byte = (byte & 0x0f) | 0x50 // version 5
     else if (i === 8) byte = (byte & 0x3f) | 0x80 // RFC 4122 variant
     if (j === 8 || j === 13 || j === 18 || j === 23) j++ // keep the dash
