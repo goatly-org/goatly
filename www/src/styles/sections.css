@@ -238,22 +238,6 @@
  * The build race (components/race.tsx). --fill is the share of the track a bar has reached;
  * without it (the markup) the bar is at --final, the finished race.
  */
-.race-tab {
-  @apply cursor-pointer rounded-full border border-edge px-4 py-2 text-sm font-bold text-cream/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
-  transition:
-    color 0.15s,
-    background-color 0.15s,
-    border-color 0.15s;
-  &:hover {
-    border-color: var(--color-horn);
-    color: var(--color-cream);
-  }
-  &[aria-pressed="true"] {
-    border-color: var(--color-hat);
-    background: var(--color-hat);
-    color: var(--color-charcoal);
-  }
-}
 .race-track {
   display: flex;
   align-items: center;

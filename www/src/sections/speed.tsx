@@ -19,11 +19,10 @@ export function SpeedSection() {
     <section className="band py-24 md:py-40">
       <div className={container}>
         <SectionHead
-          eyebrow="21,022 pages"
+          eyebrow="Cold build, 21,022 pages"
           title={
             <>
-              <span className="text-hat">2×</span> to <span className="text-hat">6×</span> faster
-              builds.
+              Up to <span className="text-hat">2.8×</span> faster builds.
             </>
           }
         />
