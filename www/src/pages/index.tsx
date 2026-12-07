@@ -2,14 +2,27 @@ import type { HeadFC } from "goatly"
 import { GoatScene } from "../components/goat"
 import { GITHUB, link } from "../components/layout"
 import { container, Mark } from "../components/section"
-import { Terminal } from "../components/terminal"
+import { Terminal, type TerminalSession } from "../components/terminal"
 import { CtaSection } from "../sections/cta"
 import { EngineSection } from "../sections/engine"
 import { InstallSection } from "../sections/install"
 import { SpeedSection } from "../sections/speed"
 import { TrailSection } from "../sections/trail"
 
-const commands = ["npm install goatly react react-dom", "npx goatly develop"]
+// who sets goatly up: the commands to type, or a prompt for a coding agent
+const sessions: TerminalSession[] = [
+  {
+    name: "Human",
+    prompt: "$",
+    lines: ["npm install goatly react react-dom", "npx goatly develop"],
+  },
+  {
+    name: "Agent",
+    prompt: ">",
+    message: true,
+    lines: ["Migrate this Gatsby site to goatly.", "Docs: github.com/goatly-org/goatly"],
+  },
+]
 
 export default function IndexPage() {
   return (
@@ -44,7 +57,7 @@ export default function IndexPage() {
         </section>
 
         <section className="mx-auto flex max-w-2xl flex-col items-center pt-8 pb-12 text-center md:pb-16">
-          <Terminal commands={commands} className="reveal mb-10 w-full max-w-md" />
+          <Terminal sessions={sessions} className="reveal mb-10 w-full max-w-md" />
           <p className="reveal flex flex-wrap items-center justify-center gap-6">
             <a href={GITHUB} className="button">
               Get started on GitHub

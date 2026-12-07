@@ -109,17 +109,45 @@
 [data-reveal="pending"] .terminal-last {
   opacity: 0;
 }
+/* typed at its entrance, and (.terminal-switched) after a switch to another session */
+.terminal {
+  --start: 0.5s;
+}
 [data-reveal="in"] .terminal-typed {
   animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
-    calc(0.5s + var(--before) * var(--key)) backwards;
+    calc(var(--start) + var(--before) * var(--key)) backwards;
 }
-/* the caret waits for the last command */
+/* the caret waits for the last line */
 [data-reveal="in"] .terminal-last {
   animation:
     terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
-      calc(0.5s + var(--before) * var(--key)) backwards,
+      calc(var(--start) + var(--before) * var(--key)) backwards,
     terminal-caret 1.1s steps(1) infinite,
-    terminal-wait 1ms calc(0.5s + var(--before) * var(--key)) backwards;
+    terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-switched {
+    --start: 0.12s;
+    --key: 18ms;
+  }
+  .terminal-switched .terminal-typed {
+    animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+      calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+  .terminal-switched .terminal-last {
+    animation:
+      terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+        calc(var(--start) + var(--before) * var(--key)) backwards,
+      terminal-caret 1.1s steps(1) infinite,
+      terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+}
+.terminal-tab {
+  @apply rounded-md px-2 py-0.5 font-sans text-xs font-bold text-horn hover:text-cream focus-visible:outline-2 focus-visible:outline-hat;
+}
+.terminal-tab[aria-selected="true"] {
+  background: color-mix(in oklab, var(--color-cream) 14%, transparent);
+  color: var(--color-cream);
 }
 @keyframes terminal-type {
   from {
