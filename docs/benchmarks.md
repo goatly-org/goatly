@@ -435,20 +435,22 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 ## Install size
 
 The chart in the [README](../README.md): a fresh `npm install` into an empty project (`npm init -y`)
-on 29 November 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.1.1.
-goatly 0.1.1 is not on npm yet: it was built and packed from this repository (`pnpm build`, then
-`pnpm pack` in `packages/goatly-wasm` and `packages/goatly`), together with `@goatly/wasm`, the
-WebAssembly side of the page queries goatly depended on then; goatly no longer has that package,
-and the numbers below include it. Both installs include `react@18` and `react-dom@18`:
+on 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.3.1,
+both from npm. Both installs include `react@18` and `react-dom@18`:
 
-|                                            |                                                       Gatsby 5.16.1 |       goatly 0.1.1 |
+|                                            |                                                       Gatsby 5.16.1 |       goatly 0.3.1 |
 | ------------------------------------------ | ------------------------------------------------------------------: | -----------------: |
-| Packages installed                         |                                                               1,345 |     51 (26× fewer) |
-| Files in `node_modules`                    |                                                              59,628 |              1,893 |
-| Size of `node_modules` (sum of file sizes) |                                                              443 MB | 53 MB (8× smaller) |
+| Packages installed                         |                                                               1,343 |     50 (27× fewer) |
+| Files in `node_modules`                    |                                                              59,630 |              1,888 |
+| Size of `node_modules` (sum of file sizes) |                                                              442 MB | 53 MB (8× smaller) |
 | Disk usage of `node_modules` (`du`)        |                                                              663 MB |              59 MB |
-| `npm audit`                                | 46 vulnerabilities (27 high, 13 moderate, 6 low) from 24 advisories |                  0 |
+| `npm audit`                                | 64 vulnerabilities (30 high, 28 moderate, 6 low) from 26 advisories |                  0 |
 
+- An earlier measurement, on 29 November 2026 with goatly 0.1.1 (packed from this repository,
+  with the `@goatly/wasm` package goatly depended on then): 51 packages and 53 MB, against 1,345
+  packages, 443 MB and 46 vulnerabilities from 24 advisories for the same Gatsby 5.16.1. Gatsby's
+  numbers changed without a new release: its dependency ranges resolve to newer versions, and
+  advisories are published over time.
 - Native binaries are installed for the platform only, so the sizes differ a little on macOS and
   Windows. The largest parts: Gatsby's 31 `@parcel` packages (189 MB, 158 MB of them
   `@parcel/transformer-js`), TypeScript's native binary (28 MB), sharp (18 MB), `gatsby` itself
@@ -463,11 +465,10 @@ and the numbers below include it. Both installs include `react@18` and `react-do
   npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
   ```
 
-  and, with goatly's tarball (`pnpm pack` in `packages/goatly`, or `goatly` from npm once 0.1.1 is
-  published; the numbers above also include the `goatly-wasm-0.1.1.tgz` of that time):
+  and
 
   ```bash
-  npm init -y && npm install ./goatly-0.1.1.tgz react@18 react-dom@18 && npm audit
+  npm init -y && npm install goatly@0.3.1 react@18 react-dom@18 && npm audit
   ```
 
   The package count is npm's `added … packages`, the sizes are `du -sb --apparent-size node_modules`
