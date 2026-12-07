@@ -4,6 +4,7 @@ packages:
   - packages/goatly-redact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
   - examples/*
+  - www
 
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
 # "gatsby" is goatly 0.1.1.
