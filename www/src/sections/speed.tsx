@@ -43,10 +43,11 @@ export function SpeedSection() {
             <span className="stat-note">One phase of the cold build: 0.8 s. Gatsby: 16.3 s</span>
           </li>
           <li data-reveal="" className="rise" style={nth(2)}>
-            <CountUp to={105022} duration={2200} className="stat-number text-hat" />
-            <span className="stat-label text-cream">pages built in under 5 minutes</span>
+            <CountUp to={2.7} decimals={1} suffix="×" className="stat-number text-hat" />
+            <span className="stat-label text-cream">faster sourcing</span>
+            <Meter share={7.2 / 19.1} />
             <span className="stat-note">
-              A site of 100,000 Markdown posts: 274 s cold on Node, 1.8 GB peak memory
+              Another phase, reading the 20,000 Markdown files: 7.2 s. Gatsby: 19.1 s
             </span>
           </li>
         </ul>
