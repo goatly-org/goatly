@@ -7,7 +7,7 @@ vi.stubGlobal("__BASE_PATH__", "")
 vi.stubGlobal("__PATH_PREFIX__", "")
 vi.stubGlobal("__TRAILING_SLASH__", "always")
 
-const { HOVER_DELAY_MS, Link, LinkProvider, useLink, useLinkConfig } =
+const { HOVER_DELAY_MS, Link, LinkProvider, navigate, useLink, useLinkConfig } =
   await import("../src/runtime/link")
 const { LocationContext } = await import("../src/runtime/router")
 type GatsbyLinkProps = import("../src/runtime/link").GatsbyLinkProps
@@ -86,6 +86,35 @@ describe("Link", () => {
         </Link>,
       ),
     ).toBe('<a href="/about/">About</a>')
+  })
+
+  it("keeps the path of a file as it is, like Gatsby (no slash after .html)", () => {
+    const href = (to: string, pathname?: string) =>
+      /href="([^"]*)"/.exec(render(<Link to={to}>x</Link>, pathname))![1]
+    const files = ["/docs/intro.html", "/sitemap.xml", "/data/site.json", "/files/guide.pdf"]
+    for (const option of ["always", "never", "ignore"]) {
+      vi.stubGlobal("__TRAILING_SLASH__", option)
+      for (const to of files) expect([option, href(to)]).toEqual([option, to])
+      expect(href("/docs/intro.html?a=1#top")).toBe("/docs/intro.html?a=1#top")
+      // (relative to the current page)
+      expect(href("intro.html", "/docs/")).toBe("/docs/intro.html")
+    }
+    vi.stubGlobal("__TRAILING_SLASH__", "always")
+    // the link of the current page is the page's path: it is active
+    expect(render(<Link to="/docs/intro.html">x</Link>, "/docs/intro.html")).toBe(
+      '<a aria-current="page" href="/docs/intro.html">x</a>',
+    )
+    // only files: a dot elsewhere is part of a page's name
+    expect(href("/docs/v1.2")).toBe("/docs/v1.2/")
+    expect(href("/docs/intro.html/edit")).toBe("/docs/intro.html/edit/")
+    // navigate() rewrites paths the same way
+    vi.stubGlobal("window", { ...win, location: { pathname: "/" } })
+    navigate("/docs/intro.html")
+    navigate("/docs/intro")
+    expect(win.___navigate.mock.calls).toEqual([
+      ["/docs/intro.html", undefined],
+      ["/docs/intro/", undefined],
+    ])
   })
 
   it("renders `as` with the link's props and navigates on click", () => {

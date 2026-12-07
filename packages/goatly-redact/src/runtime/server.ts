@@ -45,8 +45,21 @@ function renderTimeout(value: string | undefined): number | undefined {
  */
 const BODY_START_ID = "__goatly_body_start"
 const BODY_START = `<template id="${BODY_START_ID}"></template>`
+/**
+ * Renders the page at the root of the tree for `useId`, as in the browser, though it comes after
+ * BODY_START here (@goatly/redact's use-id patch of Redact, see redact-patches/use-id.ts)
+ */
+function TreeRoot({ children }: { children: ReactNode }) {
+  return children
+}
+;(TreeRoot as unknown as Record<symbol, boolean>)[Symbol.for("goatly.redact.treeRoot")] = true
 const withBodyStart = (element: ReactNode) =>
-  createElement(Fragment, null, createElement("template", { id: BODY_START_ID }), element)
+  createElement(
+    Fragment,
+    null,
+    createElement("template", { id: BODY_START_ID }),
+    createElement(TreeRoot, null, element),
+  )
 
 /** Splits rendered markup at BODY_START: the hoisted resources, and the markup itself. */
 function splitAtBodyStart(html: string): { hoisted: string; markup: string } {
