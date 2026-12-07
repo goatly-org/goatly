@@ -10,13 +10,13 @@ export function SectionHead({
   title,
   children,
 }: {
-  eyebrow: string
+  eyebrow?: string
   title: ReactNode
   children?: ReactNode
 }) {
   return (
     <header data-reveal="" className="mx-auto mb-14 max-w-3xl text-center md:mb-20">
-      <p className="eyebrow rise">{eyebrow}</p>
+      {eyebrow && <p className="eyebrow rise">{eyebrow}</p>}
       <h2
         className="rise font-display text-[clamp(2.25rem,7vw,4.5rem)] leading-none font-extrabold tracking-tight text-balance"
         style={nth(1)}
