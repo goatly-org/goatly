@@ -80,15 +80,8 @@ export function TrailSection() {
               </g>
             </g>
           ))}
-          {/* base camp */}
-          <svg
-            x="46"
-            y="262"
-            width="116"
-            height="100"
-            viewBox="20 30 162 140"
-            className="goat-idle"
-          >
+          {/* base camp: a small goat that stands still (no idle loops, no nod, see layout.tsx) */}
+          <svg x="92" y="299" width="72" height="62" viewBox="20 30 162 140" className="goat-still">
             <GoatScene variant="static" outline shadow={false} />
           </svg>
         </svg>

@@ -75,7 +75,7 @@ function useGoatReactions() {
     const nod = () => {
       if (reduceMotion.matches) return
       for (const head of document.querySelectorAll(".goat-scene .head-nod")) {
-        head.animate(NOD, NOD_MS)
+        if (!head.closest(".goat-still")) head.animate(NOD, NOD_MS)
       }
     }
     // mouse and pen: nod on press, not on release. Touch: on the tap (click), so that starting to

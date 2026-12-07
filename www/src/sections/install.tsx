@@ -90,7 +90,7 @@ function Shield() {
 export function InstallSection() {
   return (
     <section className={`${container} py-24 md:py-40`}>
-      <SectionHead eyebrow="A fresh install" title="Travel light." />
+      <SectionHead title="Travel light." />
       <div className="grid gap-5 md:grid-cols-3">
         <div data-reveal="" className="panel rise p-6 md:col-span-2 md:row-span-2 md:p-10">
           <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
