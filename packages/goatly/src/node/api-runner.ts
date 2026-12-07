@@ -1,5 +1,5 @@
 import { getNode, getNodes, getNodesByType } from "./datastore"
-import { emitter, store } from "./redux"
+import { emitter, onAction, store } from "./redux"
 import { reporter, noopTracer } from "./reporter"
 import { getCache } from "./cache"
 import { createNodeId } from "./utils/create-node-id"
@@ -203,6 +203,44 @@ function implementingPlugins(api: string, pluginSource?: string): readonly Flatt
 }
 
 /**
+ * The onCreatePage runs in progress, by page path. A run stops when its page is deleted, like
+ * Gatsby's: the plugins after the one that deleted it don't get the page. That a page exists at the
+ * path doesn't tell: a plugin that replaces the page it gets (`deletePage(page)`, then `createPage`
+ * with the same path, as gatsby-plugin-i18n does) leaves one there, the new page, which has a run of
+ * its own.
+ */
+interface PageRun {
+  /** the page's path when the run started: a plugin may assign `page.path` */
+  readonly path: string
+  deleted: boolean
+}
+const pageRuns = new Map<string, Set<PageRun>>()
+onAction("DELETE_PAGE", (action) => {
+  const runs = pageRuns.get(action.payload?.path)
+  if (runs) for (const run of runs) run.deleted = true
+})
+
+function startPageRun(pagePath: string): PageRun {
+  const run: PageRun = { path: pagePath, deleted: false }
+  let runs = pageRuns.get(pagePath)
+  if (!runs) pageRuns.set(pagePath, (runs = new Set()))
+  runs.add(run)
+  return run
+}
+
+function endPageRun(run: PageRun) {
+  const runs = pageRuns.get(run.path)
+  if (runs?.delete(run) && runs.size === 0) pageRuns.delete(run.path)
+}
+
+/** (tests) the onCreatePage runs in progress */
+export function pageRunsInProgress(): number {
+  let count = 0
+  for (const runs of pageRuns.values()) count += runs.size
+  return count
+}
+
+/**
  * onCreatePage for a page createPage just created, a cascade of `traceId`. Nothing is run (nor
  * tracked) when every implementer's filter says it would do nothing for the page: typically only
  * prod-404-500 implements it, and it only acts on 404/500 pages (and sections' 404 pages).
@@ -238,12 +276,14 @@ export async function apiRunnerNode(
     if (args.waitForCascadingActions) await waitForCascade(args.traceId)
     return []
   }
-  const page = api === "onCreatePage" ? args.page : undefined
+  const page: Page | undefined = api === "onCreatePage" ? args.page : undefined
+  const pageRun = page && startPageRun(page.path)
   const results: unknown[] = []
   try {
     for (const plugin of plugins) {
-      // stop when a previous plugin deleted the page (Gatsby semantics)
-      if (page && !store.getState().pages.has(page.path)) break
+      // stop when a previous plugin deleted the page (Gatsby semantics), also when it created a
+      // page at the same path after that (see pageRuns)
+      if (page && (pageRun!.deleted || !store.getState().pages.has(page.path))) break
       // (asked right before its turn: the plugins before it may have changed the state)
       if (page && skipsPage(plugin, page)) continue
       const name = api === "unstable_onPluginInit" ? "onPluginInit" : api
@@ -263,7 +303,7 @@ export async function apiRunnerNode(
       }
     }
   } finally {
-    // nothing to clean up
+    if (pageRun) endPageRun(pageRun)
   }
   if (args.waitForCascadingActions) await waitForCascade(args.traceId)
   return results

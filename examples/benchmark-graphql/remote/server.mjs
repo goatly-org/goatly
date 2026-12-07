@@ -2,7 +2,8 @@
 // The benchmark GraphQL API: a headless CMS with nine node types (see data.mjs), answered by
 // graphql-js – what a source plugin built with gatsby-graphql-source-toolkit pages through.
 //
-//   PAGES=100000 node remote/server.mjs     PORT (default 4200), API_LATENCY_MS (default 0)
+//   PAGES=100000 node remote/server.mjs     PORT (default 4200), API_LATENCY_MS (default 0),
+//                                           PROFILE=large (bigger entries, see data.mjs)
 //
 //   POST /graphql   { query, variables }    → { data } | { errors }
 //   GET  /                                  { pages, counts }
@@ -10,7 +11,7 @@
 // It runs in its own process: sourcing is measured without the work of the API.
 import http from "node:http"
 import { buildSchema, graphql } from "graphql"
-import { counts, generators, listFields, typeDefs } from "./data.mjs"
+import { counts, generators, large, listFields, typeDefs } from "./data.mjs"
 
 const port = Number(process.env.PORT ?? 4200)
 const latency = Number(process.env.API_LATENCY_MS ?? 0)
@@ -50,7 +51,8 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (latency) await new Promise((resolve) => setTimeout(resolve, latency))
-    if (req.method === "GET") return send(200, { pages, counts: n })
+    if (req.method === "GET")
+      return send(200, { pages, profile: large ? "large" : "small", counts: n })
     if (req.method !== "POST" || !req.url?.startsWith("/graphql"))
       return send(404, { errors: [{ message: "POST /graphql" }] })
     const { query, variables } = JSON.parse(await readBody(req))
@@ -62,6 +64,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, "127.0.0.1", () => {
   const total = Object.values(n).reduce((a, b) => a + b, 0)
   console.log(
-    `benchmark GraphQL API on http://127.0.0.1:${port}/graphql: ${total} entries of ${Object.keys(n).length} types for about ${pages} pages`,
+    `benchmark GraphQL API on http://127.0.0.1:${port}/graphql: ${total} entries of ${Object.keys(n).length} types for about ${pages} pages${large ? " (large profile)" : ""}`,
   )
 })
