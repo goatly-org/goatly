@@ -34,6 +34,45 @@ export function whenInView(
   return () => observer.disconnect()
 }
 
+/** slow at both ends: for a number whose start and end should both be readable */
+export const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2)
+/** fast at first, settles on the end */
+export const easeOut = (t: number) => 1 - (1 - t) ** 4
+
+/**
+ * A timeline that plays once: `paint(progress)` on every frame, with progress from 0 to 1, when
+ * the element scrolls into view, and `paint(0)` before that. It starts with the entrance of the
+ * `[data-reveal]` element around it (the same element is observed), so a number never counts
+ * inside a tile that is still hidden.
+ *
+ * `paint` is not called at all when nothing is animated (see whenInView): the markup is the end.
+ */
+export function playInView(
+  element: Element,
+  { duration, delay = 0 }: { duration: number; delay?: number },
+  paint: (progress: number) => void,
+): () => void {
+  let frame = 0
+  const stop = whenInView(
+    element.closest("[data-reveal]") ?? element,
+    (animate) => {
+      if (!animate) return
+      const start = performance.now() + delay
+      const tick = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - start) / duration))
+        paint(progress)
+        if (progress < 1) frame = requestAnimationFrame(tick)
+      }
+      frame = requestAnimationFrame(tick)
+    },
+    () => paint(0),
+  )
+  return () => {
+    stop()
+    cancelAnimationFrame(frame)
+  }
+}
+
 /**
  * Entrance animations of `[data-reveal]` elements (global.css): the server-rendered markup is the
  * final state. Elements below the screen are set to "pending" (the state the entrance starts from)

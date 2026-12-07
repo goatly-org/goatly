@@ -1,5 +1,6 @@
-import type { CSSProperties } from "react"
-import { CountUp } from "../components/count-up"
+import { useEffect, useRef } from "react"
+import type { CSSProperties, ReactNode } from "react"
+import { easeInOut, playInView } from "../components/in-view"
 import { GITHUB, link } from "../components/layout"
 import { container, nth, SectionHead } from "../components/section"
 
@@ -9,6 +10,50 @@ const MEASURED = { gatsby: "5.16.1", goatly: "0.3.1", on: "7 December 2026" }
 const GATSBY = { packages: 1343, megabytes: 442, vulnerabilities: 64 }
 const GOATLY = { packages: 50, megabytes: 53, vulnerabilities: 0 }
 
+const between = (from: number, to: number, t: number) => from + (to - from) * t
+
+/**
+ * A tile whose number counts from Gatsby's value down to goatly's when it scrolls into view, with
+ * a graphic that shows the number of that moment. `timeline(tile)` returns what paints the tile
+ * at `t` (0: Gatsby, 1: goatly). The markup is the end, and the tile has data-state="counting"
+ * while it plays and "done" after (styles/sections.css).
+ */
+function Tile({
+  timeline,
+  duration,
+  className,
+  style,
+  children,
+}: {
+  timeline: (tile: HTMLElement) => (t: number) => void
+  /** ms */
+  duration: number
+  className: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const tile = ref.current
+    if (!tile) return
+    const paint = timeline(tile)
+    const stop = playInView(tile, { duration, delay: 600 }, (progress) => {
+      paint(easeInOut(progress))
+      tile.dataset.state = progress < 1 ? "counting" : "done"
+    })
+    return () => {
+      stop()
+      paint(1)
+      delete tile.dataset.state
+    }
+  }, [timeline, duration])
+  return (
+    <div ref={ref} data-reveal="" className={`rise ${className}`} style={style}>
+      {children}
+    </div>
+  )
+}
+
 // One dot per package, 50 in a row: goatly's packages are the first row, Gatsby's fill 26 rows
 // and 43 dots of the next one.
 const COLUMNS = GOATLY.packages
@@ -16,6 +61,24 @@ const FULL_ROWS = Math.floor(GATSBY.packages / COLUMNS)
 const REST = GATSBY.packages % COLUMNS
 const ROWS = FULL_ROWS + (REST ? 1 : 0)
 const PITCH = 10
+
+/** the dots that are lit are the packages the number shows: they go out from the last one */
+function packagesTimeline(tile: HTMLElement) {
+  const count = tile.querySelector("[data-count]")
+  const rows = tile.querySelector(".lit-rows")
+  const rest = tile.querySelector(".lit-rest")
+  return (t: number) => {
+    if (!count || !rows || !rest) return
+    const packages = Math.round(between(GATSBY.packages, GOATLY.packages, t))
+    count.textContent = packages.toLocaleString("en-US")
+    // below goatly's row: the full rows that are lit, and the lit dots of the row after them
+    const below = packages - COLUMNS
+    const full = Math.floor(below / COLUMNS)
+    rows.setAttribute("height", String(full * PITCH))
+    rest.setAttribute("y", String((1 + full) * PITCH))
+    rest.setAttribute("width", String((below % COLUMNS) * PITCH))
+  }
+}
 
 function PackageDots() {
   return (
@@ -26,60 +89,85 @@ function PackageDots() {
       aria-label={`One dot per installed package: ${GATSBY.packages.toLocaleString("en-US")} with Gatsby, ${GOATLY.packages} with goatly.`}
     >
       <defs>
-        {["old", "new"].map((kind) => (
-          <pattern
-            key={kind}
-            id={`package-dot-${kind}`}
-            width={PITCH}
-            height={PITCH}
-            patternUnits="userSpaceOnUse"
-          >
-            <circle className={`dot-${kind}`} cx={PITCH / 2} cy={PITCH / 2} r="3.1" />
-          </pattern>
-        ))}
+        <pattern id="package-dot" width={PITCH} height={PITCH} patternUnits="userSpaceOnUse">
+          <circle cx={PITCH / 2} cy={PITCH / 2} r="3.1" />
+        </pattern>
+        <clipPath id="package-lit">
+          <rect className="lit-rows" y={PITCH} width={COLUMNS * PITCH} height="0" />
+          <rect className="lit-rest" y={PITCH} width="0" height={PITCH} />
+        </clipPath>
       </defs>
-      {Array.from({ length: ROWS }, (_, row) => (
-        <rect
-          key={row}
-          className={row === 0 ? "row-first" : "row-rest"}
-          style={{ "--row": row } as CSSProperties}
-          y={row * PITCH}
-          width={(row < FULL_ROWS ? COLUMNS : REST) * PITCH}
-          height={PITCH}
-          fill="url(#package-dot-old)"
+      <g className="dots-gone" fill="url(#package-dot)">
+        <rect y={PITCH} width={COLUMNS * PITCH} height={(FULL_ROWS - 1) * PITCH} />
+        <rect y={FULL_ROWS * PITCH} width={REST * PITCH} height={PITCH} />
+      </g>
+      <rect
+        className="dots-lit"
+        clipPath="url(#package-lit)"
+        fill="url(#package-dot)"
+        y={PITCH}
+        width={COLUMNS * PITCH}
+        height={(ROWS - 1) * PITCH}
+      />
+      {Array.from({ length: COLUMNS }, (_, n) => (
+        <circle
+          key={n}
+          className="dot-goatly"
+          style={{ "--n": n } as CSSProperties}
+          cx={(n + 0.5) * PITCH}
+          cy={PITCH / 2}
+          r="3.1"
         />
       ))}
-      <rect
-        className="row-goatly"
-        width={COLUMNS * PITCH}
-        height={PITCH}
-        fill="url(#package-dot-new)"
+    </svg>
+  )
+}
+
+// two circles whose areas are the install sizes
+const OUTER = 54
+const radius = (megabytes: number) => OUTER * Math.sqrt(megabytes / GATSBY.megabytes)
+
+/** the yellow circle has the area of the megabytes the number shows */
+function sizeTimeline(tile: HTMLElement) {
+  const count = tile.querySelector("[data-count]")
+  const circle = tile.querySelector(".circle-goatly")
+  return (t: number) => {
+    if (!count || !circle) return
+    const megabytes = between(GATSBY.megabytes, GOATLY.megabytes, t)
+    count.textContent = String(Math.round(megabytes))
+    circle.setAttribute("r", String(radius(megabytes)))
+    circle.setAttribute("cy", String(60 + OUTER - radius(megabytes)))
+  }
+}
+
+function SizeCircles() {
+  return (
+    <svg viewBox="0 0 120 120" className="size-circles w-20 self-end" aria-hidden="true">
+      <circle className="circle-gatsby" cx="60" cy="60" r={OUTER} />
+      <circle
+        className="circle-goatly"
+        cx="60"
+        cy={60 + OUTER - radius(GOATLY.megabytes)}
+        r={radius(GOATLY.megabytes)}
       />
     </svg>
   )
 }
 
-/** two circles whose areas are the install sizes */
-function SizeCircles() {
-  const outer = 54
-  const inner = outer * Math.sqrt(GOATLY.megabytes / GATSBY.megabytes)
-  return (
-    <svg viewBox="0 0 120 120" className="size-circles w-24 shrink-0" aria-hidden="true">
-      <circle className="circle-gatsby" cx="60" cy="60" r={outer} />
-      <circle
-        className="circle-goatly"
-        cx="60"
-        cy={60 + outer - inner}
-        r={inner}
-        style={{ "--grow": outer / inner } as CSSProperties}
-      />
-    </svg>
-  )
+/** the shield is an outline until the number is at zero (styles/sections.css) */
+function vulnerabilitiesTimeline(tile: HTMLElement) {
+  const count = tile.querySelector("[data-count]")
+  return (t: number) => {
+    if (!count) return
+    count.textContent = String(
+      Math.round(between(GATSBY.vulnerabilities, GOATLY.vulnerabilities, t)),
+    )
+  }
 }
 
 function Shield() {
   return (
-    <svg viewBox="0 0 120 120" className="shield w-24 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 120 120" className="shield w-20 self-end" aria-hidden="true">
       <path
         className="shield-body"
         d="M60 8 L104 24 V58 C104 84 86 104 60 112 C34 104 16 84 16 58 V24 Z"
@@ -89,75 +177,64 @@ function Shield() {
   )
 }
 
+const card = "card grid grid-cols-[1fr_auto] items-start gap-x-4"
+
 export function InstallSection() {
   return (
     <section className={`${container} py-24 md:py-40`}>
       <SectionHead title="Travel light." />
-      <div className="grid gap-5 md:grid-cols-3">
-        <div data-reveal="" className="panel rise p-6 md:col-span-2 md:row-span-2 md:p-10">
-          <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-            <p className="flex items-baseline gap-3">
-              <CountUp
-                from={GATSBY.packages}
-                to={GOATLY.packages}
-                duration={2200}
-                delay={500}
-                className="stat-number text-hat"
-              />
-              <span className="text-lg font-bold">packages</span>
-            </p>
-            <ul className="flex gap-5 text-sm text-cream/70">
-              <li className="flex items-center gap-2">
-                <span className="size-2.5 rounded-full bg-hat" />
-                goatly {GOATLY.packages}
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="size-2.5 rounded-full bg-cream/40" />
-                Gatsby {GATSBY.packages.toLocaleString("en-US")}
-              </li>
-            </ul>
-          </div>
-          <PackageDots />
-        </div>
-
-        <div
-          data-reveal=""
-          className="card rise flex items-center justify-between gap-4"
-          style={nth(1)}
+      <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <Tile
+          timeline={packagesTimeline}
+          duration={2600}
+          className="panel p-6 md:col-span-2 md:p-10 lg:row-span-2"
         >
-          <p>
-            <span className="flex items-baseline gap-2">
-              <CountUp
-                from={GATSBY.megabytes}
-                to={GOATLY.megabytes}
-                delay={300}
-                className="stat-number"
-              />
-              <span className="text-lg font-bold">MB</span>
+          <p className="flex items-baseline gap-3">
+            <span data-count="" className="stat-number text-hat tabular-nums">
+              {GOATLY.packages}
             </span>
+            <span className="text-lg font-bold">packages</span>
+          </p>
+          <PackageDots />
+          <ul className="mt-6 flex gap-5 text-sm text-cream/70">
+            <li className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-hat" />
+              goatly: {GOATLY.packages}
+            </li>
+            <li className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-cream/30" />
+              Gatsby: {GATSBY.packages.toLocaleString("en-US")}
+            </li>
+          </ul>
+        </Tile>
+
+        {/* the number has a row of its own: it is wider while it counts (442 MB) */}
+        <Tile timeline={sizeTimeline} duration={2000} className={card} style={nth(1)}>
+          <p className="col-span-2 flex items-baseline gap-2">
+            <span data-count="" className="stat-number tabular-nums">
+              {GOATLY.megabytes}
+            </span>
+            <span className="text-lg font-bold">MB</span>
+          </p>
+          <p>
             <span className="stat-label">on disk</span>
             <span className="stat-note">Gatsby: {GATSBY.megabytes} MB</span>
           </p>
           <SizeCircles />
-        </div>
+        </Tile>
 
-        <div
-          data-reveal=""
-          className="card rise flex items-center justify-between gap-4"
-          style={nth(2)}
-        >
+        <Tile timeline={vulnerabilitiesTimeline} duration={1800} className={card} style={nth(2)}>
+          <p className="col-span-2">
+            <span data-count="" className="stat-number tabular-nums">
+              {GOATLY.vulnerabilities}
+            </span>
+          </p>
           <p>
-            <CountUp
-              from={GATSBY.vulnerabilities}
-              to={GOATLY.vulnerabilities}
-              delay={300}
-              className="stat-number"
-            />
             <span className="stat-label">vulnerabilities</span>
             <span className="stat-note">Gatsby: {GATSBY.vulnerabilities}</span>
           </p>
           <Shield />
-        </div>
+        </Tile>
       </div>
       <p className="footnote">
         A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {MEASURED.on}:

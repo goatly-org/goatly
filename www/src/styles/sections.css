@@ -139,56 +139,87 @@
 }
 
 /*
- * Install: one dot per package. All of Gatsby's dots are there at first; then they fade row
- * by row from the bottom, and the first row (goatly's) turns yellow.
+ * Install (sections/install.tsx): each tile counts from Gatsby's number down to goatly's, and its
+ * graphic is painted along with the number. A tile has data-state="counting" while that plays and
+ * "done" after; the markup, without either, is the end.
  */
-.package-dots .dot-old {
-  fill: var(--color-cream);
+[data-count] {
+  display: inline-block;
+  transform-origin: 0 85%;
 }
-.package-dots .dot-new {
-  fill: var(--color-hat);
+[data-state="done"] [data-count] {
+  animation: count-land 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
-.package-dots .row-rest {
-  opacity: 0.16;
-}
-.package-dots .row-first {
-  opacity: 0;
-}
-[data-reveal="pending"] .package-dots :is(.row-rest, .row-first) {
-  opacity: 0.6;
-}
-[data-reveal="pending"] .package-dots .row-goatly {
-  opacity: 0;
-}
-[data-reveal="in"] .package-dots .row-rest {
-  transition: opacity 0.5s ease calc(0.8s + (26 - var(--row)) * 45ms);
-}
-[data-reveal="in"] .package-dots :is(.row-first, .row-goatly) {
-  transition: opacity 0.6s ease 2s;
+@keyframes count-land {
+  40% {
+    transform: scale(1.09);
+  }
 }
 
-/* install size: the yellow circle shrinks from Gatsby's size to goatly's */
+/*
+ * One dot per package. Gatsby's dots are lit while they are counted (the clip path of .dots-lit)
+ * and stay as faint ones; then goatly's row turns yellow, dot by dot.
+ */
+.package-dots {
+  --lit: 0.62;
+  fill: var(--color-cream);
+}
+.package-dots .dots-gone {
+  opacity: 0.2;
+}
+.package-dots .dots-lit {
+  opacity: calc(1 - (1 - var(--lit)) / 0.8);
+}
+.package-dots .dot-goatly {
+  fill: var(--color-hat);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+[data-state="counting"] .dot-goatly {
+  fill: var(--color-cream);
+  opacity: var(--lit);
+}
+[data-state="done"] .dot-goatly {
+  animation: dot-pop 0.55s cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--n) * 14ms) backwards;
+}
+@keyframes dot-pop {
+  from {
+    fill: var(--color-cream);
+    opacity: var(--lit);
+  }
+  45% {
+    transform: scale(1.8);
+  }
+}
+
+/* install size: the area of the yellow circle is goatly's share of Gatsby's (the dashed ring) */
 .size-circles .circle-gatsby {
   fill: none;
-  stroke: var(--color-horn);
+  stroke: currentColor;
   stroke-width: 1.5;
   stroke-dasharray: 3 4;
+  opacity: 0.45;
 }
 .size-circles .circle-goatly {
   fill: var(--color-hat);
   stroke: var(--color-charcoal);
-  stroke-width: 2.5px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: 2.5;
   transform-box: fill-box;
   transform-origin: 50% 100%;
 }
-[data-reveal="pending"] .circle-goatly {
-  transform: scale(var(--grow));
+[data-state="done"] .circle-goatly {
+  animation: circle-land 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
-[data-reveal="in"] .circle-goatly {
-  transition: transform 1.5s cubic-bezier(0.6, 0, 0.2, 1) 0.4s;
+@keyframes circle-land {
+  35% {
+    transform: scale(1.14, 0.88);
+  }
+  70% {
+    transform: scale(0.96, 1.05);
+  }
 }
 
+/* an outline while there are vulnerabilities, the yellow shield with its check mark at zero */
 .shield-body {
   fill: var(--color-hat);
   stroke: var(--color-charcoal);
@@ -205,20 +236,32 @@
   stroke-linejoin: round;
   stroke-dasharray: 1;
 }
-[data-reveal="pending"] .shield-body {
-  opacity: 0;
-  transform: scale(0.6);
+[data-state="counting"] .shield-body {
+  fill: transparent;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
 }
-[data-reveal="pending"] .shield-check {
+[data-state="counting"] .shield-check {
   stroke-dashoffset: 1;
 }
-[data-reveal="in"] .shield-body {
-  transition:
-    opacity 0.4s ease 0.5s,
-    transform 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) 0.5s;
+[data-state="done"] .shield-body {
+  animation: shield-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
 }
-[data-reveal="in"] .shield-check {
-  transition: stroke-dashoffset 0.5s ease-out 1.5s;
+[data-state="done"] .shield-check {
+  animation: shield-check 0.45s ease-out 0.3s backwards;
+}
+@keyframes shield-pop {
+  from {
+    fill: transparent;
+    transform: scale(0.8);
+  }
+}
+@keyframes shield-check {
+  from {
+    stroke-dashoffset: 1;
+  }
 }
 
 /*
