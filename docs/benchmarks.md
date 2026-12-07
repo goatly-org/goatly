@@ -13,6 +13,8 @@ size of an install. Which datastore fits a site is in [Choosing a node datastore
 - [Data from an API](#data-from-an-api)
   - [Bigger pages: the large profile](#bigger-pages-the-large-profile)
 - [Data from a GraphQL API](#data-from-a-graphql-api)
+  - [Heavy pages: the large profile](#heavy-pages-the-large-profile)
+  - [Little memory: the adaptive pool](#little-memory-the-adaptive-pool)
 - [Page queries](#page-queries)
 - [Install size](#install-size)
 
@@ -328,6 +330,81 @@ what a build no longer allocates. The 1,496 pages of the smallest profile build 
 - Reproduce: `cd examples/benchmark-graphql && PAGES=100000 node remote/server.mjs &` and
   `pnpm build` (`GRAPHQL_URL` names another API, `API_LATENCY_MS` delays its answers).
 
+### Heavy pages: the large profile
+
+`PROFILE=large` (for the API and for the build) turns the site into a content-heavy one. The
+entries are bigger: long-form articles (41 KB of JSON each instead of 10 KB) with a gallery, 8
+related articles and up to 6 tags, products with 40 specs and 4–12 variants, longer reviews. And
+there are pages whose queries read far more than their own entry: every article page lists the 6
+newest articles that share one of its tags (a filter on a list of references and a sort, per
+page), `/search/` holds an index of every article and product, `/archive/<year>/<month>/` the
+articles of a month, and `/feeds/<category>/` the newest 100 articles of a category with their
+full text. `PAGES=20000` makes 19,933 pages and 1.7 GB of output: 45 KB of HTML and 44 KB of
+page-data per article page, 3.7 MB of each per feed, a search index of 6.2 MB. The default
+profile is as it was.
+
+The pages that read the most are built last (what lists entries follows the entries, as in most
+sites), so the build's memory doubles within its last seconds: with 3 query workers and no limit
+it holds 2.0 GB until then, and 4.4 GB seven seconds later. In a container, that is what the
+[adaptive pool](architecture-memory.md#node) has to answer in time.
+
+- Reproduce: `cd examples/benchmark-graphql && PROFILE=large PAGES=20000 node remote/server.mjs &`
+  and `PROFILE=large pnpm build`.
+
+### Little memory: the adaptive pool
+
+What the [adaptive pool](architecture-memory.md#node) makes of the memory of a container, before
+and after the rewrite of its governor (the rules by which it sets the workers' budgets and starts,
+retires and stops workers). Cold builds in a memory cgroup on a 4-core / 16 GB VM, Node 22.23, at
+most 3 query workers, `.cache` and `public` on a disk (their page cache counts, too) that is
+rate limited: the same build varies by several seconds, so the ranges of 2–5 builds are given
+where there are that many, else one build. No build was killed and no worker ran out of memory in
+any of them (the cgroup's `oom_kill` stayed 0).
+
+| Whole build                                                            |               Before |                After |
+| ---------------------------------------------------------------------- | -------------------: | -------------------: |
+| 30,000 pages, 1 GB (5 builds each)                                     |    30–41 s, 1 worker | 24–30 s, 1–3 workers |
+| 30,000 pages, 2 GB (3 builds each)                                     |    39–42 s, 1 worker | 24–31 s, 1–3 workers |
+| 30,000 pages, 3 GB; another process takes 1.2 GB after 6 s             |     31.2 s, 1 worker |    19.2 s, 3 workers |
+| 30,000 pages, 2 GB, Bun 1.4.4                                          |                      |  23.2 s, 1–3 workers |
+| Large profile (19,933 pages), 2 GB (3 builds each)                     |    80–85 s, 1 worker | 55–60 s, 1–3 workers |
+| Large profile, 3 GB (3 builds each)                                    | 53–59 s, 1–2 workers | 45–53 s, 1–3 workers |
+| Large profile, 4 GB; another process takes 1.5 GB after 25 s, for 30 s |  71.6 s, 1–3 workers |  59.3 s, 1–3 workers |
+| Large profile, no limit                                                |    46.4 s, 3 workers |    47.7 s, 3 workers |
+| Large profile, 3 GB, Bun 1.4.4                                         |                      |  48.6 s, 1–3 workers |
+| [Markdown site](#the-markdown-site) (21,022 pages), 1 GB               |     89.4 s, 1 worker |  44.3 s, 1–3 workers |
+| Markdown site, 1.5 GB                                                  |     79.8 s, 1 worker |  39.0 s, 1–3 workers |
+
+- **Before**, a container of 1–2 GB stayed with the one worker its build started with. **Now** a
+  worker tells what its heap has to hold without its caches, and a new worker's seat is that plus
+  what a worker was measured to take beside its heap: the first build of the 30,000 pages in 1 GB
+  starts one worker and adds two after 1.5 s, with budgets of 128 MB each.
+- **The workers a build starts with** are those whose seats fit when they start – after the main
+  thread collected the garbage of sourcing (the large profile: 1.1 GB in use before, 0.2 GB
+  after), so in 3 GB all three start at once.
+- **A first build doesn't know what a worker needs** and plans with 512 MB, so it starts fewer
+  workers than fit; a later build starts with what the last one learned (`.cache/worker-need.json`:
+  170–190 MB for the 30,000 pages, about 120 MB for the Markdown site, 380–470 MB for the large
+  profile in 2–3 GB, whose last pages need the most – less when every worker had to drop its
+  caches: 48 MB in one build of the 30,000 pages in 1 GB).
+- **While another process takes memory**, budgets go down first: with 1.5 GB of 4 GB taken, the
+  three workers of the large profile kept building, with budgets of 192 MB instead of 832 MB (they
+  dropped their caches three times).
+- **The heavy pages at the end** of the large profile take memory faster than budgets answer
+  (the build's own memory grows by 100–300 MB per second, mostly beside the workers' heaps): there
+  the pool stops workers at once, and their pages are built again – one or two of three in 2–3 GB.
+  In two of five builds in 2 GB it stopped all three (less than 90 MB were free), and the main
+  thread built the last 63 and 73 pages.
+- Without a limit the pool starts 3 workers and changes nothing, before as after.
+- A warm build that only renders (a template changed) doesn't use the adaptive pool: its render
+  workers are planned once, when rendering starts. That plan changed after the governor's rewrite
+  (the builds before it here are builds with the new governor): what the main thread still held
+  counted as memory in use, and now, when more workers would fit without it, the main thread
+  first drops its caches and collects its garbage. The large profile renders with 2 workers in
+  2 GB where the main thread rendered alone (the whole build 28–31 s instead of 37–40 s), and
+  with 3 instead of 2 in 3 GB. The 30,000 pages: the main thread alone in 1 GB (no worker fits
+  beside it) and 2 workers in 2 GB, before as after – 3 in 2.25 GB, where it was 2 or 3 before.
+
 ## Page queries
 
 The page queries alone, without bundling and rendering: every page of the API site's large profile
@@ -358,20 +435,22 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 ## Install size
 
 The chart in the [README](../README.md): a fresh `npm install` into an empty project (`npm init -y`)
-on 29 November 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.1.1.
-goatly 0.1.1 is not on npm yet: it was built and packed from this repository (`pnpm build`, then
-`pnpm pack` in `packages/goatly-wasm` and `packages/goatly`), together with `@goatly/wasm`, the
-WebAssembly side of the page queries goatly depended on then; goatly no longer has that package,
-and the numbers below include it. Both installs include `react@18` and `react-dom@18`:
+on 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.3.1,
+both from npm. Both installs include `react@18` and `react-dom@18`:
 
-|                                            |                                                       Gatsby 5.16.1 |       goatly 0.1.1 |
+|                                            |                                                       Gatsby 5.16.1 |       goatly 0.3.1 |
 | ------------------------------------------ | ------------------------------------------------------------------: | -----------------: |
-| Packages installed                         |                                                               1,345 |     51 (26× fewer) |
-| Files in `node_modules`                    |                                                              59,628 |              1,893 |
-| Size of `node_modules` (sum of file sizes) |                                                              443 MB | 53 MB (8× smaller) |
+| Packages installed                         |                                                               1,343 |     50 (27× fewer) |
+| Files in `node_modules`                    |                                                              59,630 |              1,888 |
+| Size of `node_modules` (sum of file sizes) |                                                              442 MB | 53 MB (8× smaller) |
 | Disk usage of `node_modules` (`du`)        |                                                              663 MB |              59 MB |
-| `npm audit`                                | 46 vulnerabilities (27 high, 13 moderate, 6 low) from 24 advisories |                  0 |
+| `npm audit`                                | 64 vulnerabilities (30 high, 28 moderate, 6 low) from 26 advisories |                  0 |
 
+- An earlier measurement, on 29 November 2026 with goatly 0.1.1 (packed from this repository,
+  with the `@goatly/wasm` package goatly depended on then): 51 packages and 53 MB, against 1,345
+  packages, 443 MB and 46 vulnerabilities from 24 advisories for the same Gatsby 5.16.1. Gatsby's
+  numbers changed without a new release: its dependency ranges resolve to newer versions, and
+  advisories are published over time.
 - Native binaries are installed for the platform only, so the sizes differ a little on macOS and
   Windows. The largest parts: Gatsby's 31 `@parcel` packages (189 MB, 158 MB of them
   `@parcel/transformer-js`), TypeScript's native binary (28 MB), sharp (18 MB), `gatsby` itself
@@ -386,11 +465,10 @@ and the numbers below include it. Both installs include `react@18` and `react-do
   npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
   ```
 
-  and, with goatly's tarball (`pnpm pack` in `packages/goatly`, or `goatly` from npm once 0.1.1 is
-  published; the numbers above also include the `goatly-wasm-0.1.1.tgz` of that time):
+  and
 
   ```bash
-  npm init -y && npm install ./goatly-0.1.1.tgz react@18 react-dom@18 && npm audit
+  npm init -y && npm install goatly@0.3.1 react@18 react-dom@18 && npm audit
   ```
 
   The package count is npm's `added … packages`, the sizes are `du -sb --apparent-size node_modules`

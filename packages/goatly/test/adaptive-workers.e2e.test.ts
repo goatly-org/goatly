@@ -29,10 +29,13 @@ export const createResolvers = ({ createResolvers }) => {
   createResolvers({
     Query: {
       slow: {
-        resolve: (_, { i }) => {
+        resolve: (_, { i }, context) => {
           const until = performance.now() + (Number(process.env.QUERY_MS) || 0)
           while (performance.now() < until);
           if (process.env.QUERY_LOG) fs.appendFileSync(process.env.QUERY_LOG, i + "\\n")
+          // (SITE_PAGES_FROM: the queries of the pages from this one on read SitePage nodes)
+          if (i >= (Number(process.env.SITE_PAGES_FROM) || Infinity))
+            return context.nodeModel.findAll({ type: "SitePage" }).then(() => i)
           return i
         },
       },
@@ -40,7 +43,12 @@ export const createResolvers = ({ createResolvers }) => {
   })
 }
 export const createPages = ({ actions }) => {
-  for (let i = 1; i <= ${PAGES}; i++)
+  // (GARBAGE_MB: memory that is garbage by the time the build plans its workers)
+  let garbage = []
+  for (let k = 0; k < 128 * (Number(process.env.GARBAGE_MB) || 0); k++)
+    garbage.push(new Array(1024).fill(k))
+  garbage = undefined
+  for (let i = 1; i <= (Number(process.env.PAGES) || ${PAGES}); i++)
     actions.createPage({ path: "/p" + i + "/", component: path.resolve("src/templates/page.jsx"), context: { i } })
 }
 `,
@@ -102,6 +110,7 @@ function build(dir: string, env: Record<string, string>, { clean = true } = {}) 
       GOATLY_MEMORY_RESERVE_MB: "1000",
       QUERY_MS: "6",
       QUERY_LOG: log,
+      PAGES: String(PAGES),
       ...env,
     },
     maxBuffer: 64 * 1024 * 1024,
@@ -179,6 +188,35 @@ describe("adaptive query workers", () => {
     expectAllPages(dir)
   })
 
+  it("plan the workers' heaps by the memory that is free when they start", () => {
+    // (the garbage of sourcing is collected by then: their limit – a budget on Bun – is a share of
+    // the memory that the line with their number names)
+    const r = build(dir, { GOATLY_TEST_MEMORY: "0:64000", GARBAGE_MB: "200" })
+    expect(r.code, r.out).toBe(0)
+    const limit = Number(/query workers: 3, heap (?:limit|budget) (\d+) MB/.exec(r.out)?.[1])
+    const uses = Number(/this build uses (\d+) MB/.exec(r.out)?.[1])
+    expect(Math.abs(limit - (64000 - uses - 1024) / 4), r.out).toBeLessThan(2)
+  })
+
+  it("plan the heaps of a second run by its pages", () => {
+    // (the queries of the last 600 of 6,600 pages read SitePage nodes, which the workers of the
+    // first run don't have: a second run builds them – 200 pages a worker, too few for a larger
+    // young generation to gain anything. In a site of its own: nothing of an earlier build to remove)
+    const r = build(createSite(), {
+      GOATLY_TEST_MEMORY: "0:64000",
+      PAGES: "6600",
+      SITE_PAGES_FROM: "6001",
+      QUERY_MS: "0",
+    })
+    expect(r.code, r.out).toBe(0)
+    // (600 and those that shared a batch with one of them)
+    expect(r.out).toMatch(/Building 6\d\d page\(s\) again in query workers/)
+    const young = [
+      ...r.out.matchAll(/query workers: 3, heap limit \d+ MB(?:, budget \d+ MB)?(, young[^(]*)?/g),
+    ].map((run) => run[1]?.trim() ?? "V8's default")
+    expect(young, r.out).toEqual([", young generation 192 MB", "V8's default"])
+  })
+
   it("stop workers when memory runs out, and build every page once more at most", () => {
     // (at page 150 only 1.9 GB more than the build uses: red with a reserve of 1 GB)
     const r = build(dir, { GOATLY_TEST_MEMORY: `0:64000,150:${own + 1900}` })
@@ -196,14 +234,15 @@ describe("adaptive query workers", () => {
   })
 
   it("start with one worker and add more when memory frees up", () => {
-    // (planning: room for one worker of 512 MB × 1.25 next to the reserve of 1000 MB and the main
-    // thread's room of 512 MB – 2152 to 2791 MB free)
+    // (planning: a seat of 512 MB × 1.25 + 64 MB beside the heap, next to the reserve of 1000 MB
+    // and a margin of half the rest – room for one worker with 2408 to 3815 MB free)
     const r = build(dir, { GOATLY_TEST_MEMORY: `0:${own + 2470},40:64000`, QUERY_MS: "12" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).toMatch(/query workers follow the free memory: 1 of at most 3 to start/)
     expect(r.counts[0], r.trace).toBe(1)
     expect(Math.max(...r.counts), r.trace).toBeGreaterThan(1)
-    expect(r.out, r.trace).toMatch(/query workers: 1 → 2/)
+    // (as many at once as fit)
+    expect(r.out, r.trace).toMatch(/query workers: 1 → [23]/)
     expect(new Set(r.queried).size).toBe(PAGES)
     expect(r.queried).toHaveLength(PAGES)
     expectAllPages(dir)
@@ -219,5 +258,81 @@ describe("adaptive query workers", () => {
     expect(r.out).toMatch(/query workers: 2,/)
     expect(r.counts).toHaveLength(0)
     expect(r.queried).toHaveLength(PAGES)
+  })
+})
+
+describe("render workers of a build whose main thread ran the page queries", () => {
+  const dir = createSite()
+  const env = { GOATLY_PARALLEL_QUERIES: "false", QUERY_MS: "0", GARBAGE_MB: "800" }
+
+  it("are planned as they are while there is memory to spare: nothing is released", () => {
+    const r = build(dir, { ...env, GOATLY_TEST_MEMORY: "0:64000" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/render workers: 3,/)
+    expect(r.out).not.toMatch(/releasing its caches and garbage/)
+    expectAllPages(dir)
+  })
+
+  it("fit once the main thread gave back what it held for nothing", () => {
+    // (2.1 GB, of which sourcing left 0.8 GB as garbage in the main thread: no worker fits beside
+    // it. Where the runtime has given that back by then, all three fit at once, without a release)
+    const r = build(dir, { ...env, GOATLY_TEST_MEMORY: "2100" })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/releasing its caches and garbage|render workers: 3,/)
+    // (where it was measured: elsewhere the system may not count the memory as free at once)
+    if (process.platform === "linux") expect(r.out).toMatch(/render workers: [23],/)
+    expectAllPages(dir)
+  })
+})
+
+describe("a build on 2 CPUs: both query workers, or the main thread", () => {
+  /**
+   * a build of 8,200 pages (from 8,000 it wants two workers) in 3 GB, after one that saved this –
+   * each in a site of its own: nothing of an earlier build to remove
+   */
+  const buildAfter = (saved: object) => {
+    const dir = createSite()
+    const file = path.join(dir, ".cache", "worker-need.json")
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(saved))
+    const r = build(
+      dir,
+      {
+        GOATLY_CPU_COUNT: "2",
+        GOATLY_RENDER_WORKERS: "",
+        GOATLY_MEMORY_RESERVE_MB: "",
+        GOATLY_TEST_MEMORY: "0:3000",
+        PAGES: "8200",
+        QUERY_MS: "0",
+      },
+      { clean: false },
+    )
+    return {
+      ...r,
+      saved: JSON.parse(fs.readFileSync(file, "utf8")),
+      built: fs.existsSync(path.join(dir, "public", "p8200", "index.html")),
+    }
+  }
+
+  it("starts both when no worker told a need: their heaps with the caches in them don't decide", () => {
+    // (heaps of 1.5 GB: two seats of that size don't fit, and a build that starts none of them
+    // would save nothing else for the next one)
+    const r = buildAfter({ version: 2, needMb: 1500 })
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toMatch(/query workers follow the free memory: 2 of at most 2 to start/)
+    expect(r.out).not.toMatch(/running the page queries in the main thread/)
+    expect(r.built).toBe(true)
+  })
+
+  it("stays in the main thread when a worker told that it needs as much, and says why", () => {
+    const saved = { version: 2, needMb: 1500, toldMb: 1400 }
+    const r = buildAfter(saved)
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain(
+      "not enough memory for 2 query workers (about 1400 MB each, as workers of an earlier build told: .cache/worker-need.json) – running the page queries in the main thread",
+    )
+    expect(r.out).not.toMatch(/query workers follow the free memory/)
+    expect(r.saved).toEqual(saved)
+    expect(r.built).toBe(true)
   })
 })
