@@ -179,16 +179,19 @@ What behaves differently from rendering with react-dom 19, and what to do about 
   boundary.
 - **`redact.features` only change the browser bundle** (see [Configuration](#configuration)): a page
   that uses a disabled feature is re-rendered in the browser.
-- **`useId`** looks different (`:R0` instead of React 19's `_R_0_`). Ids are counted in render order:
-  inside several Suspense boundaries whose content arrives in a different order in the browser than
-  during the build (lazy chunks, data), the ids differ and Redact re-creates those boundaries.
+- **A render–effect loop freezes the page.** An effect that sets state on every render (for example
+  `useEffect(() => { if (error) onError(error) }, [error, onError])` where `onError` is a new
+  function each time and sets state in the parent) keeps React busy in the background, but the page
+  stays responsive. With Redact the tab hangs: `load` never fires and the page does not respond.
+  Fix the loop (stable callbacks, or compare before setting state); the React version of the site
+  has the same bug, it is only less visible.
 - **Hydration mismatches** behave like React 19 with @goatly/redact's patch (see below), with two
-  exceptions. A value that contains one of Redact's `useId` ids re-creates the DOM, because those ids
-  can differ where React's do not (see `useId`). And an element whose only child is text is not
-  matched by its text content: server content made of elements inside it (`<b>x</b>`) re-creates the
-  DOM, with or without `suppressHydrationWarning`. Re-created DOM loses text typed before hydration
-  and undoes third-party changes such as embeds, so render browser-only values (dates, `window`) in
-  an effect, as with React.
+  exceptions. A value that contains a `useId` id re-creates the DOM: an id that differs means the
+  tree differs, and keeping the server's id would leave the client's pointing to nothing. And an
+  element whose only child is text is not matched by its text content: server content made of
+  elements inside it (`<b>x</b>`) re-creates the DOM, with or without `suppressHydrationWarning`.
+  Re-created DOM loses text typed before hydration and undoes third-party changes such as embeds, so
+  render browser-only values (dates, `window`) in an effect, as with React.
 - **`<title>` with several children** (`<title>{page} | {site}</title>`) works: the static HTML
   has the joined text and hydration keeps it. React 19 writes an empty title and logs an error, so
   use a template string (``<title>{`${page} | ${site}`}</title>``) if the site may go back to React.
@@ -209,8 +212,8 @@ Bun's loader – like Redact's own Vite plugin rewrites its runtime for React 18
 that the code it changes is exactly what it expects; with a Redact version where that code has
 changed, it is skipped and the build warns which fix is missing (`TanStack Redact <version>:
 @goatly/redact could not apply its fix "…"`). Fixes whose server and browser halves only work
-together (class components' `componentWillMount`, document metadata) are applied all or none, so a
-new Redact version never gets static HTML that its browser half cannot hydrate. A linked or
+together (class components' `componentWillMount`, document metadata, `useId`) are applied all or
+none, so a new Redact version never gets static HTML that its browser half cannot hydrate. A linked or
 workspace checkout of Redact (`link:`) is patched too, and in `develop` the source maps of patched
 files point to the right lines of Redact's sources. They are in
 [`src/redact-patches.ts`](src/redact-patches.ts) and
@@ -232,6 +235,7 @@ portals (see [JavaScript](#javascript)).
 | Events in portals      | Events inside `createPortal` content follow the DOM. A parent's `onClick` never sees clicks inside the portal, so a click in a Radix popover inside a Radix dialog closes the dialog.                                                                                                                                                                                    | They go through the React tree in React's order: capture and bubbling, nested portals, focus, keyboard and pointer events, enter/leave. `stopPropagation` works across the portal.                                                                                                                                                                                                                                                                                                                                 |
 | Effect order           | `useEffect` and `useInsertionEffect` run parent before child. Components updated in the same event run their effects in the order they re-rendered.                                                                                                                                                                                                                      | Child before parent. Siblings, and components updated together, run in tree order.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Document metadata      | `<title>`, `<meta>` and `<link>` rendered by components (also react-helmet-async 3's) stay in `<body>`, where crawlers ignore a description or canonical link.                                                                                                                                                                                                           | Moved into `<head>`: in the static HTML (also from Suspense boundaries and `replaceRenderer`; not from a fallback), adopted on hydration, added and removed on navigation and with Fast Refresh. Hydration adopts only the component's own element, matched like React (a `<meta>` by name and content), never `html.js`'s or a plugin's that shares its name; on navigation they are added next to the page's own. Left in place like React with `itemProp`, inside `<svg>` or `<noscript>`, and for stylesheets. |
+| `useId`                | Counted in render order (`:R0`, `:R1`, …). One call the browser makes and the server does not (motion's `layout` and `drag`, a hook behind an `isBrowser` check) or Suspense content that arrives in another order shifts every later id, and the first shifted id in an attribute re-creates the page.                                                                  | Ids follow the tree, as React 19's do, in React's form (`_R_1_`, `_R_5bH1_`). Calls only in the browser, and Suspense content in any order, no longer move the ids of other components.                                                                                                                                                                                                                                                                                                                            |
 
 ### Gaps in Redact 0.3.1
 
