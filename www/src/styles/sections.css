@@ -1,0 +1,680 @@
+/*
+ * The sections below the hero. Imported by global.css.
+ *
+ * Entrances (components/in-view.ts): the markup is the final state. An element with `data-reveal`
+ * that is below the screen gets data-reveal="pending" (the rules here put it into the state its
+ * entrance starts from) and data-reveal="in" when it scrolls into view (the rules here hold the
+ * transitions to the final state). Without JavaScript and with reduced motion neither is ever set.
+ */
+
+@layer components {
+  /* the yellow marker stroke under a few words */
+  .mark {
+    padding-inline: 0.1em;
+    background: linear-gradient(to bottom, transparent 60%, var(--color-hat) 60%);
+    @variant dark {
+      background: linear-gradient(to bottom, transparent 60%, var(--color-hat-shade) 60%);
+    }
+  }
+
+  .button {
+    @apply inline-block rounded-full bg-hat px-6 py-3 font-bold text-charcoal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
+    box-shadow: inset 0 -3px 0 var(--color-hat-shade);
+    transition:
+      translate 0.15s ease-out,
+      box-shadow 0.15s ease-out;
+    &:hover {
+      translate: 0 -2px;
+      box-shadow:
+        inset 0 -3px 0 var(--color-hat-shade),
+        0 6px 0 -2px color-mix(in oklab, var(--color-charcoal) 18%, transparent);
+    }
+    &:active {
+      translate: 0 1px;
+      box-shadow: inset 0 -1px 0 var(--color-hat-shade);
+    }
+  }
+
+  .footnote {
+    @apply mt-12 text-center text-sm text-slate dark:text-horn;
+  }
+
+  /* the charcoal tile of the logo, as a surface */
+  .panel {
+    @apply rounded-3xl bg-charcoal text-cream dark:bg-night dark:ring-1 dark:ring-edge;
+  }
+  .band {
+    @apply bg-charcoal text-cream dark:bg-night;
+  }
+  .card {
+    @apply rounded-3xl border border-ear bg-paper p-6 md:p-8 dark:border-edge dark:bg-shadow;
+  }
+
+  .stat-number {
+    font-family: var(--font-display);
+    font-size: clamp(3.25rem, 9vw, 5rem);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.03em;
+  }
+  .stat-label {
+    @apply mt-2 block font-bold text-slate dark:text-horn;
+  }
+  .stat-note {
+    @apply mt-3 block text-sm opacity-60;
+  }
+}
+
+/* fade and slide in, one after the other (--i, see nth() of components/section.tsx) */
+[data-reveal="pending"].rise,
+[data-reveal="pending"] .rise {
+  opacity: 0;
+  translate: 0 2.5rem;
+}
+[data-reveal="in"].rise,
+[data-reveal="in"] .rise {
+  transition:
+    opacity 0.8s ease,
+    translate 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: calc(var(--i, 0) * 110ms);
+}
+
+/*
+ * The terminal: each command is typed once the one before it is done (--before: the characters of
+ * the commands above it, --chars: its own).
+ */
+.terminal {
+  @apply rounded-xl border border-ear bg-charcoal text-cream dark:border-edge dark:bg-night;
+  --key: 42ms;
+}
+.terminal-typed {
+  display: inline-block;
+  overflow: hidden;
+  width: calc(var(--chars) * 1ch);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.terminal-last {
+  box-sizing: content-box;
+  border-right: 0.55em solid var(--color-hat);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-last {
+    animation: terminal-caret 1.1s steps(1) infinite;
+  }
+}
+[data-reveal="pending"] .terminal-typed {
+  width: 0;
+}
+[data-reveal="pending"] .terminal-last {
+  opacity: 0;
+}
+/* typed at its entrance, and (.terminal-switched) after a switch to another session */
+.terminal {
+  --start: 0.5s;
+}
+[data-reveal="in"] .terminal-typed {
+  animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+    calc(var(--start) + var(--before) * var(--key)) backwards;
+}
+/* the caret waits for the last line */
+[data-reveal="in"] .terminal-last {
+  animation:
+    terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+      calc(var(--start) + var(--before) * var(--key)) backwards,
+    terminal-caret 1.1s steps(1) infinite,
+    terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-switched {
+    --start: 0.12s;
+    --key: 18ms;
+  }
+  .terminal-switched .terminal-typed {
+    animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+      calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+  .terminal-switched .terminal-last {
+    animation:
+      terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+        calc(var(--start) + var(--before) * var(--key)) backwards,
+      terminal-caret 1.1s steps(1) infinite,
+      terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+}
+.terminal-tab {
+  @apply rounded-md px-2 py-0.5 font-sans text-xs font-bold text-horn hover:text-cream focus-visible:outline-2 focus-visible:outline-hat;
+}
+.terminal-tab[aria-selected="true"] {
+  background: color-mix(in oklab, var(--color-cream) 14%, transparent);
+  color: var(--color-cream);
+}
+@keyframes terminal-type {
+  from {
+    width: 0;
+  }
+}
+@keyframes terminal-wait {
+  from,
+  to {
+    border-color: transparent;
+  }
+}
+@keyframes terminal-caret {
+  50% {
+    border-color: transparent;
+  }
+}
+
+/*
+ * Install (sections/install.tsx): each tile counts from Gatsby's number down to goatly's, and its
+ * graphic is painted along with the number. A tile has data-state="counting" while that plays and
+ * "done" after; the markup, without either, is the end.
+ */
+[data-count] {
+  display: inline-block;
+  transform-origin: 0 85%;
+}
+[data-state="done"] [data-count] {
+  animation: count-land 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes count-land {
+  40% {
+    transform: scale(1.09);
+  }
+}
+
+/*
+ * One dot per package. Gatsby's dots are lit while they are counted (the clip path of .dots-lit)
+ * and stay as faint ones; then goatly's row turns yellow, dot by dot.
+ */
+.package-dots {
+  --lit: 0.62;
+  fill: var(--color-cream);
+}
+.package-dots .dots-gone {
+  opacity: 0.2;
+}
+.package-dots .dots-lit {
+  opacity: calc(1 - (1 - var(--lit)) / 0.8);
+}
+.package-dots .dot-goatly {
+  fill: var(--color-hat);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+[data-state="counting"] .dot-goatly {
+  fill: var(--color-cream);
+  opacity: var(--lit);
+}
+[data-state="done"] .dot-goatly {
+  animation: dot-pop 0.55s cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--n) * 14ms) backwards;
+}
+@keyframes dot-pop {
+  from {
+    fill: var(--color-cream);
+    opacity: var(--lit);
+  }
+  45% {
+    transform: scale(1.8);
+  }
+}
+
+/* install size: the area of the yellow circle is goatly's share of Gatsby's (the dashed ring) */
+.size-circles .circle-gatsby {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
+}
+.size-circles .circle-goatly {
+  fill: var(--color-hat);
+  stroke: var(--color-charcoal);
+  stroke-width: 2.5;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+[data-state="done"] .circle-goatly {
+  animation: circle-land 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes circle-land {
+  35% {
+    transform: scale(1.14, 0.88);
+  }
+  70% {
+    transform: scale(0.96, 1.05);
+  }
+}
+
+/* an outline while there are vulnerabilities, the yellow shield with its check mark at zero */
+.shield-body {
+  fill: var(--color-hat);
+  stroke: var(--color-charcoal);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.shield-check {
+  fill: none;
+  stroke: var(--color-charcoal);
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+[data-state="counting"] .shield-body {
+  fill: transparent;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
+}
+[data-state="counting"] .shield-check {
+  stroke-dashoffset: 1;
+}
+[data-state="done"] .shield-body {
+  animation: shield-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
+}
+[data-state="done"] .shield-check {
+  animation: shield-check 0.45s ease-out 0.3s backwards;
+}
+@keyframes shield-pop {
+  from {
+    fill: transparent;
+    transform: scale(0.8);
+  }
+}
+@keyframes shield-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/*
+ * The build race (components/race.tsx). --fill is the share of the track a bar has reached;
+ * without it (the markup) the bar is at --final, the finished race.
+ */
+.race-track {
+  display: flex;
+  align-items: center;
+  /* room for the goat above the bar and for the time after it */
+  padding: 3rem 5rem 0.25rem 0;
+}
+[data-lane="gatsby"] .race-track {
+  padding-top: 1rem;
+}
+.race-bar {
+  position: relative;
+  flex: none;
+  width: calc(var(--fill, var(--final)) * 100%);
+  min-width: 2px;
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-hat);
+}
+[data-lane="gatsby"] .race-bar {
+  background: color-mix(in oklab, var(--color-cream) 28%, transparent);
+}
+.race-goat {
+  position: absolute;
+  right: -0.4rem;
+  bottom: calc(100% - 1.5px);
+  width: 3.25rem;
+  overflow: visible;
+}
+.race-time {
+  width: 0;
+  margin-left: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+.race-badge {
+  @apply text-sm text-cream/70;
+}
+[data-state="running"] .race-badge {
+  opacity: 0;
+}
+[data-state="done"] .race-badge {
+  animation: race-badge 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
+}
+@keyframes race-badge {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+/* trot and jump, from assets/brand/motion/goatly-trot.svg and goatly-build-done.svg */
+.goat-scene .goat {
+  transform-origin: 122px 92px;
+}
+.goat-scene .leg1 {
+  transform-origin: 103.5px 72px;
+}
+.goat-scene .leg2 {
+  transform-origin: 114.5px 72px;
+}
+.goat-scene .leg3 {
+  transform-origin: 135.5px 72px;
+}
+.goat-scene .leg4 {
+  transform-origin: 144.5px 72px;
+}
+[data-state="running"] .goat {
+  animation: goatly-trot-bob 0.5s ease-in-out infinite;
+}
+[data-state="running"] :is(.leg1, .leg3) {
+  animation: goatly-leg-a 0.5s ease-in-out infinite;
+}
+[data-state="running"] :is(.leg2, .leg4) {
+  animation: goatly-leg-b 0.5s ease-in-out infinite;
+}
+[data-state="done"] .goat {
+  animation: goatly-party-goat 1.6s both;
+}
+[data-state="done"] .hat {
+  animation: goatly-party-hat 1.6s both;
+}
+@keyframes goatly-trot-bob {
+  0%,
+  50%,
+  100% {
+    transform: translate(0px, 0px);
+  }
+  25%,
+  75% {
+    transform: translate(0px, -2px);
+  }
+}
+@keyframes goatly-leg-a {
+  0%,
+  100% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+@keyframes goatly-leg-b {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+@keyframes goatly-party-goat {
+  0%,
+  12% {
+    transform: translate(0px, 0px) scale(1, 1);
+  }
+  24% {
+    transform: translate(0px, 2px) scale(1.04, 0.94);
+    animation-timing-function: ease-out;
+  }
+  48% {
+    transform: translate(0px, -22px) scale(0.98, 1.04);
+    animation-timing-function: ease-in;
+  }
+  72% {
+    transform: translate(0px, 0px) scale(1.06, 0.92);
+  }
+  84% {
+    transform: translate(0px, -2px) scale(0.98, 1.03);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1, 1);
+  }
+}
+@keyframes goatly-party-hat {
+  0%,
+  24% {
+    transform: translate(0px, 0px) rotate(0deg);
+    animation-timing-function: ease-out;
+  }
+  48% {
+    transform: translate(-4px, -30px) rotate(-200deg);
+    animation-timing-function: ease-in;
+  }
+  72% {
+    transform: translate(0px, -6px) rotate(-345deg);
+  }
+  80% {
+    transform: translate(0px, 0px) rotate(-366deg);
+  }
+  90% {
+    transform: translate(0px, 0px) rotate(-357deg);
+  }
+  100% {
+    transform: translate(0px, 0px) rotate(-360deg);
+  }
+}
+
+/* two bars under a number: Gatsby's value and goatly's share of it */
+.meter {
+  display: grid;
+  gap: 4px;
+  max-width: 15rem;
+  margin-top: 1.25rem;
+}
+.meter span {
+  height: 6px;
+  border-radius: 0 3px 3px 0;
+  transform-origin: 0 50%;
+}
+.meter-gatsby {
+  background: color-mix(in oklab, var(--color-cream) 28%, transparent);
+}
+.meter-goatly {
+  width: max(4px, var(--share) * 100%);
+  background: var(--color-hat);
+}
+[data-reveal="pending"] .meter span {
+  transform: scaleX(0);
+}
+[data-reveal="in"] .meter span {
+  transition: transform 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s;
+}
+
+/*
+ * The toolchain: each tile is a card with Gatsby's part on its front and goatly's on its back. The
+ * markup shows the back; the entrance flips the cards over one after the other.
+ */
+.flip {
+  perspective: 60rem;
+}
+.flip-card {
+  position: relative;
+  height: 9.5rem;
+  transform: rotateX(180deg);
+  transform-style: preserve-3d;
+  @variant md {
+    height: 11.5rem;
+  }
+}
+.flip-face {
+  @apply absolute inset-0 flex flex-col rounded-3xl p-5 md:p-7;
+  backface-visibility: hidden;
+}
+.flip-old {
+  @apply border border-ear bg-paper text-slate dark:border-edge dark:bg-shadow dark:text-horn;
+}
+.flip-new {
+  @apply bg-charcoal text-cream dark:bg-night dark:ring-1 dark:ring-edge;
+  transform: rotateX(180deg);
+}
+.flip-part {
+  @apply text-xs font-bold tracking-[0.16em] uppercase opacity-60;
+}
+.flip-value {
+  @apply mt-auto font-display text-xl leading-tight font-extrabold tracking-tight md:text-3xl;
+}
+.flip-new .flip-value {
+  color: var(--color-hat);
+}
+.flip-was {
+  @apply mt-1 text-sm opacity-50;
+}
+[data-reveal="pending"] .flip-card {
+  transform: rotateX(0deg);
+}
+[data-reveal="in"] .flip-card {
+  transition: transform 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) calc(0.3s + var(--i) * 130ms);
+}
+
+/* the APIs that still work, passing by in two rows */
+.marquee {
+  display: flex;
+  gap: 0.75rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+}
+.marquee-items {
+  display: flex;
+  flex: none;
+  gap: 0.75rem;
+  min-width: 100%;
+  justify-content: space-around;
+}
+.marquee-item {
+  @apply inline-flex items-center gap-2 rounded-full border border-ear bg-paper px-4 py-2 font-mono text-sm whitespace-nowrap dark:border-edge dark:bg-shadow;
+}
+.marquee-item svg {
+  fill: none;
+  stroke: var(--color-hat-shade);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marquee-items {
+    animation: marquee 60s linear infinite;
+  }
+  .marquee[data-reverse] .marquee-items {
+    animation-direction: reverse;
+  }
+  .marquee:hover .marquee-items {
+    animation-play-state: paused;
+  }
+}
+/* reduced motion: the items once, wrapped */
+@media (prefers-reduced-motion: reduce) {
+  .marquee {
+    padding-inline: 1.5rem;
+    mask-image: none;
+  }
+  .marquee-items {
+    flex: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .marquee-items[aria-hidden] {
+    display: none;
+  }
+}
+@keyframes marquee {
+  to {
+    transform: translateX(calc(-100% - 0.75rem));
+  }
+}
+
+/* the way out: three summits, a dotted trail to each from base camp, a flag on top */
+.trail {
+  --ink: var(--color-charcoal);
+  --rock: var(--color-ear);
+  --rock-front: #d6c7ae;
+  --rock-far: color-mix(in oklab, var(--color-ear) 45%, transparent);
+  --snow: var(--color-paper);
+  @variant dark {
+    --ink: var(--color-night);
+    --rock: var(--color-shadow);
+    --rock-front: var(--color-edge);
+    --rock-far: color-mix(in oklab, var(--color-shadow) 55%, transparent);
+    --snow: var(--color-cream);
+  }
+}
+.trail :is(.peak, .snow, .ground, .flag-pole, .flag-cloth) {
+  stroke: var(--ink);
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.trail .peak-far {
+  fill: var(--rock-far);
+}
+.trail .peak {
+  fill: var(--rock);
+}
+.trail .peak-front {
+  fill: var(--rock-front);
+}
+.trail .snow {
+  fill: var(--snow);
+}
+.trail .ground {
+  fill: none;
+  @variant dark {
+    stroke: var(--color-edge);
+  }
+}
+.trail .flag-pole {
+  @variant dark {
+    stroke: var(--color-horn);
+  }
+}
+.trail .flag-cloth {
+  fill: var(--color-hat);
+}
+.trail .path {
+  fill: none;
+  stroke: var(--color-charcoal);
+  stroke-width: 3.5px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+  vector-effect: non-scaling-stroke;
+  @variant dark {
+    stroke: var(--color-hat);
+  }
+}
+.trail .path-draw {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 22;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.trail-label {
+  position: absolute;
+  translate: -50% -100%;
+  font-size: clamp(0.75rem, 2.2vw, 1.125rem);
+  font-weight: 700;
+  white-space: nowrap;
+}
+[data-reveal="pending"] .path-draw {
+  stroke-dashoffset: 1;
+}
+[data-reveal="pending"] .flag {
+  scale: 0;
+}
+[data-reveal="pending"] .trail-label {
+  opacity: 0;
+  translate: -50% -60%;
+}
+/* --start: when the trail reaches the foot of the summit (s), --i: the summit */
+[data-reveal="in"] .path-draw {
+  transition: stroke-dashoffset var(--draw, 1.1s) linear var(--start, 0.3s);
+}
+[data-reveal="in"] .flag {
+  transition: scale 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) calc(var(--start) + 1.1s);
+}
+[data-reveal="in"] .trail-label {
+  transition:
+    opacity 0.4s ease calc(var(--start) + 1.3s),
+    translate 0.4s ease-out calc(var(--start) + 1.3s);
+}
