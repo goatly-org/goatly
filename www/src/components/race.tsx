@@ -3,7 +3,7 @@ import { GoatScene } from "./goat"
 import { whenInView } from "./in-view"
 
 // docs/benchmarks.md: 20,000 Markdown posts (21,022 pages), wall time in seconds
-const LANES = ["Gatsby 5", "goatly on Node", "goatly on Bun"]
+const LANES = ["Gatsby", "goatly on Node", "goatly on Bun"]
 const SCENARIOS = [
   { label: "Cold build", times: [125.2, 59.3, 44.4], faster: ["", "2.1×", "2.8×"] },
   { label: "Warm build", times: [23.6, 4.3, 3.8], faster: ["", "5.4×", "6.2×"] },

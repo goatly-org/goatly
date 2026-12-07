@@ -35,7 +35,7 @@ export function SpeedSection() {
             <CountUp to={75} suffix="%" className="stat-number text-hat" />
             <span className="stat-label text-cream">less peak memory</span>
             <Meter share={1057 / 4245} />
-            <span className="stat-note">1,057 MB. Gatsby 5: 4,245 MB</span>
+            <span className="stat-note">1,057 MB. Gatsby: 4,245 MB</span>
           </li>
           <li data-reveal="" className="rise" style={nth(1)}>
             <CountUp to={20} suffix="×" className="stat-number text-hat" />

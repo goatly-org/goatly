@@ -21,7 +21,7 @@ function PackageDots() {
       viewBox={`0 0 ${COLUMNS * PITCH} ${ROWS * PITCH}`}
       className="package-dots mt-8 w-full"
       role="img"
-      aria-label={`One dot per installed package: ${GATSBY.packages.toLocaleString("en-US")} with Gatsby 5, ${GOATLY.packages} with goatly.`}
+      aria-label={`One dot per installed package: ${GATSBY.packages.toLocaleString("en-US")} with Gatsby, ${GOATLY.packages} with goatly.`}
     >
       <defs>
         {["old", "new"].map((kind) => (
@@ -111,7 +111,7 @@ export function InstallSection() {
               </li>
               <li className="flex items-center gap-2">
                 <span className="size-2.5 rounded-full bg-cream/40" />
-                Gatsby 5 {GATSBY.packages.toLocaleString("en-US")}
+                Gatsby {GATSBY.packages.toLocaleString("en-US")}
               </li>
             </ul>
           </div>
@@ -134,7 +134,7 @@ export function InstallSection() {
               <span className="text-lg font-bold">MB</span>
             </span>
             <span className="stat-label">on disk</span>
-            <span className="stat-note">Gatsby 5: {GATSBY.megabytes} MB</span>
+            <span className="stat-note">Gatsby: {GATSBY.megabytes} MB</span>
           </p>
           <SizeCircles />
         </div>
@@ -152,7 +152,7 @@ export function InstallSection() {
               className="stat-number"
             />
             <span className="stat-label">vulnerabilities</span>
-            <span className="stat-note">Gatsby 5: {GATSBY.vulnerabilities}</span>
+            <span className="stat-note">Gatsby: {GATSBY.vulnerabilities}</span>
           </p>
           <Shield />
         </div>
