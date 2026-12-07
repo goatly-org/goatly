@@ -58,3 +58,13 @@ overrides:
 patchedDependencies:
   gatsby-core-utils@4.16.0: patches/gatsby-core-utils@4.16.0.patch
   gatsby-source-filesystem@5.16.0: patches/gatsby-source-filesystem@5.16.0.patch
+
+# Agent skills that dependencies ship (pnpm 12). pnpm links approved ones into .claude/skills, which
+# its own .gitignore there keeps out of git.
+permissions:
+  "@vitejs/devtools-kit":
+    skills: true
+  devframe:
+    skills: true
+  tsdown:
+    skills: true
