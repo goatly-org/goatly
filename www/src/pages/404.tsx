@@ -3,8 +3,10 @@ import { link } from "../components/layout"
 
 export default function NotFoundPage() {
   return (
-    <main className="py-24 text-center">
-      <h1 className="mb-4 text-4xl font-extrabold tracking-tighter">This page wandered off.</h1>
+    <main className="mx-auto max-w-5xl px-6 py-24 text-center">
+      <h1 className="mb-4 font-display text-4xl font-extrabold tracking-tight">
+        This page wandered off.
+      </h1>
       <p className="mb-12 text-slate dark:text-horn">
         <Link to="/" className={link}>
           Back to the homepage

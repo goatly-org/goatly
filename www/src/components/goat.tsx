@@ -1,18 +1,29 @@
 import { useId } from "react"
 
 // The goat of assets/brand/logo/goatly-icon.svg, in the 200 × 200 coordinates of the tile, with
-// the class names of assets/brand/motion (head, hat, ear, eye, tail, body) so the parts can be
-// animated.
+// the class names of assets/brand/motion (goat, head, hat, ear, eye, tail, body, leg1 … leg4) so the
+// parts can be animated.
 const CREAM = "#F3EDE2"
 
 function GoatShapes({ filter }: { filter?: string }) {
   return (
     <g transform="translate(-128,10.6) scale(1.708)" filter={filter}>
+      {/* trot and jump (the build race, see global.css) */}
+      <g className="goat">
+        <GoatParts />
+      </g>
+    </g>
+  )
+}
+
+function GoatParts() {
+  return (
+    <>
       <path className="tail" d="M99 61 L89 50 L103 57 Z" fill={CREAM} />
-      <rect x="100" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
-      <rect x="111" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
-      <rect x="132" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
-      <rect x="141" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
+      <rect className="leg1" x="100" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
+      <rect className="leg2" x="111" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
+      <rect className="leg3" x="132" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
+      <rect className="leg4" x="141" y="70" width="7" height="22" rx="3.5" fill={CREAM} />
       <rect className="body" x="96" y="56" width="52" height="24" rx="12" fill={CREAM} />
       {/* nod (on click) › hat tip head tilt (on hover) › idle look and hat drop */}
       <g className="head-nod">
@@ -45,7 +56,7 @@ function GoatShapes({ filter }: { filter?: string }) {
           </g>
         </g>
       </g>
-    </g>
+    </>
   )
 }
 
@@ -63,12 +74,15 @@ export function GoatScene({
   variant,
   tile = false,
   outline = false,
+  shadow = true,
 }: {
   variant: GoatVariant
   /** draw the charcoal tile behind the goat */
   tile?: boolean
   /** outline the goat in charcoal, so it stands out on a light background */
   outline?: boolean
+  /** draw the ground shadow (the hole of the climb) */
+  shadow?: boolean
 }) {
   const id = useId()
   const clip = `${id}-clip`
@@ -100,7 +114,7 @@ export function GoatScene({
           </filter>
         )}
       </defs>
-      <ellipse className="hole" cx="100" cy="171" rx="61" ry="6" />
+      {shadow && <ellipse className="hole" cx="100" cy="171" rx="61" ry="6" />}
       <g clipPath={`url(#${clip})`}>
         <g className="climber">
           <GoatShapes filter={outline ? `url(#${outlineFilter})` : undefined} />

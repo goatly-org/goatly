@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react"
 import { Link } from "goatly"
+import { useReveal } from "./in-view"
 import { Wordmark } from "./wordmark"
 
 export const GITHUB = "https://github.com/goatly-org/goatly"
@@ -113,6 +114,7 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
   const isHome = pathname === "/"
   useClimbProgress(isHome)
   useGoatReactions()
+  useReveal(pathname)
   return (
     <>
       <header className="fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">
@@ -133,13 +135,17 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
         </nav>
       </header>
 
-      <div className="mx-auto max-w-5xl px-6 pt-17">
+      <div className="pt-17">
         {children}
-        <footer className="border-t border-ear pt-6 pb-10 text-center text-sm text-slate dark:border-edge dark:text-horn">
-          <a href={GITHUB} className={link}>
-            goatly-org/goatly
-          </a>{" "}
-          · MIT
+        <footer className="mx-auto max-w-5xl px-6">
+          <p className="border-t border-ear pt-6 pb-10 text-center text-sm text-slate dark:border-edge dark:text-horn">
+            Static sites only (SSG). Built with goatly, TanStack Redact and Tailwind CSS.
+            <br />
+            <a href={GITHUB} className={link}>
+              goatly-org/goatly
+            </a>{" "}
+            · MIT
+          </p>
         </footer>
       </div>
     </>
