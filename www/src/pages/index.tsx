@@ -43,10 +43,7 @@ export default function IndexPage() {
           </div>
         </section>
 
-        <section className="mx-auto flex max-w-2xl flex-col items-center pt-5 pb-12 text-center md:pb-16">
-          <p className="reveal mb-10 font-display text-[clamp(1.5rem,4.5vw,2.25rem)] leading-tight font-bold tracking-tight text-balance">
-            Swap the engine. Keep the site.
-          </p>
+        <section className="mx-auto flex max-w-2xl flex-col items-center pt-8 pb-12 text-center md:pb-16">
           <Terminal commands={commands} className="reveal mb-10 w-full max-w-md" />
           <p className="reveal flex flex-wrap items-center justify-center gap-6">
             <a href={GITHUB} className="button">
