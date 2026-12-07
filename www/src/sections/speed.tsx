@@ -19,7 +19,6 @@ export function SpeedSection() {
     <section className="band py-24 md:py-40">
       <div className={container}>
         <SectionHead
-          eyebrow="Cold build, 21,022 pages"
           title={
             <>
               Up to <span className="text-hat">2.8×</span> faster builds.
@@ -45,14 +44,16 @@ export function SpeedSection() {
           </li>
           <li data-reveal="" className="rise" style={nth(2)}>
             <CountUp to={105022} duration={2200} className="stat-number text-hat" />
-            <span className="stat-label text-cream">pages in one build</span>
-            <span className="stat-note">On Node: 274 s cold, 21 s warm, 1.8 GB</span>
+            <span className="stat-label text-cream">pages built in under 5 minutes</span>
+            <span className="stat-note">
+              A site of 100,000 Markdown posts: 274 s cold on Node, 1.8 GB peak memory
+            </span>
           </li>
         </ul>
 
         <p className="footnote text-cream/60">
-          One benchmark site: 20,000 Markdown posts on machines with 4 cores and 15 GB, against
-          Gatsby 5.16.1. Other sites will differ.{" "}
+          Cold builds of one benchmark site: 20,000 Markdown posts (21,022 pages) on machines with 4
+          cores and 15 GB, against Gatsby 5.16.1. Other sites will differ.{" "}
           <a href={`${GITHUB}/blob/develop/docs/benchmarks.md`} className={link}>
             Benchmarks
           </a>

@@ -35,19 +35,6 @@
     }
   }
 
-  .eyebrow {
-    @apply mb-5 inline-flex items-center gap-2.5 text-sm font-bold tracking-[0.16em] uppercase;
-    /* a little hard hat */
-    &::before {
-      content: "";
-      width: 1.1rem;
-      height: 0.55rem;
-      border-radius: 1rem 1rem 0.15rem 0.15rem;
-      background: var(--color-hat);
-      box-shadow: 0 0.2rem 0 -0.05rem var(--color-hat-shade);
-    }
-  }
-
   .footnote {
     @apply mt-12 text-center text-sm text-slate dark:text-horn;
   }
