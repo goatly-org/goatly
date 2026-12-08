@@ -17,6 +17,7 @@ import { normalizeConfig } from "../src/node/config"
 import { reporter } from "../src/node/reporter"
 import { preprocessIntrospection } from "../src/node/query/gql-tada-introspection"
 import {
+  customScalars,
   graphqlEnvFile,
   isGeneratedFile,
   renderGraphQLEnv,
@@ -509,5 +510,35 @@ export const reporter: Resolved<Exclude<GatsbyConfig["reporter"], unknown[] | un
       )
       expect(errors).toBe("")
     })
+  })
+})
+
+describe("custom scalars", () => {
+  const schema = buildSchema(`scalar GatsbyImageData\nscalar Upload\ntype Query { a: Int }`)
+  const dirs: string[] = []
+  afterAll(() => dirs.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })))
+  /** a site with these packages installed (their package.json) */
+  const site = (...packages: string[]) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-scalars-"))
+    dirs.push(dir)
+    for (const name of packages) {
+      fs.mkdirSync(path.join(dir, "node_modules", name), { recursive: true })
+      fs.writeFileSync(path.join(dir, "node_modules", name, "package.json"), "{}")
+    }
+    return path.join(dir, "site")
+  }
+
+  it("types GatsbyImageData with the installed image package's IGatsbyImageData", () => {
+    expect(customScalars(schema, site())).toEqual({ GatsbyImageData: "any", Upload: "any" })
+    expect(customScalars(schema, site("gatsby-plugin-image")).GatsbyImageData).toBe(
+      `import("gatsby-plugin-image").IGatsbyImageData`,
+    )
+    // @goatly/image (its replacement), when gatsby-plugin-image isn't installed
+    expect(customScalars(schema, site("@goatly/image")).GatsbyImageData).toBe(
+      `import("@goatly/image").IGatsbyImageData`,
+    )
+    expect(
+      customScalars(schema, site("@goatly/image", "gatsby-plugin-image")).GatsbyImageData,
+    ).toBe(`import("gatsby-plugin-image").IGatsbyImageData`)
   })
 })

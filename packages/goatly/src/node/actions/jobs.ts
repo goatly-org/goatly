@@ -17,6 +17,11 @@ import {
 } from "./job-store"
 
 const pending = new Set<Promise<unknown>>()
+/**
+ * The jobs whose CREATE_JOB_V2 isn't dispatched yet (their inputs are being hashed, or the record
+ * of an earlier run read), with their output directories (see waitUntilJobsCreated)
+ */
+const creating = new Map<Promise<void>, string>()
 const inFlight = new Map<string, Promise<unknown>>()
 const workerModules = new Map<string, Promise<Record<string, any>>>()
 /** the failures of jobs that ran (reported here); others – e.g. a plugin without a gatsby-worker – are not */
@@ -75,40 +80,52 @@ export function createJobV2(job: JobInput, plugin?: JobPlugin | null): Promise<u
   // (the plugin by name: the main thread looks it up in its flattenedPlugins, and runs the job –
   // hashing its inputs and reusing a completed one – there)
   if (forward) return forward(job, { name: flattened.name, version: flattened.version })
+  let created!: () => void
+  const creation = new Promise<void>((resolve) => (created = resolve))
+  creating.set(creation, path.resolve(job.outputDir))
+  void creation.then(() => creating.delete(creation))
   const promise = (async () => {
-    const paths = job.inputPaths.map((p) => path.resolve(p))
-    const hashes = await Promise.all(paths.map(inputFileDigest))
-    // (an input that can't be hashed: its job is not kept between builds)
-    const persist = hashes.every((h) => h !== undefined)
-    const inputPaths = paths.map((p, i) => ({
-      path: p,
-      contentDigest: hashes[i] ?? fallbackDigest(p),
-    }))
-    const enhanced: Job = {
-      id: "",
-      name: job.name,
-      inputPaths,
-      outputDir: job.outputDir,
-      args: job.args,
-      plugin: { name: flattened.name, version: flattened.version, resolve: flattened.resolve },
-      contentDigest: "",
+    // (runJob calls `created` itself: once it dispatched CREATE_JOB_V2, or ended the job from the
+    // record of an earlier run)
+    let handedOver = false
+    try {
+      const paths = job.inputPaths.map((p) => path.resolve(p))
+      const hashes = await Promise.all(paths.map(inputFileDigest))
+      // (an input that can't be hashed: its job is not kept between builds)
+      const persist = hashes.every((h) => h !== undefined)
+      const inputPaths = paths.map((p, i) => ({
+        path: p,
+        contentDigest: hashes[i] ?? fallbackDigest(p),
+      }))
+      const enhanced: Job = {
+        id: "",
+        name: job.name,
+        inputPaths,
+        outputDir: job.outputDir,
+        args: job.args,
+        plugin: { name: flattened.name, version: flattened.version, resolve: flattened.resolve },
+        contentDigest: "",
+      }
+      enhanced.contentDigest = createContentDigest({
+        name: job.name,
+        inputPaths: inputPaths.map((p) => p.contentDigest),
+        outputDir: job.outputDir,
+        args: job.args,
+        plugin: enhanced.plugin,
+      })
+      enhanced.id = enhanced.contentDigest
+      const existing = inFlight.get(enhanced.contentDigest)
+      if (existing) return existing
+      const done = store.getState().jobsV2.complete.get(enhanced.contentDigest)
+      if (done && fs.existsSync(job.outputDir)) return done.result
+      const run = runJob(enhanced, paths, persist, flattened.gatsbyWorkerPath!, plugin, created)
+      handedOver = true
+      inFlight.set(enhanced.contentDigest, run)
+      run.finally(() => inFlight.delete(enhanced.contentDigest)).catch(() => {})
+      return run
+    } finally {
+      if (!handedOver) created()
     }
-    enhanced.contentDigest = createContentDigest({
-      name: job.name,
-      inputPaths: inputPaths.map((p) => p.contentDigest),
-      outputDir: job.outputDir,
-      args: job.args,
-      plugin: enhanced.plugin,
-    })
-    enhanced.id = enhanced.contentDigest
-    const existing = inFlight.get(enhanced.contentDigest)
-    if (existing) return existing
-    const done = store.getState().jobsV2.complete.get(enhanced.contentDigest)
-    if (done && fs.existsSync(job.outputDir)) return done.result
-    const run = runJob(enhanced, paths, persist, flattened.gatsbyWorkerPath!, plugin)
-    inFlight.set(enhanced.contentDigest, run)
-    run.finally(() => inFlight.delete(enhanced.contentDigest)).catch(() => {})
-    return run
   })()
   pending.add(promise)
   promise.finally(() => pending.delete(promise)).catch(() => {})
@@ -120,7 +137,8 @@ async function runJob(
   paths: string[],
   persist: boolean,
   workerPath: string,
-  plugin?: JobPlugin | null,
+  plugin: JobPlugin | null | undefined,
+  created: () => void,
 ): Promise<unknown> {
   const digest = job.contentDigest
   const group = {
@@ -133,15 +151,19 @@ async function runJob(
   const indexEntry = { key, group: jobGroupKey(group), paths: [job.outputDir, ...paths] }
   const end = (result: unknown) =>
     store.dispatch({ type: "END_JOB_V2", plugin, payload: { jobContentDigest: digest, result } })
-  // completed in an earlier build (or in another thread of this one)
-  const record = persist ? await readJobRecord(key) : undefined
-  if (record?.digest === digest && fs.existsSync(job.outputDir)) {
-    end(record.result)
-    indexJobRecord(indexEntry)
-    return record.result
+  try {
+    // completed in an earlier build (or in another thread of this one)
+    const record = persist ? await readJobRecord(key) : undefined
+    if (record?.digest === digest && fs.existsSync(job.outputDir)) {
+      end(record.result)
+      indexJobRecord(indexEntry)
+      return record.result
+    }
+    store.dispatch({ type: "CREATE_JOB_V2", plugin, payload: { job } })
+  } finally {
+    // (also when a listener of the action threw)
+    created()
   }
-
-  store.dispatch({ type: "CREATE_JOB_V2", plugin, payload: { job } })
   await acquire()
   try {
     let modPromise = workerModules.get(workerPath)
@@ -183,6 +205,34 @@ export function isReportedJobError(e: unknown) {
 
 export function hasPendingJobs() {
   return pending.size > 0
+}
+
+/** whether jobs are being created (see waitUntilJobsCreated) */
+export function hasJobsBeingCreated() {
+  return creating.size > 0
+}
+
+/** whether `file` is in `dir` (or below it) */
+function isInside(file: string, dir: string) {
+  const relative = path.relative(dir, file)
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
+}
+
+/**
+ * Waits until the jobs being created are created: until their CREATE_JOB_V2 is dispatched (or they
+ * ended without running), not until they finished. With `file`, only for the jobs that may write
+ * it (a job writes its outputs in its outputDir). Gatsby dispatches the action in createJobV2
+ * itself (it hashes the inputs synchronously), here it comes once the inputs are hashed: plugins
+ * that react to it – in develop, gatsby-plugin-sharp registers its lazy images on it – may wait for
+ * it with this. Jobs created meanwhile aren't waited for.
+ */
+export async function waitUntilJobsCreated(file?: string): Promise<void> {
+  if (!creating.size) return
+  const target = file === undefined ? undefined : path.resolve(file)
+  const waits: Promise<void>[] = []
+  for (const [creation, outputDir] of creating)
+    if (target === undefined || isInside(target, outputDir)) waits.push(creation)
+  if (waits.length) await Promise.all(waits)
 }
 
 export async function waitUntilAllJobsComplete() {
