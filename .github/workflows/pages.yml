@@ -1,0 +1,69 @@
+name: Pages
+
+# Builds the website in www/ with goatly and deploys it to GitHub Pages, at
+# https://goatly-org.github.io/goatly/. The site is built under the path prefix /goatly
+# (pathPrefix in www/gatsby-config.ts, applied by --prefix-paths).
+#
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+#
+# It runs on every push to develop that changes the site or the packages it is built with, and by
+# hand from the Actions tab.
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - www/**
+      - packages/**
+      - assets/brand/**
+      - pnpm-lock.yaml
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions: {}
+
+# one deployment at a time; a newer push replaces a deployment that is still queued, but never
+# cancels one that is in progress
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    # only from the default branch: the github-pages environment accepts no other
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter www build --prefix-paths
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: www/public
+
+  deploy:
+    name: Deploy
+    needs: build
+    # like publish.yml, the job that can request an OIDC token runs nothing from the repository
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      # the OIDC token deploy-pages proves this workflow's identity with
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
