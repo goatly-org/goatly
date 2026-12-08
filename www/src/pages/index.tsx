@@ -1,4 +1,4 @@
-import type { HeadFC } from "goatly"
+import { withPrefix, type HeadFC } from "goatly"
 import { GoatScene } from "../components/goat"
 import { GITHUB, link } from "../components/layout"
 import { container, Mark } from "../components/section"
@@ -86,9 +86,9 @@ export const Head: HeadFC = () => (
       content="Run your existing Gatsby site on Vite, oxc and React 19, and move to another framework when you are ready."
     />
     <meta name="theme-color" content="#1E2227" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="icon" href={withPrefix("/favicon.ico")} sizes="48x48" />
+    <link rel="icon" href={withPrefix("/favicon.svg")} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={withPrefix("/apple-touch-icon.png")} />
+    <link rel="manifest" href={withPrefix("/site.webmanifest")} />
   </>
 )
