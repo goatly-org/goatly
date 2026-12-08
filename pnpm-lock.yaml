@@ -186,12 +186,8 @@ overrides:
   sharp: ^0.35.6
 
 patchedDependencies:
-  gatsby-core-utils@4.16.0:
-    hash: 949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1
-    path: patches/gatsby-core-utils@4.16.0.patch
-  gatsby-source-filesystem@5.16.0:
-    hash: 8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc
-    path: patches/gatsby-source-filesystem@5.16.0.patch
+  gatsby-core-utils@4.16.0: 949384b5e24ea504d68634e116be47135120002afa1cfde14e53849dea96f7c1
+  gatsby-source-filesystem@5.16.0: 8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc
 
 importers:
 
