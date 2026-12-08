@@ -4,12 +4,11 @@
 // `UNSUPPORTED: …`, `BAD_INPUT: …`, `STALE: …` (the node changed since the `revision` a call names).
 
 import type {
-  LogFileRecordHeader as RecordHeader,
   LogFileRecordInfo as RecordInfo,
   LogFileSegmentInfo as SegmentInfo,
 } from "goatly/node"
 
-export type { RecordHeader, RecordInfo, SegmentInfo }
+export type { RecordInfo }
 
 /** devframe id: dock id, base path `/__goatly-datastore/`, RPC and shared state prefix */
 export const ID = "goatly-datastore"

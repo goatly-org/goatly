@@ -1,7 +1,7 @@
 import type { RedactFeatures, RedactPreset } from "@tanstack/redact/vite"
 
 /** Features of Redact's Vite plugin (`redact.features` in gatsby-config). */
-export const REDACT_FEATURES = [
+const REDACT_FEATURES = [
   "activity",
   "fragmentRefs",
   "viewTransitions",

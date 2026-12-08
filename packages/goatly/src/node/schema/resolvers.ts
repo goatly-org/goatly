@@ -21,7 +21,7 @@ export interface PaginationArgs {
 }
 
 /** Same pagination semantics as Gatsby's `paginate()` */
-export function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
+function paginate(all: Node[], { skip = 0, limit }: PaginationArgs) {
   const totalCount = all.length
   const items =
     skip || (limit !== undefined && limit !== null)
@@ -100,7 +100,7 @@ const LAZY_LIST_THRESHOLD = 1000
  * `paginate` for node ids (lazy datastores): only the returned page of nodes is loaded, large
  * pages are resolved one node at a time while GraphQL consumes the list.
  */
-export function paginateIds(
+function paginateIds(
   ids: readonly string[],
   { skip = 0, limit }: PaginationArgs,
   context: any,

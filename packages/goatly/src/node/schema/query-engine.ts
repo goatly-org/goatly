@@ -75,12 +75,6 @@ const NODE_ACTIONS = [
 // (onAction: they stay attached when the store is reset)
 for (const t of NODE_ACTIONS) onAction(t, bump)
 onAction("SET_SCHEMA", bumpAll)
-export function invalidateQueryCaches() {
-  bumpAll()
-}
-export function getDataVersion() {
-  return dataVersion
-}
 
 /** stamp of caches computed by resolvers (any node change, schema or store) */
 function dataStamp(): string {
@@ -351,7 +345,7 @@ function treeKey(tree: FieldTree): string {
   return parts.join(",")
 }
 
-export function hasCustomResolver(def: GraphQLField<any, any> | undefined): boolean {
+function hasCustomResolver(def: GraphQLField<any, any> | undefined): boolean {
   const resolve: any = def?.resolve
   if (!resolve) return false
   if (resolve.__goatlyPassthrough) return false
@@ -1260,7 +1254,7 @@ const lazyResultCache = new ResultCache<{
 }>()
 const MAX_LAZY_VIEW_SETS = 32
 
-export function clearLazyQueryCaches() {
+function clearLazyQueryCaches() {
   slimSets.clear()
   slimBytes = 0
   lazyIdsCache.clear()

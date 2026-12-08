@@ -18,7 +18,7 @@ export interface ApiRunnerOptions {
 /** Tracks asynchronous "cascading" API runs (onCreateNode, onCreatePage) per trace id. */
 const pendingByTrace = new Map<string, Set<Promise<unknown>>>()
 
-export function trackCascade(traceId: string | undefined, promise: Promise<unknown>) {
+function trackCascade(traceId: string | undefined, promise: Promise<unknown>) {
   const key = traceId ?? "__global__"
   let set = pendingByTrace.get(key)
   if (!set) {
@@ -82,7 +82,7 @@ function createLocalReporter(pluginName: string) {
   return { reporter: local, endAll: () => running.forEach((a) => a.end()) }
 }
 
-export function getPluginTracing() {
+function getPluginTracing() {
   const parentSpan = noopTracer.startSpan()
   return { tracer: noopTracer, parentSpan, startSpan: () => noopTracer.startSpan() }
 }
@@ -90,7 +90,7 @@ export function getPluginTracing() {
 /**
  * Builds the first argument passed to every Node API, identical in shape to Gatsby's.
  */
-export function buildApiArgs(plugin: FlattenedPlugin, api: string, args: Record<string, any>) {
+function buildApiArgs(plugin: FlattenedPlugin, api: string, args: Record<string, any>) {
   const actions = getActionsForApi(api, plugin, {
     traceId: args.traceId,
     parentSpan: args.parentSpan,
@@ -337,15 +337,4 @@ export function runOnCreateNode(
   })()
   trackCascade(traceId, run)
   return run
-}
-
-/** Runs a single plugin's API (used e.g. for `loadNodeContent`). */
-export async function runSinglePluginApi(
-  pluginName: string,
-  api: string,
-  args: Record<string, any>,
-) {
-  const plugin = store.getState().flattenedPlugins.find((p) => p.name === pluginName)
-  if (!plugin) return undefined
-  return runPluginApi(plugin, api, args)
 }
