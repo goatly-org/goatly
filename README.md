@@ -819,8 +819,8 @@ are ignored with a warning.
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
   of the `lmdb` 2.5.3 it pins, which doesn't load on Bun. Sites can leave lmdb out:
-  [`@goatly/no-lmdb`](packages/goatly-no-lmdb) stands in for it and also hands the database to goatly
-  where its hooks don't reach (worker threads a plugin starts, scripts).
+  [`@goatly/no-lmdb`](packages/goatly-no-lmdb) (not on npm yet) stands in for it and also hands the database
+  to goatly where its hooks don't reach (worker threads a plugin starts, scripts).
   `GOATLY_CORE_UTILS_STORAGE=lmdb` (Node.js only, lmdb installed) makes gatsby-core-utils use lmdb
   instead, as under Gatsby: its data stays in `.cache/data/gatsby-core-utils`, which goatly keeps
   when it deletes the cache, and switching downloads remote files again.
