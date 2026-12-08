@@ -1,0 +1,27 @@
+[package]
+name = "goatly-image"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Image processing for @goatly/image: libvips through the libvips crate, as a Node-API addon"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# the safe bindings for libvips (generated for libvips 8.18; see src/vips.rs for the calls that stay
+# within what older libvips versions have)
+libvips = "=2.3.0"
+napi = { version = "3.16", default-features = false, features = ["napi6"] }
+napi-derive = "3.7"
+rayon = "1.12"
+
+[build-dependencies]
+napi-build = "2.7"
+pkg-config = "0.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

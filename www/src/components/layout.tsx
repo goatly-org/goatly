@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react"
-import { Link, graphql, useStaticQuery } from "goatly"
+import { Link, graphql, useStaticQuery, withPrefix } from "goatly"
 import { useReveal } from "./in-view"
 import { Wordmark } from "./wordmark"
 
@@ -112,7 +112,8 @@ function useGoatReactions() {
 
 export default function Layout({ children, pathname }: { children: ReactNode; pathname: string }) {
   // the homepage has the big goat, which climbs into the header while scrolling
-  const isHome = pathname === "/"
+  // location.pathname keeps the path prefix (/goatly/ on GitHub Pages)
+  const isHome = pathname === withPrefix("/")
   useClimbProgress(isHome)
   useGoatReactions()
   useReveal(pathname)
