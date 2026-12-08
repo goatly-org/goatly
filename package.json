@@ -13,6 +13,8 @@
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
   },
   "devDependencies": {
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.1.0",
     "@types/node": "~22.18.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",

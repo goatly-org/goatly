@@ -1,0 +1,49 @@
+name: Changeset
+
+# Checks that a pull request that changes a published package (goatly, @goatly/*) adds a changeset
+# ("Releases" in CONTRIBUTING.md): `pnpm changeset`, or `pnpm changeset --empty` for a change that
+# needs no release. Changes to a package's tests, benchmarks and Markdown files don't count
+# (changedFilePatterns in .changeset/config.json), nor do examples, fixtures and private packages.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changeset:
+    name: Changeset
+    # (the release pull request is the one that removes the changesets)
+    if: github.head_ref != 'changeset-release/develop'
+    runs-on: starsling-ubuntu-26.04
+    env:
+      # (pnpm exec would install the whole workspace when it finds it not installed)
+      pnpm_config_verify_deps_before_run: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # the changes since the base branch
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      # (no pnpm cache: the root's devDependencies alone would be saved under the key the CI
+      # workflow restores its full store from)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --filter goatly-monorepo
+      - name: Check for a changeset
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if ! pnpm exec changeset status --verbose --since "origin/$BASE"; then
+            echo "::error::This pull request changes a published package but adds no changeset. Run pnpm changeset (or pnpm changeset --empty for a change that needs no release), and commit the file it writes in .changeset."
+            exit 1
+          fi

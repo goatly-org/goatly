@@ -1,97 +1,153 @@
 name: Version
 
-# Opens the pull request that sets the next version of the packages, the first step of a release
-# ("Releases" in CONTRIBUTING.md): run it from the Actions tab on the default branch, review and
-# merge its pull request, then run the Publish workflow (publish.yml).
+# Keeps the release pull request up to date with the changesets on the default branch, the first
+# step of a release ("Releases" in CONTRIBUTING.md). On every push there it runs `changeset version`
+# (scripts/version.mjs) and puts the result (the new versions, changelogs and version strings) on the
+# branch changeset-release/develop, as one commit on top of the pushed commit, and opens or updates
+# the pull request "chore(release): <version>" from it. Merging that pull request starts the
+# Publish workflow (publish.yml), which stages the new versions on npm.
 #
-# It runs scripts/version.mjs (Node only: nothing is installed, so no dependency's code runs with
-# this workflow's write permissions), commits on a branch release/<version> and opens a pull request
-# from it. It needs "Allow GitHub Actions to create and approve pull requests" (the repository's
-# Settings, Actions, General). GitHub starts no workflows for a pull request the workflow token
-# opened, and the Publish workflow doesn't run CI either: the version bump goes untested.
+#   version        installs the root's devDependencies (changesets) and runs scripts/version.mjs with
+#                  read permissions only; the changes leave the job as a patch
+#   pull-request   applies the patch, pushes the branch and opens the pull request: it installs and
+#                  runs nothing from the repository's dependencies, so none of their code runs with
+#                  write permissions
+#
+# GitHub starts no workflows for pushes and pull requests of the workflow token, so the
+# pull-request job starts CI on the branch itself (workflow_dispatch, which GitHub allows): its
+# checks show on the pull request. Opening pull requests needs "Allow GitHub Actions to create and
+# approve pull requests" (the repository's Settings, Actions, General).
+#
+# The branch is rewritten on every push to develop: change the changelog through the changesets on
+# develop (or edit the pull request's branch right before merging it).
 
 on:
+  push:
+    branches: [develop]
   workflow_dispatch:
-    inputs:
-      bump:
-        description: Version bump (each package moves from its own version)
-        type: choice
-        options: [patch, minor, major, prerelease]
-        default: patch
-      version:
-        description: Or an exact version (e.g. 1.0.0-beta.1), instead of the bump
-        type: string
-        required: false
-      only:
-        description: Only these packages, comma-separated (empty for all)
-        type: string
-        required: false
-      preid:
-        description: Prerelease identifier (prerelease bump)
-        type: string
-        default: beta
 
 permissions: {}
 
+# a newer push to develop replaces a run in progress: the pull request follows the newest commit
 concurrency:
   group: version
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+env:
+  BRANCH: changeset-release/develop
 
 jobs:
   version:
-    name: Open the version pull request
+    name: Version the packages
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
     runs-on: starsling-ubuntu-26.04
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      # @changesets/changelog-github looks up the pull request and author of each changeset
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+      title: ${{ steps.version.outputs.title }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+        with:
+          persist-credentials: false
+          # the changelog links each changeset to the commit that added it (git log)
+          fetch-depth: 0
+      # (no install and no pull request without changesets: the push of a release, docs)
+      - id: pending
+        name: Look for changesets
+        run: |
+          if find .changeset -name '*.md' ! -path .changeset/README.md | grep -q .; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changesets: nothing to release" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.pending.outputs.found
+        uses: pnpm/action-setup@v6
+      - if: steps.pending.outputs.found
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
-      # (inputs through the environment, never into the script's text)
+      # the root's devDependencies only: @changesets/cli, and oxfmt for the changelogs
+      - if: steps.pending.outputs.found
+        run: pnpm install --frozen-lockfile --filter goatly-monorepo
       - id: version
-        name: Set the versions
+        if: steps.pending.outputs.found
+        name: Version the packages
         env:
-          BUMP: ${{ inputs.version || inputs.bump }}
-          ONLY: ${{ inputs.only }}
-          PREID: ${{ inputs.preid }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/version.mjs --pr-body "$RUNNER_TEMP/release-pr/body.md"
+      - if: steps.version.outputs.changed == 'true'
+        name: Save the changes as a patch
         run: |
-          args=("$BUMP" --preid "${PREID:-beta}")
-          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          node scripts/version.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - name: Commit, push and open the pull request
+          git add --all
+          git diff --cached --binary > "$RUNNER_TEMP/release-pr/release.patch"
+          { echo '```'; git diff --cached --stat; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.version.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-pr
+          path: ${{ runner.temp }}/release-pr
+          if-no-files-found: error
+          retention-days: 7
+
+  pull-request:
+    name: Open or update the release pull request
+    needs: version
+    if: needs.version.outputs.changed == 'true'
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      contents: write
+      pull-requests: write
+      # starts CI on the branch
+      actions: write
+    steps:
+      # (the pushed commit, which the patch was made on)
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-pr
+          path: ${{ runner.temp }}/release-pr
+      - name: Commit and push
+        env:
+          TITLE: ${{ needs.version.outputs.title }}
+        run: |
+          git apply --index "$RUNNER_TEMP/release-pr/release.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -m "$TITLE"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+      # (inputs through the environment, never into the script's text)
+      - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: ${{ steps.version.outputs.title }}
-          BRANCH: ${{ steps.version.outputs.branch }}
-          BODY: ${{ steps.version.outputs.body }}
+          TITLE: ${{ needs.version.outputs.title }}
           BASE: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" > /dev/null; then
-            echo "::error::$BRANCH exists already: merge or close its pull request, delete the branch, and run this again"
-            exit 1
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git commit -a -m "$TITLE"
-          git push origin "$BRANCH"
-          body="$BODY
-
-          After merging it, run the [Publish workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/publish.yml) on \`$BASE\` (\"Releases\" in CONTRIBUTING.md).
-
-          Opened by the [Version workflow]($RUN_URL). GitHub starts no workflows for this pull request, and the Publish workflow doesn't run CI."
-          # (without the pull request, the branch would only block the next run)
-          if ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url); then
-            git push --delete origin "$BRANCH"
-            echo "::error::Couldn't open the pull request (deleted $BRANCH again). Check \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General"
+          body="$RUNNER_TEMP/release-pr/body.md"
+          {
+            echo
+            echo "---"
+            echo
+            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, on every push to \`$BASE\` that has changesets. It started CI on this branch: its checks show here."
+          } >> "$body"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            url=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$TITLE" -F body=@"$body" --jq .html_url)
+          elif ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -F body=@"$body" --jq .html_url); then
+            echo "::error::Couldn't open the pull request. Check \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General"
             exit 1
           fi
           echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+      # the Linux jobs, as on a push to develop; Windows and macOS by hand before merging
+      # (Actions > CI > Run workflow on changeset-release/develop)
+      - name: Start CI on the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" \
+            -f ref="$BRANCH" -f "inputs[windows]=false" -f "inputs[macos]=false"
