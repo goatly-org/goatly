@@ -64,6 +64,11 @@
       // kitchen-sink's local plugin, in its plugins directory
       "ignoreUnresolved": ["local-products"],
     },
+    "packages/goatly/test/fixtures/theme-ui": {
+      "gatsby": true,
+      // the site's theme: it shadows gatsby-plugin-theme-ui's src/index.js
+      "entry": ["src/gatsby-plugin-theme-ui/index.js"],
+    },
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
       "entry": ["*.mjs"],

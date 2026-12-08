@@ -7,7 +7,7 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 /**
  * gatsby-plugin-theme-ui from npm, unchanged, with theme-ui: the site's theme in
  * src/gatsby-plugin-theme-ui/index.js (which shadows the plugin's src/index.js), the sx prop with
- * `@jsxImportSource theme-ui` and with the classic `@jsx jsx` pragma, theme-ui components, the
+ * theme-ui as the `@jsxImportSource` and with the classic `@jsx jsx` pragma, theme-ui components, the
  * plugin's color mode flash script and switching color modes after hydration. The fixture is
  * test/fixtures/theme-ui.
  */
@@ -32,7 +32,7 @@ function expectThemedHtml(index: string, about: string) {
   )
   // the theme's styles.root and fonts
   expect(index).toContain("html{font-family:Georgia,serif;")
-  // sx with @jsxImportSource theme-ui: a theme color, and a space scale step (space[4] = 32px)
+  // sx with theme-ui as the JSX import source: a theme color, and a space scale step (space[4] = 32px)
   expect(index).not.toContain('sx="')
   expect(index).toMatch(/\.css-[a-z0-9]+\{color:var\(--theme-ui-colors-primary\);\}/)
   expect(index).toMatch(/\.css-[a-z0-9]+\{margin-top:32px;font-weight:700;\}/)
