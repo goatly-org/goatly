@@ -335,6 +335,34 @@ importers:
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.3)
 
+  examples/gallery-libvips:
+    dependencies:
+      '@goatly/image':
+        specifier: workspace:*
+        version: link:../../packages/goatly-image
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../../packages/goatly
+      gatsby-source-filesystem:
+        specifier: ^5.16.0
+        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/node':
+        specifier: ~22.18.0
+        version: 22.18.13
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.3)
+
   packages/goatly:
     dependencies:
       '@sindresorhus/slugify':
@@ -490,6 +518,37 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+
+  packages/goatly-image:
+    dependencies:
+      magic-string:
+        specifier: ^1.4.5
+        version: 1.4.5
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.3)
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../goatly
+      graphql:
+        specifier: ^16.15.0
+        version: 16.15.0
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      tsdown:
+        specifier: ^0.23.8
+        version: 0.23.8(@vitejs/devtools@0.8.3)(tsrs@7.1.0-beta.tsrs9)(typescript@6.0.3)
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@22.18.13)(@vitejs/devtools@0.8.3)(jiti@2.7.0)
 
   packages/goatly-redact:
     dependencies:
