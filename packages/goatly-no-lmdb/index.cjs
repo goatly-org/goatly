@@ -2,7 +2,7 @@
 // @goatly/no-lmdb: installed as gatsby-core-utils' "lmdb" by a site's override. open() hands
 // gatsby-core-utils' database to goatly's SQLite store; nothing else of lmdb is provided. Nothing
 // runs at require time. Contract with goatly: `goatly/compat/core-utils-lmdb.js` exports getLmdb()
-// (goatly releases after 0.2.0), or dist/node/compat/core-utils-lmdb.js of goatly 0.1.1 to 0.2.0
+// (goatly releases after 0.3.1), or dist/node/compat/core-utils-lmdb.js of goatly 0.1.1 to 0.3.1
 // (frozen, published layouts).
 const fs = require("node:fs")
 const path = require("node:path")
@@ -87,7 +87,7 @@ function goatlyStorage() {
           throw fail(
             `"${name}" in ${pkgDir} is ${pkg.name} ${pkg.version}, not goatly. Gatsby needs the real lmdb: remove the "lmdb" override from the site's package manager config and reinstall.`,
           )
-        // goatly 0.1.1 to 0.2.0: the store's file (not exported; their published layouts are fixed)
+        // goatly 0.1.1 to 0.3.1: the store's file (not exported; their published layouts are fixed)
         const file = path.join(pkgDir, "dist", "node", "compat", "core-utils-lmdb.js")
         if (fs.existsSync(file)) return (storage = createRequire(file)(file))
         throw fail(

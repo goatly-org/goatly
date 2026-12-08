@@ -182,7 +182,7 @@ describe("@goatly/no-lmdb", () => {
       expect(fs.readdirSync(installCache)).toEqual([])
     })
 
-    it(`prefers goatly's public entry, and falls back to the layout of goatly 0.1.1 to 0.2.0 on ${runtime}`, () => {
+    it(`prefers goatly's public entry, and falls back to the layout of goatly 0.1.1 to 0.3.1 on ${runtime}`, () => {
       // a goatly with the public entry: it is the one loaded
       const newer = path.join(tmp, `newer-${runtime}`)
       const newGoatly = path.join(newer, "node_modules", "gatsby")
@@ -203,14 +203,14 @@ describe("@goatly/no-lmdb", () => {
         marker: dbPath("x"),
       })
 
-      // a goatly without the public entry (0.1.1 to 0.2.0): its dist/node/compat/core-utils-lmdb.js
+      // a goatly without the public entry (0.1.1 to 0.3.1): its dist/node/compat/core-utils-lmdb.js
       // (the version is not read on this path; this links the current dist/node, not a release's:
-      // the published 0.1.1, 0.1.2 and 0.2.0 files were checked by hand, the tests stay offline)
+      // the published 0.1.1, 0.1.2, 0.2.0, 0.3.0 and 0.3.1 files were checked by hand, the tests stay offline)
       const old = path.join(tmp, `old-${runtime}`)
       const oldGoatly = path.join(old, "node_modules", "gatsby")
       writeJson(path.join(oldGoatly, "package.json"), {
         name: "goatly",
-        version: "0.2.0",
+        version: "0.3.1",
         type: "module",
         exports: { "./compat/*": "./dist/compat/*", "./package.json": "./package.json" },
       })

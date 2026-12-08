@@ -1,5 +1,9 @@
 # @goatly/no-lmdb
 
+Not published to npm yet: it is published once a maintainer sets it up (see
+[Setting up a new package](../../CONTRIBUTING.md#setting-up-a-new-package)), and its first release
+is 0.1.0, the version the setup below asks for.
+
 A stand-in for the `lmdb` package that `gatsby-core-utils` (used by most Gatsby plugins) installs,
 for [goatly](../goatly) sites. A site's
 package manager installs it as gatsby-core-utils' `lmdb` through an override. Its `open()` hands
@@ -18,25 +22,25 @@ Put the entry in the workspace root, run one normal install and commit the lockf
 scoped to gatsby-core-utils, so packages that need the real lmdb (Parcel's cache, a site's own
 lmdb) keep it.
 
-| Package manager (verified versions)          | Where                                         | Entry                                                           |
-| -------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------- |
-| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)      | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.2.0" }` |
-| pnpm 10 (10.28.0) and 11 (11.29.0) and later | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
-| pnpm 9 (9.15.9)                              | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
-| Yarn 1 (1.22.22)                             | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.2.0"`     |
-| Yarn 4 (4.9.2, 4.19.0)                       | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.2.0"`        |
+| Package manager (verified versions)           | Where                                         | Entry                                                           |
+| --------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------- |
+| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)       | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.1.0" }` |
+| pnpm 10 (10.28.0), 11 (11.29.0), 12 (12.26.0) | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
+| pnpm 9 (9.15.9)                               | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
+| Yarn 1 (1.22.22)                              | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.0"`     |
+| Yarn 4 (4.9.2, 4.19.0)                        | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
 
 npm, next to goatly's `"gatsby": "$gatsby"` override:
 
 ```sh
-npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.2.0'
+npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.1.0'
 ```
 
 pnpm 10 and later (pnpm-workspace.yaml):
 
 ```yaml
 overrides:
-  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.2.0"
+  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"
 allowBuilds:
   lmdb: false # installed only without the override
   msgpackr-extract: false
@@ -44,13 +48,15 @@ peerDependencyRules:
   allowAny: [gatsby]
 ```
 
+pnpm 12 then warns that the `lmdb` permission matched no dependency: the override applied.
+
 Never use:
 
 - a global `"lmdb"` entry: it breaks Parcel's cache and the site's own lmdb, and npm stops with
   EOVERRIDE when lmdb is a direct dependency
 - npm's `"-"`: ETARGET
 - a relative `file:` directory with npm: it leaves dangling links
-- the Yarn keys in a pnpm 10 project: ERR_PNPM_INVALID_SELECTOR
+- the Yarn keys with pnpm: `Cannot parse the "…" selector` (ERR_PNPM_INVALID_SELECTOR before pnpm 12)
 
 A frozen install (`npm ci`, `pnpm install --frozen-lockfile`, `yarn --immutable`) fails until the
 lockfile was updated with the new entry. A private registry or mirror must serve
@@ -58,8 +64,8 @@ lockfile was updated with the new entry. A private registry or mirror must serve
 
 ## Check it
 
-`npx gatsby info` (goatly releases after 0.2.0) lists, under `gatsby-core-utils storage`, the lmdb
-each copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb 0.2.0` once the override applies,
+`npx gatsby info` (goatly releases after 0.3.1) lists, under `gatsby-core-utils storage`, the lmdb
+each copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb 0.1.0` once the override applies,
 `lmdb is lmdb 2.5.3` when it does not (a wrong place for the entry, Bun before 1.4, npm keeping the
 lockfile's lmdb).
 
@@ -68,15 +74,15 @@ lockfile's lmdb).
 - Install level: remove the entry and reinstall. lmdb is then installed again, and goatly still
   keeps gatsby-core-utils' data in SQLite. npm keeps the stand-in until node_modules and the lockfile
   are deleted: `npm pkg delete overrides.gatsby-core-utils && rm -rf node_modules package-lock.json && npm install`.
-  On pnpm 11, keep `lmdb: false` under `allowBuilds`.
-- Runtime level (goatly releases after 0.2.0): also set `GOATLY_CORE_UTILS_STORAGE=lmdb` (in the
+  On pnpm 11 and later, keep `lmdb: false` under `allowBuilds`.
+- Runtime level (goatly releases after 0.3.1): also set `GOATLY_CORE_UTILS_STORAGE=lmdb` (in the
   environment or the site's `.env`, the same for every command): gatsby-core-utils then uses lmdb in
   every thread, as under Gatsby (Node.js only), in `.cache/data/gatsby-core-utils`. Each store starts
   empty, so switching downloads remote files again.
 
 ## Errors
 
-The messages that start with `GOATLY_CORE_UTILS_STORAGE` come from goatly releases after 0.2.0.
+The messages that start with `GOATLY_CORE_UTILS_STORAGE` come from goatly releases after 0.3.1.
 
 | Message                                                                                                 | Fix                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
