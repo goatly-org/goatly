@@ -47,7 +47,6 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "devDependencies": {
-    "@astrojs/react": "^7.1.9",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "astro": "^7.4.13",

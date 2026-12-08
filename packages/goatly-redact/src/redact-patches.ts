@@ -266,7 +266,7 @@ export const REDACT_PATCHES: RedactPatch[] = [
 /** a file of the @tanstack/redact package: its directory and the file in it (`dist/…`) */
 const REDACT_FILE = /^([^?]*[\\/]@tanstack[\\/]redact)[\\/](dist[\\/][^?#]+\.js)(?:[?#].*)?$/
 /** Redact's files under a `@tanstack/redact` directory (as package managers install it) */
-export const REDACT_FILE_FILTER = /[\\/]@tanstack[\\/]redact[\\/]dist[\\/][^?#]+\.js(?:[?#].*)?$/
+const REDACT_FILE_FILTER = /[\\/]@tanstack[\\/]redact[\\/]dist[\\/][^?#]+\.js(?:[?#].*)?$/
 
 /**
  * Redact packages in other directories (a linked or workspace checkout, e.g.
@@ -305,11 +305,6 @@ function matchRedactFile(id: string): { root: string; file: string } | undefined
 /** `dist/core/attributes.js` for a file of the @tanstack/redact package, else undefined */
 export function redactPackageFile(id: string): string | undefined {
   return matchRedactFile(id)?.file
-}
-
-/** whether `id` (a path or file URL) is a file of a Redact package (loaders' filters) */
-export function isRedactFile(id: string): boolean {
-  return REDACT_FILE_FILTER.test(id) || (linkedRoots.size > 0 && matchRedactFile(id) !== undefined)
 }
 
 /**

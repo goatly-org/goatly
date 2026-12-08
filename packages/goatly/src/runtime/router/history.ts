@@ -74,7 +74,7 @@ export function getLocation(
   }
 }
 
-export const canUseDOM =
+const canUseDOM =
   typeof window !== "undefined" && !!window.document && !!window.document.createElement
 
 export function createHistory(source: HistorySource, _options?: unknown) {

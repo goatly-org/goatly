@@ -10,7 +10,7 @@ import type {
   StaticQueryState,
 } from "../types"
 
-export interface SchemaCustomizationState {
+interface SchemaCustomizationState {
   types: Array<{ typeOrTypeDef: unknown; plugin?: { name: string } }>
   fieldExtensions: Record<string, any>
   thirdPartySchemas: unknown[]

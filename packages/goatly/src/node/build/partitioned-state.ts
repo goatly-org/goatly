@@ -142,11 +142,7 @@ export function writePartitions(
 }
 
 /** the entries of the listed partitions (without prototype), or null when one is missing or broken */
-export function readPartitions<T>(
-  dir: string,
-  map: string,
-  names: unknown,
-): Record<string, T> | null {
+function readPartitions<T>(dir: string, map: string, names: unknown): Record<string, T> | null {
   if (!Array.isArray(names) || !isPartitionCount(names.length)) return null
   const bodies: string[] = []
   for (let i = 0; i < names.length; i++) {

@@ -3,7 +3,7 @@
 import fs from "node:fs"
 
 /** glibc or musl, on Linux */
-export function linuxLibc() {
+function linuxLibc() {
   try {
     const header = process.report?.getReport?.()?.header
     if (header && typeof header === "object") return header.glibcVersionRuntime ? "gnu" : "musl"

@@ -18,7 +18,7 @@ export type Route =
   | { name: "node"; id: string }
   | { name: "unknown"; hash: string }
 
-export const DEFAULT_LIMIT = 100
+const DEFAULT_LIMIT = 100
 
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "")

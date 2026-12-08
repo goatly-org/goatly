@@ -18,7 +18,7 @@ const SYSCTL = "/usr/sbin/sysctl"
 /** how often macOS's `vm_stat` runs in the background (ms; one run takes ~10 ms) */
 const VM_STAT_INTERVAL_MS = 1000
 
-export type MemorySource = "cgroup-v2" | "cgroup-v1" | "meminfo" | "darwin" | "os" | "test"
+type MemorySource = "cgroup-v2" | "cgroup-v1" | "meminfo" | "darwin" | "os" | "test"
 
 export interface MemorySample {
   /** performance.now() when taken (ms) */
