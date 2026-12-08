@@ -94,5 +94,3 @@ export function createWorkClock(options: {
     },
   }
 }
-
-export type WorkClock = ReturnType<typeof createWorkClock>
