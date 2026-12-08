@@ -54,11 +54,33 @@
       "ignoreDependencies": ["gatsby", "sharp"],
       "ignoreUnresolved": ["./plugin-options.js", "./gatsby-worker.js"],
     },
+    "packages/goatly-compat-gatsby-theme-i18n-react-i18next/test/fixtures/theme-i18n": {
+      "gatsby": true,
+      // gatsby-theme-i18n requires mkdirp without declaring it (see the package's README)
+      "ignoreDependencies": ["mkdirp"],
+    },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    // the compat packages: goatly is a devDependency so that `pnpm -r build` builds it first
+    "packages/goatly-compat-*": {
+      "ignoreDependencies": ["goatly"],
+    },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
-      "gatsby": true,
+      // the Gatsby plugin's files, also as .mjs and .cjs (the fixtures are ES modules)
+      "gatsby": {
+        "config": [
+          "gatsby-{config,node}.{js,mjs,cjs,jsx,ts,tsx}",
+          "plugins/**/gatsby-node.{js,mjs,jsx,ts,tsx}",
+        ],
+        "entry": [
+          "gatsby-{browser,ssr}.{js,mjs,cjs,jsx,ts,tsx}",
+          "src/api/**/*.{js,ts}",
+          "src/pages/**/*.{js,jsx,ts,tsx}",
+          "src/templates/**/*.{js,jsx,ts,tsx}",
+          "src/html.{js,jsx,ts,tsx}",
+        ],
+      },
       // served by the sites (Script tests)
       "entry": ["static/*.js"],
       // kitchen-sink's local plugin, in its plugins directory
