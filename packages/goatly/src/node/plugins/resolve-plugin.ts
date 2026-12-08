@@ -17,7 +17,7 @@ function readJson(file: string): any {
 }
 
 /** Looks a package up in node_modules folders walking up from `fromDir` (ignores `exports` restrictions). */
-export function findPackageDir(name: string, fromDir: string): string | undefined {
+function findPackageDir(name: string, fromDir: string): string | undefined {
   let dir = path.resolve(fromDir)
   while (true) {
     const candidate = path.join(dir, "node_modules", name)

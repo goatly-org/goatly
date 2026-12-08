@@ -195,7 +195,7 @@ export function reduce(s: State, action: Action | PluginAction) {
   reducer(s, action as Action)
 }
 
-export function deepMerge(target: any, source: any): any {
+function deepMerge(target: any, source: any): any {
   if (Array.isArray(target) && Array.isArray(source)) return [...target, ...source]
   if (isPlainObject(target) && isPlainObject(source)) {
     const out: any = { ...target }
@@ -206,7 +206,7 @@ export function deepMerge(target: any, source: any): any {
   return source
 }
 
-export function isPlainObject(v: unknown): v is Record<string, unknown> {
+function isPlainObject(v: unknown): v is Record<string, unknown> {
   return (
     v !== null &&
     typeof v === "object" &&

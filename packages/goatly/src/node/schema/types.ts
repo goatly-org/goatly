@@ -20,7 +20,7 @@ import { rootFree } from "./inline-objects"
 
 type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
-export function getPageInfo(sc: SchemaComposer<any>) {
+function getPageInfo(sc: SchemaComposer<any>) {
   return sc.getOrCreateOTC("PageInfo", (tc) => {
     tc.addFields({
       currentPage: "Int!",
@@ -78,7 +78,7 @@ const OPERATOR_INPUTS: Record<string, Record<string, string>> = {
   JSON: { eq: "JSON", ne: "JSON", in: "[JSON]", nin: "[JSON]", regex: "JSON", glob: "JSON" },
 }
 
-export function getQueryOperatorInput(
+function getQueryOperatorInput(
   sc: SchemaComposer<any>,
   type: GraphQLNamedType,
 ): InputTypeComposer<any> | undefined {
@@ -171,13 +171,13 @@ function nestedInput(
   return itc
 }
 
-export function getSortOrderEnum(sc: SchemaComposer<any>) {
+function getSortOrderEnum(sc: SchemaComposer<any>) {
   return sc.getOrCreateETC("SortOrderEnum", (etc) =>
     etc.setFields({ ASC: { value: "ASC" }, DESC: { value: "DESC" } }),
   )
 }
 
-export function getFieldSelectorEnum(sc: SchemaComposer<any>) {
+function getFieldSelectorEnum(sc: SchemaComposer<any>) {
   return sc.getOrCreateETC("FieldSelectorEnum", (etc) =>
     etc.setFields({ SELECT: { value: "SELECT" } }),
   )
@@ -189,7 +189,7 @@ export function getSortInput(sc: SchemaComposer<any>, tc: AnyTC) {
 }
 
 /** `${Type}FieldSelector` */
-export function getFieldSelector(sc: SchemaComposer<any>, tc: AnyTC) {
+function getFieldSelector(sc: SchemaComposer<any>, tc: AnyTC) {
   return nestedInput(sc, tc, "FieldSelector", () => getFieldSelectorEnum(sc))
 }
 
@@ -211,7 +211,7 @@ function removeEmptyInputs(sc: SchemaComposer<any>) {
   }
 }
 
-export function getEdge(sc: SchemaComposer<any>, tc: AnyTC) {
+function getEdge(sc: SchemaComposer<any>, tc: AnyTC) {
   return sc.getOrCreateOTC(`${tc.getTypeName()}Edge`, (edge) => {
     edge.addFields({ next: tc, node: tc.getTypeNonNull(), previous: tc })
   })
@@ -250,7 +250,7 @@ function createPagination(
   })
 }
 
-export function getGroup(sc: SchemaComposer<any>, tc: AnyTC) {
+function getGroup(sc: SchemaComposer<any>, tc: AnyTC) {
   return createPagination(sc, tc, `${tc.getTypeName()}GroupConnection`, {
     field: "String!",
     fieldValue: "String",

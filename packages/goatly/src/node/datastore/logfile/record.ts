@@ -41,9 +41,6 @@ export function recordSize(header: Header): number {
 }
 
 /** where the record's strings and data start (relative to the record) */
-export function parentStart(header: Header) {
-  return HEADER_BYTES + header.idLength
-}
 export function digestStart(header: Header) {
   return HEADER_BYTES + header.idLength + header.parentLength
 }

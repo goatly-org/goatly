@@ -13,7 +13,7 @@ const DYNAMIC_POINTS = 2
 const SPLAT_PENALTY = 1
 const ROOT_POINTS = 1
 
-export function segmentize(uri: string): string[] {
+function segmentize(uri: string): string[] {
   return uri.replace(/(^\/+|\/+$)/g, "").split("/")
 }
 
@@ -21,7 +21,7 @@ const isRootSegment = (s: string) => s === ""
 const isDynamic = (s: string) => paramRe.test(s)
 const isSplat = (s: string) => !!s && s[0] === "*"
 
-export function rankRoute(path: string, isDefault = false): number {
+function rankRoute(path: string, isDefault = false): number {
   if (isDefault) return 0
   return segmentize(path).reduce((score, segment) => {
     score += SEGMENT_POINTS

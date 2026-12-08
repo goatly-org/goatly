@@ -1,7 +1,7 @@
 // Nodes for test/datastore-values.test.ts and its query worker (worker.mjs): built the same way in
 // both threads, so the worker can compare what it reads with the codec's values itself.
 
-export class Money {
+class Money {
   constructor(amount, currency) {
     this.amount = amount
     this.currency = currency
@@ -11,7 +11,7 @@ export class Money {
   }
 }
 
-export class Point {
+class Point {
   constructor(x, y) {
     this.x = x
     this.y = y
