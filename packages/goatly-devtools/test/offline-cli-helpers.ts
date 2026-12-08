@@ -9,7 +9,7 @@ import { main } from "../src/offline/cli"
 
 export const hasBun = spawnSync("bun", ["--bun", "--version"]).status === 0
 export const pkgDir = path.resolve(import.meta.dirname, "..")
-export const bin = path.join(pkgDir, "bin/goatly-devtools.js")
+const bin = path.join(pkgDir, "bin/goatly-devtools.js")
 /** the bin can run (dist/cli.js and the panel are built); required in CI (it builds first) */
 export const built =
   Boolean(process.env.CI) ||

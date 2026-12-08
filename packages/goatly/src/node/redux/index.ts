@@ -6,17 +6,8 @@ import { reduce } from "./reducers"
 import type { Action, ActionOf, ActionType, PluginAction } from "./actions"
 import { initialState, type State } from "./state"
 
-export type {
-  Action,
-  ActionBase,
-  ActionMap,
-  ActionOf,
-  ActionPlugin,
-  ActionType,
-  PluginAction,
-} from "./actions"
-export type { SchemaCustomizationState, State } from "./state"
-export { deepMerge } from "./reducers"
+export type { Action, ActionMap, ActionOf, ActionType } from "./actions"
+
 export {
   clearChangedNodeTypes,
   getChangedNodeTypes,
