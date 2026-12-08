@@ -245,7 +245,7 @@ function ctorName(object: object): string | undefined {
   return typeof name === "string" && name ? name : undefined
 }
 
-export function isPlain(object: object) {
+function isPlain(object: object) {
   const proto = Object.getPrototypeOf(object) as object | null
   return proto === null || proto === Object.prototype
 }

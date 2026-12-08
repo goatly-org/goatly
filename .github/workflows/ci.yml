@@ -40,6 +40,22 @@ jobs:
       - run: pnpm lint
       - run: pnpm fmt:check
 
+  # unused files, exports and dependencies. Knip loads the gatsby-config files of the fixtures and
+  # examples, and some of them import the packages' build output: build first.
+  knip:
+    name: Knip
+    runs-on: starsling-ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm knip
+
   test:
     name: Node ${{ matrix.node }}
     runs-on: starsling-ubuntu-26.04

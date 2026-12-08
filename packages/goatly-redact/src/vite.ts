@@ -110,7 +110,7 @@ function editAt(s: MagicString, at: number, from: string, to: string) {
  * (dist → src/*.ts), so stack traces and breakpoints in patched files point to the right lines.
  * Without one, Vite would keep Redact's map for the patched code.
  */
-export function patchRedactModule(
+function patchRedactModule(
   id: string,
   code: string,
   warn?: Warn,
