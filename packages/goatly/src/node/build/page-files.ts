@@ -274,5 +274,3 @@ export function createPageWriter(
     },
   }
 }
-
-export type PageWriter = ReturnType<typeof createPageWriter>

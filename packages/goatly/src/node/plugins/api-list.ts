@@ -10,4 +10,3 @@ export const NODE_APIS = Object.keys(apis.node).concat([
 ])
 export const BROWSER_APIS = Object.keys(apis.browser)
 export const SSR_APIS = Object.keys(apis.ssr)
-export const FEATURES = apis.features
