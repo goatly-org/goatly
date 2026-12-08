@@ -22,14 +22,17 @@ import {
   VIRTUAL,
 } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
+import { inlineJson } from "../../runtime/inline-json"
 import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
+import { hasJobsBeingCreated, waitUntilJobsCreated } from "../actions/jobs"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { graphiqlHtml } from "./graphiql"
+import { transformAroundMarkup } from "./page-markup"
 import { localUrl } from "./local-url"
 import { runtimeName } from "../utils/runtime"
 import { compatEnv } from "../utils/env"
@@ -133,13 +136,43 @@ function notFoundPage(rawPath: string): Page | undefined {
   return pages.get("/404/")
 }
 
-function dev404Html(pathname: string): string {
+/**
+ * The URL Vite gets for an HTML document (transformIndexHtml), which it decodes: one whose path
+ * has a malformed %-escape ("/100%") throws there. The documents here have no relative URLs, so
+ * such a request is transformed as "/".
+ */
+function htmlUrl(url: string): string {
+  try {
+    decodeURIComponent(url.split(/[?#]/)[0]!)
+    return url
+  } catch {
+    return "/"
+  }
+}
+
+/** The browser's question of the development 404 page whether its URL has a document by now */
+const DEV_NOT_FOUND_EVENT = "goatly:dev-not-found"
+/** The answer that it has: the page loads the URL again */
+const DEV_FOUND_EVENT = "goatly:dev-found"
+
+/**
+ * The 404 page of develop, for a URL without a page in a site without a 404 page. It starts the
+ * site in the browser, as Gatsby's development 404 page does: the client entry (`clientScript`)
+ * runs the site's `onClientEntry` and follows a browser redirect of the URL (createRedirect with
+ * `redirectInBrowser`), as it does on the site's pages. The client renders nothing here
+ * (`___devNotFound`): there is no page of the site to render, and its navigate() loads the
+ * document. The open page is loaded again once the URL has a page: Vite's client reloads it when
+ * the site's page components change (a page file was added), as it reloads the site's pages, and
+ * the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a page that
+ * createPages created from data), when it starts and after every data update.
+ */
+function dev404Html(pathname: string, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
     .slice(0, 300)
     .map((p) => `<li><a href="${p}">${p}</a></li>`)
     .join("")
-  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul><script>window.___devNotFound=true</script><script type="module" src="${clientScript}"></script></body></html>`
 }
 
 /**
@@ -288,6 +321,12 @@ export async function develop(options: DevelopOptions) {
     HYDRATION_EVENT,
     createHydrationReportListener((text) => reporter.warn(text)),
   )
+  // an open development 404 page (see dev404Html): the same lookup as for the document
+  vite.environments.client.hot.on(DEV_NOT_FOUND_EVENT, (data: any, client: any) => {
+    const pathname: unknown = data?.pathname
+    if (typeof pathname !== "string" || !pathname.startsWith("/")) return
+    if (findPageForPath(pathname) ?? notFoundPage(pathname)) client.send(DEV_FOUND_EVENT, {})
+  })
 
   const clientWarmed = new Set<string>()
   /** Where renderPage puts the head HTML, replaced with the page's CSS after the render. */
@@ -298,8 +337,18 @@ export async function develop(options: DevelopOptions) {
     const visit = (mod: any) => {
       if (!mod || seen.has(mod.id ?? mod.url)) return
       seen.add(mod.id ?? mod.url)
+      const file: string | undefined = mod.id?.split("?")[0]
       if (mod.id && isCSSRequest(mod.id) && !/[?&](inline|raw|url)\b/.test(mod.id))
         cssIds.push(mod.id)
+      // The page's markup is left out of Vite's HTML transform (see transformAroundMarkup), which
+      // allowed the files its URLs name: the browser requests an imported image (e.g. from outside
+      // server.fs.allow) before the client has imported the module that imports it
+      else if (
+        file &&
+        path.isAbsolute(file) &&
+        (vite.config.assetsInclude(file) || /[?&]url\b/.test(mod.id))
+      )
+        vite.environments.client.addSafeModule(mod.id)
       for (const dep of mod.importedModules ?? []) visit(dep)
     }
     const toUrl = (file: string) =>
@@ -344,6 +393,7 @@ export async function develop(options: DevelopOptions) {
     const pageData = await getPageData(page)
     const clientScript = fsUrl(clientEntry)
     let html: string
+    let markup: string[] = []
     if (devSSR) {
       try {
         const mod = await ssrRunner.import(ssrEntry)
@@ -367,6 +417,7 @@ export async function develop(options: DevelopOptions) {
         // the body: the first occurrence is it.
         const css = await collectCss(page.componentPath)
         html = rendered.html.replace(DEV_CSS_MARKER, () => css)
+        markup = rendered.markup
       } catch (e) {
         if (e instanceof Error) {
           // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
@@ -383,12 +434,17 @@ export async function develop(options: DevelopOptions) {
         html = shellHtml(page.path, pageData, clientScript)
       }
     } else html = shellHtml(page.path, pageData, clientScript)
-    return { status, html: await vite.transformIndexHtml(url, html) }
+    return {
+      status,
+      html: await transformAroundMarkup(html, markup, (h) =>
+        vite.transformIndexHtml(htmlUrl(url), h),
+      ),
+    }
   }
 
   function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
     // client-side rendering only (SSR disabled or failed)
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${JSON.stringify(pagePath)};window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};</script><script type="module" src="${clientScript}"></script></body></html>`
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};</script><script type="module" src="${clientScript}"></script></body></html>`
   }
 
   // ---- middlewares ---------------------------------------------------------------------------
@@ -464,6 +520,22 @@ export async function develop(options: DevelopOptions) {
     }
     next()
   })
+  // A page's images may be requested before their jobs are created: gatsby-plugin-sharp registers
+  // its lazy images (served by its onCreateDevServer middleware) when CREATE_JOB_V2 is dispatched,
+  // which in Gatsby happens in the resolver, here once the job's inputs are hashed. So a request
+  // for a /static/ file that doesn't exist yet waits for the jobs being created that may write it
+  const staticFilesDir = store.getState().program.publicDir
+  app.use(async (req: any, _res: any, next: any) => {
+    if ((req.method === "GET" || req.method === "HEAD") && hasJobsBeingCreated()) {
+      let pathname = (req.url ?? "").split("?")[0]!
+      try {
+        pathname = decodeURIComponent(pathname)
+      } catch {}
+      const file = path.join(staticFilesDir, pathname)
+      if (pathname.startsWith("/static/") && !fs.existsSync(file)) await waitUntilJobsCreated(file)
+    }
+    next()
+  })
   await apiRunnerNode("onCreateDevServer", { app, store, graphql: graphqlForApis })
   if (typeof config.developMiddleware === "function") config.developMiddleware(app)
   const servePublicFiles = publicFiles(store.getState().program.publicDir)
@@ -503,7 +575,14 @@ export async function develop(options: DevelopOptions) {
       if (!page) {
         status = 404
         page = notFoundPage(pathname)
-        if (!page) return res.status(404).type("html").send(dev404Html(pathname))
+        if (!page) {
+          const html = dev404Html(pathname, fsUrl(clientEntry))
+          // (Vite's client and the plugins' tags, as for the pages)
+          return res
+            .status(404)
+            .type("html")
+            .send(await vite.transformIndexHtml(htmlUrl(req.url ?? pathname), html))
+        }
       }
       const { html } = await renderHtml(req.url ?? pathname, page, status)
       res.status(status).type("html").send(html)

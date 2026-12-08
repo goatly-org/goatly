@@ -180,14 +180,27 @@ interface WriteStatements {
 /**
  * Writes `rows` in one transaction. Nothing throws (flushes also
  * run in a timer), and an entry SQLite cannot store (e.g. a constraint or trigger rejects the row)
- * does not discard the other writes of the batch.
+ * does not discard the other writes of the batch. `stillOpen` is asked once the write lock is held:
+ * when it returns false nothing is written, and neither is the result (the caller writes the rows
+ * elsewhere).
  */
-function writeRows(db: SqliteDb, stmts: WriteStatements, rows: PendingWrite[]) {
+function writeRows(
+  db: SqliteDb,
+  stmts: WriteStatements,
+  rows: PendingWrite[],
+  stillOpen?: () => boolean,
+): boolean {
   try {
     db.exec("BEGIN IMMEDIATE")
   } catch (e) {
     warnWriteFailure(e)
-    return
+    return true
+  }
+  if (stillOpen && !stillOpen()) {
+    try {
+      db.exec("ROLLBACK")
+    } catch {}
+    return false
   }
   let failures = 0
   let first: { name: string; key: string; error: unknown } | undefined
@@ -208,13 +221,14 @@ function writeRows(db: SqliteDb, stmts: WriteStatements, rows: PendingWrite[]) {
     } catch {}
     // (e.g. a full disk: SQLite rolled back the transaction when a statement failed)
     warnWriteFailure(first?.error ?? e)
-    return
+    return true
   }
   if (first && compatEnv("GOATLY_VERBOSE"))
     console.warn(
       `could not write ${failures} of ${rows.length} cache entries (first: key ${first.key} of cache "${first.name}")`,
       first.error,
     )
+  return true
 }
 
 /** What the SQLite backends share: the write buffer and the run ids (`cache_runs` of `runsDb`). */
@@ -688,19 +702,51 @@ class OpenRun {
     return this.writes
   }
 
-  /** writes in one transaction (never throws) */
-  write(rows: PendingWrite[]) {
+  /**
+   * writes in one transaction (never throws). `stillOpen` is asked with the file's write lock
+   * held: false when the run was committed meanwhile, then nothing is written (the result).
+   */
+  write(rows: PendingWrite[], stillOpen?: () => boolean): boolean {
+    if (!writeRows(this.db!, this.writes!, rows, stillOpen)) return false
     this.wrote = true
-    writeRows(this.db!, this.writes!, rows)
+    return true
   }
 
-  reset(name: string) {
-    this.wrote = true
+  /** like `write`: false when the run was committed meanwhile and nothing was reset */
+  reset(name: string, stillOpen?: () => boolean): boolean {
     const { reset, resetName } = this.writes!
+    let open = true
     transaction(this.db!, () => {
+      if (stillOpen && !stillOpen()) {
+        open = false
+        return
+      }
       resetName.run(name)
       reset.run(name)
     })
+    if (open) this.wrote = true
+    return open
+  }
+
+  /**
+   * Takes the file's write lock for a commit of the run: a thread that is writing a batch
+   * finishes it first, and the batches after it find the run committed (`stillOpen` of `write`).
+   * Returns what releases the lock.
+   */
+  lock(): () => void {
+    const db = this.db
+    if (!db) return () => {}
+    try {
+      db.exec("BEGIN IMMEDIATE")
+    } catch {
+      // (a writer that holds the lock for longer than the busy timeout: committed without it)
+      return () => {}
+    }
+    return () => {
+      try {
+        db.exec("ROLLBACK")
+      } catch {}
+    }
   }
 
   /** whether another connection wrote to the file since the last call (a new file counts) */
@@ -855,6 +901,11 @@ class RunFilesBackend extends BufferedBackend {
   private unstarted = false
   /** when `ensureRun` may try again (`performance.now()`): each try may wait the busy timeout */
   private retryAt = 0
+  /**
+   * the run is another thread's or process's (`adopt`), which may commit it while this one still
+   * writes: the writes then go to the run started since (see `follow`)
+   */
+  private adopted = false
   private stmts: Record<
     | "metaVersion"
     | "list"
@@ -866,7 +917,8 @@ class RunFilesBackend extends BufferedBackend {
     | "deleteRow"
     | "touch"
     | "inputs"
-    | "merged",
+    | "merged"
+    | "newest",
     Statement
   >
 
@@ -891,9 +943,11 @@ class RunFilesBackend extends BufferedBackend {
         "SELECT count(*) AS n FROM files WHERE committed = 1 AND ((run = ? AND file = ?) OR (run = ? AND file = ?))",
       ),
       merged: prepare("INSERT INTO files (run, file, bytes, committed) VALUES (?, ?, ?, 1)"),
+      newest: prepare("SELECT max(run) AS run FROM files WHERE committed = 0"),
     }
     // (closed and opened again in the same thread, e.g. by `finishCaches`: still the same runs)
     for (const run of keptRuns.get(dir) ?? []) this.open.push(this.openRun(run))
+    this.adopted = adoptedDirs.has(dir)
   }
 
   get run(): number | undefined {
@@ -907,6 +961,72 @@ class RunFilesBackend extends BufferedBackend {
       for (const r of this.open) r.close()
       this.open = []
     } else this.open.unshift(this.openRun(run))
+  }
+
+  /**
+   * A query worker or the bundler's process: writes under the main thread's run. The main thread
+   * may commit that run while this thread or process goes on writing (the bundler's process
+   * lives through the persist that starts the query workers). A committed file is not written
+   * again – its readers keep a shared lock, a write to it would wait the whole busy timeout, and
+   * they would not see the entry – so every batch asks whether the run is still open and moves on
+   * to the run the main thread started since.
+   */
+  adopt(run: number) {
+    this.adopted = true
+    adoptedDirs.add(this.dir)
+    this.run = run
+  }
+
+  /** whether `run` is listed and not committed (a manifest that can't be read: assumed so) */
+  private isOpen(run: number): boolean {
+    try {
+      const row = this.stmts.row.get(run)
+      return !!row && !row.committed
+    } catch {
+      return true
+    }
+  }
+
+  /**
+   * An adopted run was committed (or discarded) by the main thread: moves on to the newest run
+   * that is not committed – the one its commit started – and returns it.
+   */
+  private follow(): OpenRun | undefined {
+    let next: number | undefined
+    try {
+      const run = this.stmts.newest.get()?.run
+      if (run != null) next = Number(run)
+    } catch {}
+    for (const r of this.open) r.close()
+    this.open = next === undefined ? [] : [this.openRun(next)]
+    // (the committed run is read as one of the files from now on)
+    this.load()
+    this.listChanged = true
+    return this.writable()
+  }
+
+  /**
+   * Runs a write to the current run's file. For an adopted run, `write` is called again with the
+   * run the main thread started since when it found this one committed (`stillOpen`, to be
+   * checked with the file's write lock held: `commitRun` takes that lock too, so no batch is
+   * written after the commit).
+   */
+  private writeOpen(write: (run: OpenRun, stillOpen?: () => boolean) => boolean) {
+    if (!this.adopted) {
+      const current = this.writable()
+      if (current) write(current)
+      return
+    }
+    // (checked before the file is created or its lock taken, and again with the lock)
+    const adopted = this.open[0]
+    let current = adopted && !this.isOpen(adopted.run) ? this.follow() : this.writable()
+    // (bounded: every round is a commit of the main thread)
+    for (let i = 0; current && i < 8; i++) {
+      const run = current.run
+      if (write(current, () => this.isOpen(run))) return
+      current = this.follow()
+    }
+    warnWriteFailure(new Error("the run was committed and no other was started"))
   }
 
   override nextRun(): number | undefined {
@@ -993,6 +1113,9 @@ class RunFilesBackend extends BufferedBackend {
       run = this.newRun()
     })
     this.unstarted = false
+    // (a run of this thread's own)
+    this.adopted = false
+    adoptedDirs.delete(this.dir)
     for (const r of this.open) r.close()
     this.open = [this.openRun(run)]
     this.writable(false)
@@ -1038,10 +1161,16 @@ class RunFilesBackend extends BufferedBackend {
    */
   commitRun(run: number) {
     const runs = [run, ...this.open.filter((r) => r.run < run).map((r) => r.run)]
+    const unlock: Array<() => void> = []
     const files = runs.map((r) => {
       const file = path.join(this.dir, runFileName(r))
       const own = this.open.find((o) => o.run === r)
       const wrote = !!own?.wrote
+      // (the write lock is held until the run is committed: another thread or process that
+      // writes under the run – a query worker, the bundler – finishes its batch first and writes
+      // the next ones under a later run, so the file is complete when its size is taken and is
+      // not written once it is read as a committed one)
+      if (own) unlock.push(own.lock())
       // (created when the run started: a run that wrote nothing leaves no file)
       if (own?.isEmpty()) {
         own.close()
@@ -1073,6 +1202,8 @@ class RunFilesBackend extends BufferedBackend {
       // (the next start discards the runs, as after a run that did not persist its nodes)
       warnWriteFailure(e)
       return
+    } finally {
+      for (const fn of unlock) fn()
     }
     // (closed first: Windows can't remove a file that is open)
     this.open = this.open.filter((r) => {
@@ -1198,13 +1329,13 @@ class RunFilesBackend extends BufferedBackend {
   }
 
   protected writeBatch(rows: PendingWrite[]) {
-    this.writable()?.write(rows)
+    this.writeOpen((run, stillOpen) => run.write(rows, stillOpen))
   }
 
   reset(name: string) {
     this.flush()
     try {
-      this.writable()?.reset(name)
+      this.writeOpen((run, stillOpen) => run.reset(name, stillOpen))
     } catch (e) {
       warnWriteFailure(e)
     }
@@ -1373,6 +1504,9 @@ class RunFilesBackend extends BufferedBackend {
 
 /** the runs of a closed `RunFilesBackend` (by directory), for the next one in the thread */
 const keptRuns = new Map<string, number[]>()
+
+/** the directories whose run this thread adopted (`RunFilesBackend.adopt`), for the next backend */
+const adoptedDirs = new Set<string>()
 
 /** merges the plugin cache's run files in size tiers (main thread, after a commit) */
 export function mergeCacheRuns() {
@@ -1693,7 +1827,10 @@ export function startCacheRun(): number {
 
 /** query workers: logs their writes under the main thread's run (`getCacheRun()` there) */
 export function setCacheRun(run: number | undefined) {
-  if (run !== undefined) getBackend(cacheRoot).run = run
+  if (run === undefined) return
+  const backend = getBackend(cacheRoot)
+  if (backend instanceof RunFilesBackend) backend.adopt(run)
+  else backend.run = run
 }
 
 /** the run the writes to the current cache root are logged under */

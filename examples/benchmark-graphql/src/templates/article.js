@@ -43,6 +43,19 @@ export default function Article({ data }) {
           ))}
         </ul>
       </aside>
+      {data.more && (
+        <aside>
+          <h2>More on these topics</h2>
+          <ul>
+            {data.more.nodes.map((article) => (
+              <li key={article.slug}>
+                <Link to={`/articles/${article.slug}/`}>{article.title}</Link> (
+                {article.publishedAt})<p>{article.excerpt}</p>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )}
     </Layout>
   )
 }
@@ -57,7 +70,20 @@ export const Head = ({ data }) => (
 )
 
 export const query = graphql`
-  query BenchArticle($id: String!) {
+  query BenchArticle($id: String!, $large: Boolean = false, $tags: [String] = []) {
+    # (the large profile: the newest articles that share a tag with this one)
+    more: allCmsArticle(
+      filter: { tags: { elemMatch: { slug: { in: $tags } } }, id: { ne: $id } }
+      sort: { publishedAt: DESC }
+      limit: 6
+    ) @include(if: $large) {
+      nodes {
+        slug
+        title
+        excerpt
+        publishedAt(formatString: "MMMM DD, YYYY")
+      }
+    }
     cmsArticle(id: { eq: $id }) {
       title
       body

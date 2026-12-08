@@ -10,7 +10,7 @@
     "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery typecheck"
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
   },
   "devDependencies": {
     "@types/node": "~22.18.0",
@@ -22,5 +22,5 @@
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
   },
-  "packageManager": "pnpm@10.34.9"
+  "packageManager": "pnpm@12.26.0"
 }

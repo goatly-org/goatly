@@ -88,8 +88,16 @@ export function withAssetPrefix(path: string): string {
   return withPrefix(path, getGlobalPathPrefix())
 }
 
+/**
+ * Paths of files keep their name, whatever the `trailingSlash` option: `/docs/intro.html`, not
+ * `/docs/intro.html/`. The same suffixes as Gatsby's `applyTrailingSlashOption` (gatsby-page-utils),
+ * and createPage keeps such a page path as it is too, so the link is the page's path.
+ */
+const FILE_SUFFIXES = [".html", ".json", ".js", ".map", ".txt", ".xml", ".pdf"]
+
 function applyTrailingSlashOption(input: string, option: string = "always"): string {
   if (input === "/") return input
+  if (FILE_SUFFIXES.some((suffix) => input.endsWith(suffix))) return input
   const hasTrailingSlash = input.endsWith("/")
   if (option === "always") return hasTrailingSlash ? input : `${input}/`
   if (option === "never") return hasTrailingSlash ? input.slice(0, -1) : input
