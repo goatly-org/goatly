@@ -551,7 +551,3 @@ export async function invalidateVirtualModule(server: ViteDevServer, name: strin
     }
   }
 }
-
-export function fileExists(p: string) {
-  return fs.existsSync(p)
-}

@@ -7,7 +7,7 @@ import type { OfflineStore } from "./open"
 // and no HTTP MCP route (it would bypass the code).
 
 /** the port tried first when none is given (devframe moves to a free one when it is taken) */
-export const DEFAULT_PORT = 9871
+const DEFAULT_PORT = 9871
 
 export interface ServeOptions {
   /** pinned: startup fails when it is taken (default: DEFAULT_PORT or a free one) */

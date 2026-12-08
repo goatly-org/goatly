@@ -42,7 +42,7 @@ export type BuildSegment = (typeof BUILD_SEGMENTS)[number]["key"]
  * workers, so their times are not apart on the timeline. The row's time is the time either of them
  * ran.
  */
-export const COMBINED_SEGMENTS = [
+const COMBINED_SEGMENTS = [
   {
     key: "queriesAndRender",
     label: "run page queries and build static HTML",
@@ -282,7 +282,7 @@ export function pipelineParts(o: {
 }
 
 /** the HTML rendering's own time: the render span without writing the page-data.json files */
-export function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
+function htmlSpan(render: WorkSpan, pageData: PageDataStats | undefined): WorkSpan {
   if (!pageData) return render
   return {
     ...render,

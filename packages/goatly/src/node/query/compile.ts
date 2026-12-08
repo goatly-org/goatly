@@ -74,7 +74,7 @@ export function warnIfPageQueryIsIgnored(file: string) {
   )
 }
 
-export interface StaticQueryInfo {
+interface StaticQueryInfo {
   id: string
   hash: string
   name: string
