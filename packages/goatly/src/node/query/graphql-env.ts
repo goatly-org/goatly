@@ -211,19 +211,24 @@ function isInstalled(siteDir: string, name: string): boolean {
 
 const SCALARS_WITH_DEFAULTS = new Set(["String", "Int", "Float", "Boolean", "ID", "Date", "JSON"])
 
+/** the packages whose `IGatsbyImageData` types the `GatsbyImageData` scalar, in order */
+const IMAGE_PACKAGES = ["gatsby-plugin-image", "@goatly/image"]
+
 /**
  * TypeScript types of the custom scalars of the schema (`Date` and `JSON` have defaults in the
- * types): gatsby-plugin-image's `GatsbyImageData` when it is installed, `any` otherwise (as in
- * Gatsby's typegen). `GatsbyGraphQLScalars` overrides them.
+ * types): `IGatsbyImageData` of gatsby-plugin-image (or @goatly/image, its replacement) for
+ * `GatsbyImageData` when it is installed, `any` otherwise (as in Gatsby's typegen).
+ * `GatsbyGraphQLScalars` overrides them. Exported for tests.
  */
-function customScalars(schema: GraphQLSchema, siteDir: string): Record<string, string> {
+export function customScalars(schema: GraphQLSchema, siteDir: string): Record<string, string> {
   const scalars: Record<string, string> = {}
   for (const type of Object.values(schema.getTypeMap())) {
     if (!isScalarType(type) || SCALARS_WITH_DEFAULTS.has(type.name)) continue
-    scalars[type.name] =
-      type.name === "GatsbyImageData" && isInstalled(siteDir, "gatsby-plugin-image")
-        ? `import("gatsby-plugin-image").IGatsbyImageData`
-        : "any"
+    const imagePackage =
+      type.name === "GatsbyImageData"
+        ? IMAGE_PACKAGES.find((name) => isInstalled(siteDir, name))
+        : undefined
+    scalars[type.name] = imagePackage ? `import("${imagePackage}").IGatsbyImageData` : "any"
   }
   return scalars
 }

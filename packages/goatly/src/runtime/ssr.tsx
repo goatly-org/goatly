@@ -10,6 +10,7 @@ import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
 import { createHtmlAttributeCollector } from "./head-tags"
 import { headMarkupParts } from "./head-markup"
+import { inlineJson } from "./inline-json"
 
 export interface RenderPageInput {
   pagePath: string
@@ -30,14 +31,6 @@ export interface RenderPageInput {
   buildHash?: string
   /** content of `<meta name="generator">` (default: "goatly"); `false` leaves the tag out */
   generator?: string | false
-  /**
-   * develop: the document gets this string where the page's markup (the `body` prop of html.js)
-   * goes, and the markup is returned on its own as `body`. The dev server passes the document
-   * through Vite's `transformIndexHtml` and puts the markup back afterwards, so that Vite's
-   * rewriting of asset URLs, `srcset`s, inline styles and inline module scripts doesn't change the
-   * markup React hydrates.
-   */
-  bodyPlaceholder?: string
 }
 
 export interface RenderPageOutput {
@@ -48,8 +41,12 @@ export interface RenderPageOutput {
    * writePageFile), without joining them into `html` first
    */
   parts: string[]
-  /** the page's markup, when `bodyPlaceholder` stands in for it in `html` (and `parts`) */
-  body?: string
+  /**
+   * What React rendered of the page, as it is in the document: the markup of the body (what the
+   * browser hydrates) and of the Head export. develop leaves it out of Vite's HTML transform, which
+   * would rewrite it (e.g. a `srcset`'s white space).
+   */
+  markup: string[]
   staticQueryHashes: string[]
 }
 
@@ -298,10 +295,8 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     )
   }
 
-  const windowData = `/*<![CDATA[*/window.pagePath=${JSON.stringify(pagePath)};window.___renderedPath=${JSON.stringify(url)};window.___buildHash=${JSON.stringify(input.buildHash ?? "")};${
-    input.inlinePageData
-      ? `window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};`
-      : ""
+  const windowData = `/*<![CDATA[*/window.pagePath=${inlineJson(pagePath)};window.___renderedPath=${inlineJson(url)};window.___buildHash=${inlineJson(input.buildHash ?? "")};${
+    input.inlinePageData ? `window.___pageData=${inlineJson(pageData)};` : ""
   }/*]]>*/`
   postBodyComponents.push(
     createElement("script", {
@@ -349,9 +344,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     )
   // The document in parts (slices of the markup, not copies): a build writes them as they are
   let parts: string[] | undefined
-  // (develop: the document gets the placeholder in place of the markup, see `bodyPlaceholder`)
-  if (input.bodyPlaceholder !== undefined) parts = [document(input.bodyPlaceholder)]
-  else if (aroundBody) {
+  if (aroundBody) {
     const around = document(BODY_PLACEHOLDER)
     const at = around.indexOf(BODY_PLACEHOLDER)
     if (at !== -1) parts = [around.slice(0, at), body, around.slice(at + BODY_PLACEHOLDER.length)]
@@ -373,7 +366,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       return (html ??= parts.join(""))
     },
     parts,
-    ...(input.bodyPlaceholder !== undefined && { body }),
+    // (in the order of the document: renderer's head resources and the Head export's markup, the
+    // rest of it, then the body)
+    markup: [preamble + head.meta, head.rest, body].filter(Boolean),
     staticQueryHashes: [...ssr.staticQueryUsage].sort(),
   }
 }
