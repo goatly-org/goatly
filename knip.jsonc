@@ -64,6 +64,13 @@
       // kitchen-sink's local plugin, in its plugins directory
       "ignoreUnresolved": ["local-products"],
     },
+    "packages/goatly/test/fixtures/webpack-null-loader": {
+      "gatsby": true,
+      // the browser-only package the site installs from a local folder
+      "ignore": ["browser-only-lib/**"],
+      // no page imports from gatsby, and react-dom is its peer dependency
+      "ignoreDependencies": ["gatsby", "react-dom"],
+    },
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
       "entry": ["*.mjs"],

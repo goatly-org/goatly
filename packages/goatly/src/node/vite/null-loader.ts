@@ -99,7 +99,7 @@ export function nullLoaderRules(webpackConfig: unknown): NullRule[] {
  * Does `file` meet the webpack condition? Like webpack, a string is a path prefix, a function gets
  * the path and an array matches when any of its conditions does.
  */
-export function matchesCondition(condition: Condition, file: string): boolean {
+function matchesCondition(condition: Condition, file: string): boolean {
   if (condition instanceof RegExp) {
     // (a global or sticky RegExp keeps its position between calls)
     condition.lastIndex = 0
