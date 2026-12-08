@@ -2,7 +2,10 @@
 
 Not published to npm yet: it is published once a maintainer sets it up (see
 [Setting up a new package](../../CONTRIBUTING.md#setting-up-a-new-package)), and its first release
-is 0.1.0, the version the setup below asks for.
+is 0.1.0, the version the setup below asks for. Once `"private"` is removed from its package.json,
+that first release is the Version workflow with bump `minor` and only `@goatly/no-lmdb`
+(`node scripts/version.mjs minor --only @goatly/no-lmdb`): a `patch` bump, the default, takes it
+from 0.0.0 to 0.0.1, which `^0.1.0` doesn't match (nor does an exact version such as goatly's).
 
 A stand-in for the `lmdb` package that `gatsby-core-utils` (used by most Gatsby plugins) installs,
 for [goatly](../goatly) sites. A site's

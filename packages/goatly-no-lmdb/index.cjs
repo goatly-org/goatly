@@ -76,7 +76,7 @@ function goatlyStorage() {
       return (storage = requireFrom(file))
     }
   }
-  // 2. a node_modules lookup by hand: goatly 0.1.1 to 0.2.0, real Gatsby, a goatly without a store
+  // 2. a node_modules lookup by hand: goatly 0.1.1 to 0.3.1, real Gatsby, a goatly without a store
   for (const root of roots) {
     for (let dir = root; ; dir = path.dirname(dir)) {
       for (const name of ["gatsby", "goatly"]) {
