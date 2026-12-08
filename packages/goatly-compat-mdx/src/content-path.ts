@@ -1,5 +1,5 @@
 /** what gatsby-plugin-mdx's page component paths add to the template's path (Gatsby 5) */
-export const CONTENT_FILE_PATH_QUERY = "?__contentFilePath="
+const CONTENT_FILE_PATH_QUERY = "?__contentFilePath="
 
 /**
  * Query parameters that may follow the content file's path in a module id: gatsby-plugin-mdx's own
