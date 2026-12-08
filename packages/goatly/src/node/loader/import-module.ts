@@ -13,7 +13,7 @@ const ID_RE = /^[\w@][\w./@-]*$/
 /**
  * Candidate extensions for Gatsby API files. TypeScript first: goatly treats TS as first-class.
  */
-export const API_FILE_EXTENSIONS = [".ts", ".mts", ".tsx", ".cts", ".js", ".mjs", ".cjs", ".jsx"]
+const API_FILE_EXTENSIONS = [".ts", ".mts", ".tsx", ".cts", ".js", ".mjs", ".cjs", ".jsx"]
 
 /** Finds `<dir>/<base>.{ts,mts,js,...}` */
 export function resolveApiFile(dir: string, base: string): string | undefined {
@@ -190,7 +190,7 @@ export function loadViteRolldown(): Promise<typeof Rolldown> {
   return viteRolldown
 }
 
-export async function bundleFile(file: string, options: ImportModuleOptions = {}): Promise<string> {
+async function bundleFile(file: string, options: ImportModuleOptions = {}): Promise<string> {
   const { rolldown } = await loadViteRolldown()
   const dirnameVar = "__goatly_injected_dirname"
   const filenameVar = "__goatly_injected_filename"

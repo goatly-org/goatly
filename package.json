@@ -10,10 +10,12 @@
     "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
+    "knip": "knip",
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
   },
   "devDependencies": {
     "@types/node": "~22.18.0",
+    "knip": "^6.53.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "tsrs": "7.1.0-beta.tsrs9",

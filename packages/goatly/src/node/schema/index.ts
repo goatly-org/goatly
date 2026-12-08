@@ -1,8 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
 import {
-  GraphQLInterfaceType,
-  GraphQLObjectType,
   GraphQLScalarType,
   isIntrospectionType,
   isNamedType,
@@ -56,7 +54,6 @@ import { getConnection, getFilterInput, getSortInput, removeEmptyInputs } from "
 type AnyTC = ObjectTypeComposer<any, any> | InterfaceTypeComposer<any, any>
 
 let currentSchema: GraphQLSchema | null = null
-let currentComposer: SchemaComposer<any> | null = null
 /**
  * The resolver context (createResolverContext) the current schema was built with: queries keep it
  * while createSchemaCustomization runs again (develop's /__refresh clears the customization first)
@@ -66,9 +63,6 @@ let currentContext: Record<string, unknown> | null = null
 export function getSchema(): GraphQLSchema {
   if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
   return currentSchema
-}
-export function getSchemaComposer() {
-  return currentComposer
 }
 
 /**
@@ -690,7 +684,6 @@ export async function buildSchema(): Promise<GraphQLSchema> {
   const schema = sc.buildSchema()
   updateInlineRootsNeeded(schema)
   currentSchema = schema
-  currentComposer = sc
   currentContext = context
   store.dispatch({ type: "SET_SCHEMA", payload: schema })
   store.dispatch({ type: "SET_SCHEMA_COMPOSER", payload: sc })
@@ -706,5 +699,3 @@ export function createGraphQLContext(path?: string, dependencies?: QueryDependen
   })
   return { ...customContext, nodeModel, path }
 }
-
-export { GraphQLObjectType, GraphQLInterfaceType }

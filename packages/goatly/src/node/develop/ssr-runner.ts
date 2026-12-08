@@ -11,7 +11,7 @@ const nodeRequire = createRequire(import.meta.url)
  * module – with `module.exports` as the namespace's default. Native ES modules aren't there (and
  * Bun, which applies this interop itself, gives another default).
  */
-export function isCommonJsNamespace(url: string, ns: any): boolean {
+function isCommonJsNamespace(url: string, ns: any): boolean {
   if (!url.startsWith("file:")) return false
   let file: string
   try {

@@ -6,7 +6,7 @@ import { slash } from "../utils/paths"
 import { parseSync } from "../utils/parser"
 import { sourceLang } from "../plugins/static-exports"
 
-export type GraphQLTagKind = "page" | "static" | "fragment"
+type GraphQLTagKind = "page" | "static" | "fragment"
 
 export interface ExtractedTag {
   kind: GraphQLTagKind
@@ -42,7 +42,7 @@ const REGISTRY_PATTERN = /\b(QueryResult|QueryVariables|FragmentResult)\b/
 const GATSBY_MODULES = new Set(["gatsby", "goatly"])
 
 /** Gatsby-compatible static query hash */
-export function hashQuery(text: string): string {
+function hashQuery(text: string): string {
   return String(murmurhash(text, 0))
 }
 
@@ -422,7 +422,7 @@ function lineColumn(code: string, offset: number) {
   return { line, column: offset - before.lastIndexOf("\n") }
 }
 
-export const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
+const SOURCE_EXTENSIONS = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"]
 
 /**
  * Files scanned for queries & fragments: site src/, plugin src/, page components
