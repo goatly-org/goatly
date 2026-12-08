@@ -16,7 +16,7 @@ import https from "node:https"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const SPACE = "goatlyspace"
+const SPACE = "goatlyspace"
 const ENV = "master"
 const LOCALE = "en-US"
 const here = path.dirname(fileURLToPath(import.meta.url))

@@ -4,11 +4,12 @@ import {
   getNode,
   getNodes,
   getNodesByType,
-  getTypes,
   iterateNodesByType,
   readingAllNodes,
 } from "../datastore"
 import type { Node } from "../types"
+
+const getTypes = (): string[] => getGoatlyDataStore().getTypes()
 
 /**
  * `require("gatsby/dist/datastore")`: Gatsby's internal node store module, which some source
