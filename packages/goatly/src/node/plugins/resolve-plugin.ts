@@ -29,7 +29,7 @@ export function findInstalledPackageDir(name: string, fromDir: string): string |
 }
 
 /** Looks a package up in node_modules folders walking up from `fromDir` (ignores `exports` restrictions). */
-export function findPackageDir(name: string, fromDir: string): string | undefined {
+function findPackageDir(name: string, fromDir: string): string | undefined {
   const installed = findInstalledPackageDir(name, fromDir)
   if (installed) return installed
   // last resort: Node resolution (handles global paths, pnp-ish setups)

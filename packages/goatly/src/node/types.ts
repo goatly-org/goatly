@@ -2,7 +2,7 @@ import type { DataStore } from "./datastore/types"
 import type { ReporterTransport } from "./reporter-transports"
 import type { RendererDescriptor } from "./renderer"
 
-export interface NodeInternal {
+interface NodeInternal {
   type: string
   contentDigest: string
   owner?: string
@@ -25,7 +25,7 @@ export interface Node {
   [key: string]: unknown
 }
 
-export interface PluginRefObject {
+interface PluginRefObject {
   resolve: string
   options?: Record<string, unknown>
   /** directory the plugin is resolved from (default: the site) */
@@ -131,7 +131,7 @@ export interface ProgramState {
   cacheDir: string
 }
 
-export interface GoatlyExtras {
+interface GoatlyExtras {
   /** Reporter transports all output goes to (default: the console), see `goatly/reporter` */
   reporter?: ReporterTransport | ReporterTransport[]
   /** Custom datastore implementation (default: the logfile store, see `logFileDataStore`) */
@@ -190,7 +190,7 @@ export interface ReactCompilerConfig {
   environment?: Record<string, unknown>
 }
 
-export type NotFoundPagesOption = ReadonlyArray<string> | Readonly<Record<string, string>>
+type NotFoundPagesOption = ReadonlyArray<string> | Readonly<Record<string, string>>
 
 /** a site section with its own 404 page (normalized `notFoundPages` entry) */
 export interface NotFoundScope {

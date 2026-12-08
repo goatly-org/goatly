@@ -147,7 +147,6 @@ export function lazyNodeList(ids: string[]): Node[] {
     },
   })
 }
-export const getTypes = (): string[] => current.getTypes()
 export const countNodes = (type?: string) => {
   if (type === undefined) readingAllNodes("countNodes()")
   else if (type === "SitePage") readingNodesOfTypes([type])

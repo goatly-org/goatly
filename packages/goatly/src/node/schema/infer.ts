@@ -171,14 +171,14 @@ export function collectTypeMetadata(typeName: string): TypeMetadata {
  * introspection, e.g. `__typename` in data from a GraphQL API) keep one `_` and the other `_` become
  * `x` (`__typename` → `_xtypename`).
  */
-export function createFieldName(key: string): string {
+function createFieldName(key: string): string {
   let name = key.replace(/[^_a-zA-Z0-9]/g, "_")
   if (name.startsWith("__")) name = name.replace(/_/g, (char, index) => (index === 0 ? char : "x"))
   if (/^[0-9]/.test(name)) name = `_${name}`
   return name
 }
 
-export function createTypeName(selector: string): string {
+function createTypeName(selector: string): string {
   const keys = selector.split(".")
   const suffix = keys
     .slice(1)
@@ -423,7 +423,7 @@ function pickField(fieldName: string, candidates: FieldCandidate[]): FieldCandid
   )
 }
 
-export function addInferredFieldsToTC(
+function addInferredFieldsToTC(
   tc: ObjectTypeComposer<any, any>,
   fields: Record<string, Descriptor>,
   selectorPrefix: string,

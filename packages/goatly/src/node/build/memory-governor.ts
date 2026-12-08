@@ -72,8 +72,8 @@
 export const WorkerControl = { BUDGET: 0, HEAP: 1, LIVE: 2, BEAT: 3, PEAK: 4, NEED: 5 } as const
 export const CONTROL_SLOTS = 6
 
-export type Zone = "green" | "yellow" | "red"
-export type Runtime = "node" | "bun"
+type Zone = "green" | "yellow" | "red"
+type Runtime = "node" | "bun"
 
 /** a memory sample (see memory-signals.ts) */
 export interface GovernorSample {
@@ -92,7 +92,7 @@ export interface GovernorSample {
 }
 
 /** macOS's kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical */
-export type PressureLevel = "normal" | "warn" | "critical"
+type PressureLevel = "normal" | "warn" | "critical"
 
 export interface WorkerView {
   id: number
@@ -171,7 +171,7 @@ export interface GovernorOptions {
 }
 
 /** the tick (s) the governor is made for */
-export const TICK = 0.25
+const TICK = 0.25
 /** budgets are multiples of this (MB), and at least MIN_BUDGET (below it a heap guard has no room) */
 const BUDGET_STEP = 64
 export const MIN_BUDGET = 128
@@ -235,7 +235,7 @@ export function memoryFloorMb(limitMb: number): number {
 }
 
 /** derived quantities of a tick (for logs and tests) */
-export interface Assessment {
+interface Assessment {
   zone: Zone
   /** capacity C = A + U (MB): only other processes move it */
   capacityMb: number
