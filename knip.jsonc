@@ -46,6 +46,14 @@
       // test/use-id.test.ts loads React from goatly's dependencies
       "ignoreDependencies": ["react", "react-dom"],
     },
+    "packages/goatly-image": {
+      "entry": ["scripts/*.mjs", "bench/*.mjs"],
+      // not imported: goatly ("gatsby") is a dependency so that `pnpm -r build` builds it first.
+      // bench/throughput.mjs requires sharp and gatsby-plugin-sharp's own modules from its package
+      // (in examples/gallery)
+      "ignoreDependencies": ["gatsby", "sharp"],
+      "ignoreUnresolved": ["./plugin-options.js", "./gatsby-worker.js"],
+    },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
     // test fixtures: sites built by the tests
@@ -59,6 +67,10 @@
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
       "entry": ["*.mjs"],
+    },
+    "examples/gallery-libvips": {
+      // @goatly/image: imports of gatsby-plugin-image resolve to it
+      "ignoreDependencies": ["gatsby-plugin-image"],
     },
     "www": {
       // a goatly site: the gatsby plugin enables itself on the "gatsby" dependency only

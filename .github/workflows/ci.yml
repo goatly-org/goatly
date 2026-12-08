@@ -133,6 +133,64 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
+  # @goatly/image: its Rust addon links libvips (from apt), so it is built in this job only. The
+  # other jobs run the package's unit tests and skip the ones that need the addon.
+  image:
+    name: Image (libvips)
+    runs-on: starsling-ubuntu-26.04
+    env:
+      PLAYWRIGHT_VERSION: 1.63.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      # (libheif's AVIF encoder is a plugin package of its own)
+      - name: Install libvips
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvips-dev libheif-plugin-aomenc
+      - name: Install Rust
+        run: |
+          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cache the Rust build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/goatly-image/native/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+      - run: pnpm install --frozen-lockfile
+      - name: Cache the Playwright browser
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
+      - name: Install Playwright
+        run: |
+          npm install --global playwright@$PLAYWRIGHT_VERSION
+          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+      - name: Install the Playwright browser and its system packages
+        run: npx playwright install --with-deps chromium
+      - run: pnpm build
+      - run: pnpm --filter @goatly/image build:native
+      - name: Image tests
+        run: pnpm vitest run packages/goatly-image
+      - name: Build the libvips gallery example with Bun
+        working-directory: examples/gallery-libvips
+        run: |
+          rm -rf .cache public
+          bun --bun ../../packages/goatly/bin/goatly.js build
+          # every image the pages reference was written
+          for url in $(grep -oh '/static/[^" ,&)<]*' public/index.html public/about/index.html public/legacy/index.html public/photos/*/index.html | sort -u); do
+            test -s "public$url" || { echo "missing: $url"; exit 1; }
+          done
+
   bun:
     name: Bun (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
