@@ -44,7 +44,7 @@ npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # Type
 ```
 
 `--legacy-peer-deps`: official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.1.1) does not satisfy, so with plugins in the site npm stops with
+goatly's version (0.3.1) does not satisfy, so with plugins in the site npm stops with
 `ERESOLVE` (with react-dom too). goatly and many plugins also declare `react` and `react-dom`
 as peers; with the flag npm installs no peers, so no `react` either. Put `legacy-peer-deps=true` into
 the site's `.npmrc` to make it the default. `--force` works too, but adds `react`/`react-dom`
@@ -56,8 +56,8 @@ unmet peers; pnpm 11 and later also need `allowBuilds` for `msgpackr-extract` an
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.1.1",
-    "@goatly/redact": "^0.1.1",
+    "gatsby": "npm:goatly@^0.3.1",
+    "@goatly/redact": "^0.3.1",
     "@tanstack/redact": "0.3.1"
   }
 }

@@ -103,7 +103,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.1.1",
+    "gatsby": "npm:goatly@^0.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -116,7 +116,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.1.1) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.3.1) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -143,7 +143,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.1.1`.
+`yarn add gatsby@npm:goatly@^0.3.1`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](examples/blog).)
 
@@ -458,7 +458,7 @@ function Seo() {
   include it), and `gqlTada: true` generates it in any case. Its header turns off ESLint, oxlint,
   Biome, Prettier and oxfmt for it. A TypeScript program can only include the file of one site.
 - Custom scalars: `Date` is a `string`, `JSON` is `any`, `GatsbyImageData` is gatsby-plugin-image's
-  `IGatsbyImageData` when the plugin is installed, and others are `any` (as in Gatsby's typegen). Declare or override types
+  `IGatsbyImageData` when the plugin is installed (or [`@goatly/image`](packages/goatly-image)'s), and others are `any` (as in Gatsby's typegen). Declare or override types
   in the global `GatsbyGraphQLScalars` interface:
 
   ```ts
@@ -905,12 +905,15 @@ again. More in [`docs/`](docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
+  gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
   [`examples/blog`](examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
+  [`examples/gallery-libvips`](examples/gallery-libvips) (the gallery with `@goatly/image`),
   [`examples/benchmark`](examples/benchmark), [`examples/benchmark-api`](examples/benchmark-api)
   and [`examples/benchmark-graphql`](examples/benchmark-graphql).
 
