@@ -84,7 +84,7 @@
     border-top: 2px solid var(--line);
   }
   .section-title {
-    font-size: clamp(2.75rem, 10vw, 6.5rem);
+    font-size: clamp(2.5rem, 8.5vw, 5.5rem);
     line-height: 0.92;
   }
   .section-lede {
@@ -180,7 +180,7 @@
     }
   }
   .closing-title {
-    font-size: clamp(2.5rem, 8vw, 5.5rem);
+    font-size: clamp(2.25rem, 7vw, 4.75rem);
     line-height: 0.92;
   }
   .closing-text {

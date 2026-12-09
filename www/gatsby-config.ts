@@ -11,7 +11,7 @@ const config: GatsbyConfig = {
     title: "goatly",
     version,
     description:
-      "Keep your Gatsby site running on Vite, oxc and React 19, and keep your options open for what comes next.",
+      "Run your existing Gatsby site on Vite, oxc and React 19, and move to another framework when you are ready.",
     siteUrl: "https://goatly-org.github.io",
   },
   // GitHub Pages serves the site at https://goatly-org.github.io/goatly/. The prefix applies only
