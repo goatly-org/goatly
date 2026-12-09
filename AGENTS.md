@@ -28,14 +28,37 @@ pnpm knip        # unused files, exports and dependencies (after pnpm build)
 pnpm test
 ```
 
-Browser tests are skipped when Playwright is not installed.
+Browser tests are skipped when Playwright is not installed. A pull request that changes a published
+package also needs a changeset (see "Versions and releases").
 
 ## Versions and releases
 
-- Never bump versions or publish by hand. Releases go through the Version workflow
-  (`scripts/version.mjs`), which also updates `GOATLY_VERSION`
-  (`packages/goatly/src/node/bootstrap.ts`) and `GENERATOR` (`packages/goatly/src/node/build/index.ts`),
-  and then through the Publish workflow. See CONTRIBUTING.md.
+- Add a changeset to a pull request that changes a published package (`goatly`, `@goatly/*`): a
+  Markdown file in `.changeset` with any name (e.g. `.changeset/fix-404-page.md`). `pnpm changeset`
+  asks for it interactively; or write it yourself, with the changelog line written for users:
+
+  ```md
+  ---
+  "goatly": patch
+  "@goatly/redact": minor
+  ---
+
+  Fix the development 404 page when the site has a path prefix.
+  ```
+
+  `pnpm changeset --empty` for a change that needs no release. The Changeset check on pull requests
+  fails without one (tests, benchmarks and Markdown files in a package don't count). While the
+  packages are at 0.x, a breaking change is a `minor`.
+
+- Never bump versions, write changelogs or publish by hand. On each push to `develop` the Version
+  workflow (`scripts/version.mjs`, `changeset version`) opens or updates the release pull request,
+  which also updates `GOATLY_VERSION` (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
+  (`packages/goatly/src/node/build/index.ts`) and the READMEs' install instructions; merging it
+  starts the Publish workflow. See CONTRIBUTING.md.
+- Keep the release workflows' boundaries when changing them ("Keeping the release workflows safe"
+  in CONTRIBUTING.md): no dependency code in a job with write or OIDC permissions, explicit
+  permissions on every job, inputs through `env:` rather than `${{ }}` in `run:`, and the checks in
+  `scripts/release-pr.mjs` and `scripts/npm-publish.mjs` tightened, never skipped.
 
 ## Cross-platform and Bun
 
