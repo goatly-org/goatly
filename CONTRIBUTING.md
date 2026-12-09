@@ -26,6 +26,40 @@ published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test
 (paths, line endings, deleting or renaming files another handle holds open – see
 `src/node/utils/fs-retry.ts` in `packages/goatly`).
 
+### Affected tests
+
+On a pull request, CI runs the tests that its changes affect instead of all of them:
+`pnpm test --changed origin/develop` (`pnpm test --changed` for the changes that are not committed
+yet). Pushes to `develop` and runs of the CI workflow started by hand run every test.
+
+`vitest --changed` finds the tests that import a changed file. Most of the test time is in tests
+that use files they don't import (they run a package's build on a fixture or on an example), so
+`scripts/affected-tests.mjs` adds those:
+
+| Change                                                               | Tests that run                               |
+| -------------------------------------------------------------------- | -------------------------------------------- |
+| A package (not its tests, benchmarks and Markdown)                   | All tests of the packages whose tests use it |
+| A fixture, an example                                                | All tests of the packages whose tests use it |
+| A test, or a module that tests import                                | The tests that import it                     |
+| Another file in a package's `test` directory                         | All tests of the package                     |
+| The lockfile, a `package.json`, `patches`, the CI workflow           | All tests                                    |
+| A file that the script doesn't know                                  | All tests                                    |
+| Documentation, `www`, release scripts and workflows, linter settings | None                                         |
+
+The tests in `scripts/test` run for any change: the script knows what the tests of a package use,
+and nothing about a test anywhere else. A command whose filters match no test file fails
+(`vitest --changed` alone would pass).
+
+The tests of a package use the package and its fixtures, the examples, fixtures and packages that
+a module in its `test` directory names by a path (`"../../../examples/blog"`,
+`"../../goatly/bin/goatly.js"`), and the `workspace:` dependencies of all of these. A module in
+the `test` directory of another package that they name (`"../../goatly/test/e2e-helpers"`) is
+read like one of their own. So write such a path as one string: a test that builds it from parts
+(`path.join(root, "examples", name)`) is not found when the example changes.
+
+The script reads only the paths to packages, fixtures and examples. A test of a package that reads
+another file of the repository (a script, a workflow, a page of `docs`) needs a rule there.
+
 ## Changesets
 
 A pull request that changes a published package (`goatly`, `@goatly/*`) adds a
