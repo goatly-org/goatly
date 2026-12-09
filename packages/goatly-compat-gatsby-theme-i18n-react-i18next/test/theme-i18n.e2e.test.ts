@@ -14,8 +14,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test
 
 const site = path.resolve(import.meta.dirname, "fixtures/theme-i18n")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const SERVE_PORT = 9491
-const DEVELOP_PORT = 9492
+const SERVE_PORT = 9493
+const DEVELOP_PORT = 9494
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const text = (html: string, id: string) => html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1]
