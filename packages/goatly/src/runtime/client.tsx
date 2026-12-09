@@ -27,6 +27,7 @@ import {
 import { parsePath } from "./link"
 import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
+import { onDataUpdate } from "./data-update"
 import { rootErrorHandlers } from "./root-error-handlers"
 
 declare global {
@@ -34,6 +35,8 @@ declare global {
     pagePath?: string
     ___renderedPath?: string
     ___pageData?: PageData
+    /** develop: the version of the site's data that the document has (see onDataUpdate) */
+    ___dataVersion?: number
     ___buildHash?: string
     ___emitter?: {
       on: (e: string, cb: (d: any) => void) => void
@@ -350,17 +353,16 @@ export async function startClient() {
   if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
     // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
     // There is no page to render, and no router: navigate() loads the document (navigateImpl).
-    // Data may create a page for the URL (createPages): the dev server is asked now (an update
-    // that ended while this page was loading was announced before anything listened) and after
-    // every update, and the URL is loaded again when it has a document. (Not by a request for the
-    // page's data: "/index" would get the home page's, and a missing one is an error in the
-    // console.)
+    // Data may create a page for the URL (createPages): the dev server is asked after every
+    // update, also one that ended while this page was loading (onDataUpdate), and the URL is
+    // loaded again when it has a document. (Not by a request for the page's data: "/index" would
+    // get the home page's, and a missing one is an error in the console.)
     const hot = (import.meta as any).hot
     if (hot) {
-      const ask = () => hot.send("goatly:dev-not-found", { pathname: window.location.pathname })
-      hot.on("goatly:data-update", ask)
       hot.on("goatly:dev-found", () => window.location.reload())
-      ask()
+      onDataUpdate(hot, window.___dataVersion ?? 0, () =>
+        hot.send("goatly:dev-not-found", { pathname: window.location.pathname }),
+      )
     }
     return
   }
@@ -523,7 +525,9 @@ export async function startClient() {
         setRootState?.(currentState)
       }
     }
-    hot.on("goatly:data-update", refresh)
+    // (the page started from the data inlined in its document: also an update announced while it
+    // was loading)
+    onDataUpdate(hot, window.___dataVersion ?? 0, () => void refresh())
     // a 404 page on screen: unknown URLs may get another one now
     onNotFoundPagesChange(() => {
       const shown = currentState?.pageResources
