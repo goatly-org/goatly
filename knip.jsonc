@@ -35,8 +35,8 @@
       // with goatly installed as "gatsby"
       "ignore": ["test/fixtures/npm-ts-plugin/**"],
       // test/utils.test.ts loads them from examples/blog, to compare with Gatsby's own utilities;
-      // test/plugin-options.test.ts resolves joi-17 with require.resolve
-      "ignoreDependencies": ["gatsby-source-filesystem", "gatsby-core-utils", "joi-17"],
+      // test/plugin-options.test.ts resolves joi-18 with require.resolve
+      "ignoreDependencies": ["gatsby-source-filesystem", "gatsby-core-utils", "joi-18"],
     },
     "packages/goatly-redact": {
       "tsdown": false,
