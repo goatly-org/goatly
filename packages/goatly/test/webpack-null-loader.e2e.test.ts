@@ -13,8 +13,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/webpack-null-loader")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const SERVE_PORT = 9461
-const DEVELOP_PORT = 9462
+const SERVE_PORT = 9463
+const DEVELOP_PORT = 9464
 
 const main = (html: string) => html.match(/<main>.*<\/main>/)?.[0]
 const EXPECTED_MAIN =
