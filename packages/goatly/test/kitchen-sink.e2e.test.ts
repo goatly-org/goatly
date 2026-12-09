@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { execFile } from "./exec"
 import {
   chromium,
   newPage,
@@ -121,11 +122,8 @@ describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, tra
 
 describe("e2e: kitchen sink incremental builds", () => {
   const buildSite = (env: Record<string, string> = {}) =>
-    execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+    execFile(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
-      encoding: "utf8",
-      // (stderr too: the failing builds' errors are in the error thrown, not in the test output)
-      stdio: "pipe",
       env: { ...process.env, GOATLY_SILENT: "", CI: "1", ...env },
     })
   // (the line a step printed when it ended – not its progress lines on slow machines)
@@ -673,10 +671,8 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
       fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
       fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
     }
-    return execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+    return execFile(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
-      encoding: "utf8",
-      stdio: "pipe",
       env: { ...process.env, GOATLY_SILENT: "", CI: "1", ...env },
     })
   }

@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
+import { execFile } from "./exec"
 import { parseSync as viteParseSync, Visitor } from "vite"
 import { parseSync, walk } from "../src/node/utils/parser"
 
@@ -74,10 +74,7 @@ describe("parser (oxc, from the rolldown that Vite runs)", () => {
     `
     // (the built package – run `pnpm build` first)
     const urls: string[] = JSON.parse(
-      execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-        encoding: "utf8",
-        stdio: "pipe",
-      }),
+      execFile(process.execPath, ["--input-type=module", "-e", script]),
     )
     const viteRolldownUtils = createRequire(require.resolve("vite/package.json")).resolve(
       "rolldown/utils",

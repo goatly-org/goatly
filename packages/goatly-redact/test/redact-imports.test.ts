@@ -1,11 +1,10 @@
 import path from "node:path"
-import { execFileSync } from "node:child_process"
 import { describe, expect, it, vi } from "vitest"
 import createRedactRenderer from "../src/renderer"
 import { validateRedactOptions } from "../src/options"
 import { redactFiles } from "../src/specifiers"
 import { redactVitePlugins, rewriteReactImports } from "../src/vite"
-import { fixture, useRedactScript } from "./e2e-helpers"
+import { execFile, fixture, useRedactScript } from "./e2e-helpers"
 
 const context = {
   root: fixture,
@@ -124,10 +123,8 @@ console.log(JSON.stringify({
   useState: typeof req("react").useState,
 }))
 `
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    const out = execFile(process.execPath, ["--input-type=module", "-e", script], {
       cwd: fixture,
-      encoding: "utf8",
-      stdio: "pipe",
     })
     const result = JSON.parse(out.trim().split("\n").at(-1)!)
     expect(result.react).toBe(redactFiles(fixture).get("react"))

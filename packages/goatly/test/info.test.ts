@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
+import { execFile } from "./exec"
 import {
   collectInfo,
   directorySize,
@@ -149,10 +150,8 @@ describe.runIf(bunInstalled)("info with Bun (the built package: run `pnpm build`
     const clean = { ...process.env }
     for (const key of Object.keys(clean))
       if (/^(GOATLY_|BUN_JSC_)|^BUN_OPTIONS$|^NODE_OPTIONS$/.test(key)) delete clean[key]
-    return execFileSync("bun", ["--bun", bin, "info"], {
+    return execFile("bun", ["--bun", bin, "info"], {
       cwd: tempSite({}),
-      encoding: "utf8",
-      stdio: "pipe",
       env: { ...clean, ...env },
     })
   }

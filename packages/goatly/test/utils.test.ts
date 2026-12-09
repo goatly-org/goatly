@@ -7,6 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { describe, expect, it, vi } from "vitest"
+import { execFile } from "./exec"
 import { md5File, WHOLE_FILE_MAX } from "../src/compat/md5-file"
 import { createNodeId, uuidv5 } from "../src/node/utils/create-node-id"
 import { createContentDigest } from "../src/node/utils/content-digest"
@@ -294,9 +295,7 @@ describe("Gatsby compatible utilities", () => {
       `
       // (in a process of its own, as opening the FIFO synchronously would wait for the writer
       // forever; node strips the source's types)
-      const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-        encoding: "utf8",
-        stdio: "pipe",
+      const out = execFile(process.execPath, ["--input-type=module", "-e", script], {
         timeout: 30_000,
       })
       fs.writeFileSync(path.join(dir, "file"), "fifo")
@@ -1365,7 +1364,6 @@ Pages occupied by compressor:                 720351.
 
 describe("configureBuildHeap", () => {
   it("lets worker heap limits apply although the process has a large --max-old-space-size", async () => {
-    const { execFileSync } = await import("node:child_process")
     const memory = new URL("../dist/node/utils/memory.js", import.meta.url).href
     const script = `
       import { Worker } from "node:worker_threads"
@@ -1378,11 +1376,12 @@ describe("configureBuildHeap", () => {
       worker.once("message", (limit) => { console.log(Math.round(limit / 1048576)); worker.terminate() })
     `
     // (the built package – run `pnpm build` first)
-    const out = execFileSync(
-      process.execPath,
-      ["--max-old-space-size=4000", "--input-type=module", "-e", script],
-      { encoding: "utf8", stdio: "pipe" },
-    )
+    const out = execFile(process.execPath, [
+      "--max-old-space-size=4000",
+      "--input-type=module",
+      "-e",
+      script,
+    ])
     expect(Number(out.trim())).toBeLessThan(1000)
   })
 })

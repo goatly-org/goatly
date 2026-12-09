@@ -18,11 +18,13 @@ pnpm knip           # unused files, exports and dependencies (knip.jsonc; run it
 
 Browser tests (scripts, client navigation) are skipped when Playwright is not installed.
 
-The output of a test (its console, and what goatly's reporter prints in tests that use
-`test/helpers.ts`) is shown only when the test fails: `pnpm test --silent=false` shows all of it.
-A test that runs a build or another process passes `stdio: "pipe"` (the default of `spawnSync`,
-not of `execFileSync`), so that what the process prints goes into the error thrown when it
-fails rather than into the output of every run.
+The output of a test is shown only when the test fails: its console, what goatly's reporter
+prints in tests that use `test/helpers.ts`, and the stderr of the processes it runs with
+`execFile` from `test/exec.ts`. `pnpm test --silent=false` shows all of it, and is what shows the
+output of a test that never ended (its worker crashed, or the run was stopped while it hung).
+Run processes with `execFile` rather than `execFileSync`: without `stdio`, `execFileSync` copies
+the process's stderr into the output of every run, and with it, the stderr is lost when the
+process succeeds and the test then fails on its output.
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a

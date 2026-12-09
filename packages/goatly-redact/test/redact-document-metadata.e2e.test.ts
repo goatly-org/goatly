@@ -1078,6 +1078,10 @@ export default { renderer: redact() }
           .find((line) => offline.test(line))!
           .trim()
         notInstalled = `react-helmet-async could not be installed: ${reason}`
+        // in every run, CI's included: the default reporter lists a skipped test and its note only
+        // for a single file in a terminal, and silent: "passed-only" holds back the console output
+        // of a passing suite
+        process.stderr.write(`${notInstalled} (its tests are skipped)\n`)
         return
       }
       throw new Error(`npm install failed:\n${output}`)
