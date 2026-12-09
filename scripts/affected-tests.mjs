@@ -18,6 +18,9 @@
 //   - documentation, the website, the release scripts and workflows, the configuration of the
 //     linters: none
 //
+// A test file that is not in the test directory of a package (scripts/test) runs whenever a file
+// changed: the rules know nothing about what it uses.
+//
 // Node only: no dependencies.
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -42,10 +45,14 @@ const nothing = [
   /^docs\//,
   /^www\//,
   /^assets\//,
-  /^scripts\//,
+  // the release scripts, by name: a new script is not known, and runs every test
+  /^scripts\/(github-release|npm-publish|release-lib|release-pr|version)\.mjs$/,
+  // (the tests there run whenever a file changed)
+  /^scripts\/test\//,
   /^\.changeset\//,
   /^\.claude\//,
-  /^\.github\//,
+  // (ci.yml runs every test, above; an action or a script there is not known)
+  /^\.github\/workflows\/[^/]+\.yml$/,
   /^\.oxfmtrc\.json$/,
   /^\.oxlintrc\.json$/,
   /^knip\.jsonc$/,
@@ -59,8 +66,11 @@ const dependencyFields = [
   "optionalDependencies",
 ]
 
-// (as `include` in vitest.config.ts names them)
-const isTestFile = (file) => /\.test\.tsx?$/.test(file)
+// a test file, as `include` in vitest.config.ts names them (scripts/test/affected-tests.test.ts
+// checks that Vitest runs no file that this does not match)
+export const isTestFile = (file) => /\.test\.tsx?$/.test(file)
+
+const moduleExtensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
 
 function directories(root, dir) {
   const absolute = path.join(root, dir)
@@ -72,19 +82,29 @@ function directories(root, dir) {
     .sort()
 }
 
-// the text of the modules in a package's test directory (not of its fixtures): [file, text]
-function testSources(root, dir, result = []) {
+// the files of a package's test directory, without its fixtures
+function testDirectoryFiles(root, dir, result = []) {
+  if (!fs.existsSync(path.join(root, dir))) return result
   for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
     const file = `${dir}/${entry.name}`
-    if (entry.isDirectory()) {
-      if (entry.name !== "fixtures" && entry.name !== "node_modules") {
-        testSources(root, file, result)
-      }
-    } else if (/\.[cm]?[jt]sx?$/.test(entry.name)) {
-      result.push([file, fs.readFileSync(path.join(root, file), "utf8")])
+    if (!entry.isDirectory()) result.push(file)
+    else if (entry.name !== "fixtures" && entry.name !== "node_modules") {
+      testDirectoryFiles(root, file, result)
     }
   }
   return result
+}
+
+// The module in a test directory (not in its fixtures) that a path names, with or without its
+// extension: a module that the tests of another package import.
+function testModule(root, mentioned) {
+  if (!/^packages\/[^/]+\/test\/(?!fixtures\/)/.test(mentioned)) return undefined
+  const candidates = [mentioned, `${mentioned}/index`].flatMap((file) =>
+    moduleExtensions.map((extension) => file + extension),
+  )
+  return candidates.find((file) =>
+    fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile(),
+  )
 }
 
 // the project that `file` is in: the deepest of the fixtures, packages and examples
@@ -104,7 +124,8 @@ function projectOf(file, projects) {
  *   - the package, and its fixtures
  *   - the projects that the modules in its test directory name by a path, relative to the module
  *     ("../../../examples/blog", "../../goatly/bin/goatly.js") or from the root of the repository
- *     ("examples/blog")
+ *     ("examples/blog"). A module in the test directory of another package that they name
+ *     ("../../goatly/test/e2e-helpers") is read like one of their own: what it names is used too
  *   - the workspace dependencies of all of these, and theirs: a fixture or an example loads the
  *     builds of the packages it depends on, a package is built on those it depends on
  */
@@ -145,16 +166,30 @@ export function testInputs(root) {
     const used = new Set()
     use(dir, used)
     for (const fixture of fixtures.get(dir)) use(fixture, used)
-    for (const [file, text] of testSources(root, `${dir}/test`)) {
+    const modules = testDirectoryFiles(root, `${dir}/test`).filter((file) =>
+      moduleExtensions.includes(path.extname(file)),
+    )
+    // (the list grows: the modules of other test directories that these name)
+    for (const file of modules) {
+      const text = fs.readFileSync(path.join(root, file), "utf8")
+      // a relative path is from the directory of the module, or from one above it up to the
+      // package (path.resolve(packageDirectory, "../goatly/bin/goatly.js")): all of them are tried
+      const bases = []
+      for (let base = path.posix.dirname(file); base.includes("/");) {
+        bases.push(base)
+        base = path.posix.dirname(base)
+      }
       const paths = [
         ...Array.from(text.matchAll(/(?:\.\.\/)+[\w.@/-]+/g), ([relative]) =>
-          path.posix.join(path.posix.dirname(file), relative),
-        ),
+          bases.map((base) => path.posix.join(base, relative)),
+        ).flat(),
         ...Array.from(text.matchAll(/\b(?:packages|examples)\/[\w.@/-]+/g), ([match]) => match),
       ]
       for (const mentioned of paths) {
         const project = projectOf(`${mentioned}/`, projects)
         if (project) use(project, used)
+        const module = testModule(root, mentioned)
+        if (module && !modules.includes(module)) modules.push(module)
       }
     }
     inputs.set(dir, used)
@@ -254,18 +289,41 @@ const few = (files) =>
 /** @type {import("vitest/node").VCSProvider} */
 export const affectedTests = {
   async findChangedFiles({ root, changedSince, resolver }) {
-    const changed = changedFiles(root, changedSince)
-    if (!changed.length) return []
-
     // the test files of the run (with the filters of the command line) and the modules they import
     const modules = (await resolver.getDependencies()).map(({ file }) =>
       path.relative(root, file).replaceAll("\\", "/"),
     )
+    // --changed makes Vitest pass when it runs no test file (passWithNoTests). That is right when
+    // a change affects no test, and wrong when the filters of the command line match no test file:
+    // a step of CI that names a test file that was renamed would pass without it.
+    if (!modules.some(isTestFile)) {
+      throw new Error("No test files found: the filters of the command line match none")
+    }
+    const changed = changedFiles(root, changedSince)
+    if (!changed.length) return []
     const graph = new Set(modules)
+    const inputs = testInputs(root)
     const { all, unknown, packages } = selectTests(changed, {
-      inputs: testInputs(root),
+      inputs,
       isModule: (file) => graph.has(file),
     })
+    const everyTest = all.length > 0 || unknown.length > 0
+
+    // A test file that is reported as changed runs. Only test files are reported: the other
+    // modules of a test directory would run the tests of other packages that import them. They
+    // are listed from the file system, so that this does not depend on what Vitest's graph has.
+    const packageOf = (file) => /^(packages\/[^/]+)\/test\//.exec(file)?.[1]
+    const tests = new Set(modules.filter(isTestFile))
+    for (const dir of inputs.keys()) {
+      for (const file of testDirectoryFiles(root, `${dir}/test`))
+        if (isTestFile(file)) tests.add(file)
+    }
+    // the rules know what the tests of a package use, and nothing about a test anywhere else: it
+    // always runs
+    const always = [...tests].filter((file) => !inputs.has(packageOf(file)))
+    const selected = [...tests].filter(
+      (file) => everyTest || always.includes(file) || packages.has(packageOf(file)),
+    )
 
     // (stderr: `vitest list` prints the test files to stdout)
     const since = typeof changedSince === "string" ? ` since ${changedSince}` : ""
@@ -274,24 +332,15 @@ export const affectedTests = {
     if (unknown.length) {
       lines.push(`  all tests: ${few(unknown)} (not known to scripts/affected-tests.mjs)`)
     }
-    const everyTest = all.length > 0 || unknown.length > 0
     if (!everyTest) {
       for (const [dir, files] of packages) lines.push(`  all tests of ${dir}: ${few(files)}`)
-      lines.push(
-        packages.size
-          ? "  and the tests that import a changed file"
-          : "  only the tests that import a changed file",
-      )
+      if (always.length) lines.push(`  always: ${few(always)}`)
+      lines.push("  and the tests that import a changed file")
     }
     console.error(`${lines.join("\n")}\n`)
 
-    // A test file that is reported as changed runs. Only the test files are: reporting the other
-    // modules of a test directory would run the tests of other packages that import them.
-    const selected = modules.filter(
-      (file) =>
-        isTestFile(file) &&
-        (everyTest || [...packages.keys()].some((dir) => file.startsWith(`${dir}/test/`))),
-    )
-    return [...changed, ...selected]
+    // (for every test, Vitest is also told that its configuration changed: it then runs every test
+    // file of the run itself, whatever its name)
+    return [...changed, ...selected, ...(everyTest ? ["vitest.config.ts"] : [])]
   },
 }

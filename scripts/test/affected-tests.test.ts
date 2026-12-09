@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import { changedFiles, selectTests, testInputs } from "../affected-tests.mjs"
+import { changedFiles, isTestFile, selectTests, testInputs } from "../affected-tests.mjs"
 
 const root = path.resolve(import.meta.dirname, "../..")
 
@@ -116,6 +116,49 @@ const fixture = new URL("../../core/test/fixtures/site/", import.meta.url)
       "packages/core/test/fixtures/site",
       "packages/tools",
     ])
+  })
+
+  it("reads a module of another package's test directory that the tests name, and paths from the package", () => {
+    const dir = directory({
+      ...workspace,
+      // a helper of core that the tests of plugin import: what it names, they use
+      "packages/core/test/sites.ts": `export const example = "../../../examples/unused"\n`,
+      "packages/plugin/test/plugin.e2e.test.ts": `import { example } from "../../core/test/sites"\n`,
+      // a path from the package, not from the module
+      "packages/tools/test/nested/tools.test.ts": `import path from "node:path"
+const packageDirectory = path.resolve(import.meta.dirname, "../..")
+const plugin = path.resolve(packageDirectory, "../plugin/dist/index.js")
+`,
+    })
+    const inputs = sorted(testInputs(dir))
+    expect(inputs["packages/plugin"]).toEqual([
+      "examples/unused",
+      "packages/core",
+      "packages/plugin",
+    ])
+    expect(inputs["packages/tools"]).toContain("packages/plugin")
+  })
+
+  // The rules select the test files by their place and name. A test file anywhere else would be
+  // left out by them: change the rules (and the tests here) with `include` in vitest.config.ts.
+  it("knows every test file that Vitest runs in this repository", () => {
+    const vitest = path.join(root, "node_modules/vitest/vitest.mjs")
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
+    )
+    const files = execFileSync(process.execPath, [vitest, "list", "--filesOnly"], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((name) => name.replaceAll("\\", "/"))
+    expect(files.length).toBeGreaterThan(100)
+    expect(
+      files.filter((name) => !isTestFile(name) || !/^(packages\/[^/]+|scripts)\/test\//.test(name)),
+    ).toEqual([])
   })
 
   it("knows what the tests of this repository use", () => {
@@ -235,7 +278,14 @@ describe("affected tests: what a change selects", () => {
       ".github/workflows/ci.yml",
     ]
     expect(select(all)).toEqual({ ...none, all })
-    const unknown = [".gitattributes", "tsconfig.json", "tools/generate.mjs", "packages/notes.txt"]
+    const unknown = [
+      ".gitattributes",
+      "tsconfig.json",
+      "tools/generate.mjs",
+      "packages/notes.txt",
+      "scripts/new-script.mjs",
+      ".github/actions/setup/action.yml",
+    ]
     expect(select(unknown)).toEqual({ ...none, unknown })
   })
 
@@ -301,7 +351,7 @@ describe("affected tests: vitest --changed", () => {
   }
 
   /** the test files that `vitest list --changed <since>` prints, and what the provider reports */
-  function affected(dir: string, since: string) {
+  function affected(dir: string, since: string, ...filters: string[]) {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
     )
@@ -309,7 +359,7 @@ describe("affected tests: vitest --changed", () => {
     try {
       const stdout = execFileSync(
         process.execPath,
-        [vitest, "list", "--changed", since, "--filesOnly"],
+        [vitest, "list", "--changed", since, "--filesOnly", ...filters],
         { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       )
       return stdout
@@ -359,6 +409,23 @@ describe("affected tests: vitest --changed", () => {
     expect(affected(dir, "HEAD")).toEqual([])
     write(dir, { "tools/generate.mjs": "" })
     expect(affected(dir, "HEAD")).toEqual(Object.values(tests).sort())
+  })
+
+  it("runs a test outside the packages for any change, and fails when the filters match no test file", () => {
+    const dir = repository()
+    const check = "scripts/test/check.test.ts"
+    write(dir, { [check]: `import { it } from "vitest"\nit("checks", () => {})\n` })
+    commit(dir, "a test of the scripts")
+    expect(affected(dir, "HEAD")).toEqual([])
+    write(dir, { "docs/guide.md": "# The guide\n" })
+    expect(affected(dir, "HEAD")).toEqual([check])
+    // (the filter of the command line still applies)
+    expect(affected(dir, "HEAD", "packages/core")).toEqual([])
+    // every test: also the ones that the rules don't list
+    write(dir, { "tools/generate.mjs": "" })
+    expect(affected(dir, "HEAD")).toEqual([...Object.values(tests), check].sort())
+    // --changed makes Vitest pass without test files: a filter that matches none must not
+    expect(() => affected(dir, "HEAD", "packages/renamed")).toThrow(/No test files found/)
   })
 
   it("lists a renamed file under both of its names, and fails for a commit that the clone lacks", () => {

@@ -42,6 +42,8 @@ package also needs a changeset (see "Versions and releases").
   on that project: this is how the script knows that a change there affects the test.
 - A change that no rule in `scripts/affected-tests.mjs` knows runs every test. Add a rule there
   for a new kind of file that no test uses, and never one that skips tests that a change can break.
+- Test files are `*.test.ts(x)` in `packages/<name>/test` or `scripts/test` (the latter run for
+  any change). Change `scripts/affected-tests.mjs` together with `include` in `vitest.config.ts`.
 
 ## Versions and releases
 

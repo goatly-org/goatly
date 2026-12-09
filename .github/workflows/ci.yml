@@ -121,6 +121,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm typecheck
+      # Without --changed: the selection of the tests below is not what decides whether its own
+      # test runs. It checks that Vitest calls scripts/affected-tests.mjs, and what that selects.
+      - name: Test the selection of the affected tests
+        if: env.CHANGED != ''
+        run: pnpm vitest run scripts/test
       - run: pnpm test $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
