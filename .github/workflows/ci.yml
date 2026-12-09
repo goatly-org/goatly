@@ -17,6 +17,11 @@ on:
         type: boolean
         default: true
 
+# read only, whatever the repository's default for the workflow token: no job writes anything, and
+# the Version workflow starts this workflow on the release branch by itself (version.yml)
+permissions:
+  contents: read
+
 # a new push to a pull request cancels that pull request's run still in progress. Pushes to develop
 # and manual runs get a group of their own (the run id), so each commit there is tested in full
 # and none waits for or cancels another.
