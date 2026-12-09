@@ -8,13 +8,30 @@
  */
 
 @layer components {
-  /* the yellow marker stroke under a few words */
+  /*
+   * A few highlighted words: charcoal on the yellow of the hat (9.2 : 1), in light and dark mode.
+   * The words never stand on yellow in the page's own text colour, which is cream in dark mode.
+   */
   .mark {
-    padding-inline: 0.1em;
-    background: linear-gradient(to bottom, transparent 60%, var(--color-hat) 60%);
-    @variant dark {
-      background: linear-gradient(to bottom, transparent 60%, var(--color-hat-shade) 60%);
-    }
+    display: inline-block;
+    padding-inline: 0.16em;
+    border-radius: 0.14em;
+    background: var(--color-hat);
+    color: var(--color-charcoal);
+  }
+
+  /* what a section is about, above its title (components/section.tsx) */
+  .eyebrow {
+    @apply mb-5 text-sm font-bold tracking-[0.16em] text-slate uppercase dark:text-horn;
+  }
+  .band .eyebrow {
+    @apply text-horn;
+  }
+  .eyebrow-index {
+    display: none;
+  }
+  .section-lede {
+    color: color-mix(in oklab, currentColor 78%, transparent);
   }
 
   .button {
@@ -61,7 +78,20 @@
     @apply mt-2 block font-bold text-slate dark:text-horn;
   }
   .stat-note {
-    @apply mt-3 block text-sm opacity-60;
+    @apply mt-3 block text-sm;
+    color: color-mix(in oklab, currentColor 72%, transparent);
+  }
+
+  /* the end of the page (sections/cta.tsx) */
+  .closing {
+    @apply mx-auto flex max-w-3xl flex-col items-center text-center;
+  }
+  .closing-title {
+    @apply font-display text-[clamp(2rem,5.5vw,3.5rem)] leading-none font-extrabold tracking-tight text-balance;
+  }
+  .closing-text {
+    @apply mt-5 mb-9 max-w-md text-lg text-pretty;
+    color: color-mix(in oklab, currentColor 78%, transparent);
   }
 }
 
@@ -509,7 +539,8 @@
   transform: rotateX(180deg);
 }
 .flip-part {
-  @apply text-xs font-bold tracking-[0.16em] uppercase opacity-60;
+  @apply text-xs font-bold tracking-[0.16em] uppercase;
+  color: color-mix(in oklab, currentColor 72%, transparent);
 }
 .flip-value {
   @apply mt-auto font-display text-xl leading-tight font-extrabold tracking-tight md:text-3xl;
@@ -518,7 +549,8 @@
   color: var(--color-hat);
 }
 .flip-was {
-  @apply mt-1 text-sm opacity-50;
+  @apply mt-1 text-sm;
+  color: color-mix(in oklab, currentColor 68%, transparent);
 }
 [data-reveal="pending"] .flip-card {
   transform: rotateX(0deg);

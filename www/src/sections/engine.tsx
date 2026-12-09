@@ -62,9 +62,9 @@ function Marquee({ items, reverse = false }: { items: string[]; reverse?: boolea
 
 export function EngineSection() {
   return (
-    <section className="overflow-x-clip py-24 md:py-40">
+    <section className="section overflow-x-clip py-24 md:py-40">
       <div className={container}>
-        <SectionHead title="New engine. Same APIs." />
+        <SectionHead index={3} eyebrow="Toolchain" title="New engine. Same APIs." />
         <ul data-reveal="" className="flip-grid grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-5">
           {SWAPS.map((swap, i) => (
             <li key={swap.part} className="flip" style={{ "--i": i } as CSSProperties}>

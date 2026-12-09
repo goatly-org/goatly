@@ -47,8 +47,8 @@ function Path({ id, d, style }: { id: string; d: string; style?: CSSProperties }
 
 export function TrailSection() {
   return (
-    <section className={`${container} pt-24 pb-16 md:pt-40 md:pb-24`}>
-      <SectionHead title="Leave when you’re ready.">
+    <section className={`section section-trail ${container} pt-24 pb-16 md:pt-40 md:pb-24`}>
+      <SectionHead index={4} eyebrow="Way out" title="Leave when you’re ready.">
         On Vite, ESM and React 19, the next framework is a short climb away.
       </SectionHead>
       <div data-reveal="" className="trail relative mt-20">

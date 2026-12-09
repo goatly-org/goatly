@@ -1,7 +1,15 @@
 @import "tailwindcss";
-/* Archivo, the typeface of the wordmark, for headlines and numbers */
-@import "@fontsource-variable/archivo/wght.css";
+/*
+ * Archivo, the typeface of the wordmark, for headlines and numbers. TEMPORARY: with its width axis
+ * (standard.css instead of wght.css), which only design B uses.
+ */
+@import "@fontsource-variable/archivo/standard.css";
 @import "./sections.css";
+/* TEMPORARY: the three redesigns to choose from (components/design-picker.tsx) */
+@import "./designs/a.css";
+@import "./designs/b.css";
+@import "./designs/c.css";
+@import "./designs/picker.css";
 
 /* brand colours, see assets/brand/README.md */
 @theme {
@@ -186,33 +194,71 @@
  * when a reload restores the scroll position halfway down the page):
  *
  * - the section is as high as the screen below the header plus the climb distance, so the stage
- *   (goat and headline) stays pinned while the page scrolls by that distance;
- * - the stage centres the goat and the headline between two spacers. In the first half of the climb
- *   the one below shrinks to half, so the headline drifts down a little and then stays;
- * - the text after the hero is pulled up by the part of the free space still below the headline at
- *   the end (a third of it: the spacers end up 1 : 0.5), so it slides in below the pinned headline
- *   and follows it with its usual gap when the pin ends. The free space is calculated from the
- *   goat's size and the headline, which always has two lines.
+ *   (goat, headline and lede) stays pinned while the page scrolls by that distance;
+ * - the stage centres them between two spacers. In the first half of the climb the one below shrinks
+ *   to half, so they drift down a little and then stay;
+ * - the text after the hero is pulled up by the part of the free space still below the lede at the
+ *   end (a third of it: the spacers end up 1 : 0.5), so it slides in below the pinned hero and
+ *   follows it with its usual gap when the pin ends. The free space is calculated from the goat's
+ *   size, the headline, which always has two lines, and the room the lede is given (--lede).
  */
 .hero {
   --stage: calc(100svh - 4.25rem); /* below the fixed header */
-  --goat-width: min(20rem, 70vw, 40svh);
+  --goat-width: min(20rem, 70vw, 36svh);
   --goat-height: calc(var(--goat-width) * 170 / 160); /* the hero goat's viewBox: 160 × 170 */
   --headline: clamp(1.75rem, 7.5vw, 3.75rem);
-  --content: calc(var(--goat-height) + 1rem + var(--headline) * 2 * 1.05);
+  --leading: 1.05;
+  /* the lede: the gap above it and its lines (three on a phone, two from 640px) */
+  --lede: calc(1.25rem + 3 * 1.5rem);
+  /* what else stands below the lede (the links, in design C) */
+  --extra: 0rem;
+  --content: calc(
+    var(--goat-height) + 1rem + var(--headline) * 2 * var(--leading) + var(--lede) + var(--extra)
+  );
+  --free: max(0px, var(--stage) - var(--content));
   height: calc(var(--stage) + var(--climb-distance));
-  margin-bottom: calc(max(0px, var(--stage) - var(--content)) / -3);
+  margin-bottom: calc(var(--free) / -3);
+  @variant sm {
+    --lede: calc(1.25rem + 2 * 1.75rem);
+  }
 }
 .hero-stage {
   top: 4.25rem;
   height: var(--stage);
+}
+.hero-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
 }
 .hero-goat {
   width: var(--goat-width);
 }
 .hero-headline {
   font-size: var(--headline);
-  line-height: 1.05;
+  line-height: var(--leading);
+}
+.hero-lede {
+  max-width: 22rem;
+  margin: 1.25rem auto 0;
+  color: color-mix(in oklab, currentColor 78%, transparent);
+  line-height: 1.5rem;
+  text-wrap: balance;
+  @variant sm {
+    max-width: 34rem;
+    font-size: 1.125rem;
+    line-height: 1.75rem;
+  }
+}
+/* a screen too low for the goat, the headline and the lede (a phone on its side): no lede */
+@media (max-height: 32.5rem) {
+  .hero {
+    --lede: 0rem;
+  }
+  .hero-lede {
+    display: none;
+  }
 }
 .hero-spacer-top {
   flex-grow: 1;
@@ -220,13 +266,21 @@
 .hero-spacer-bottom {
   flex-grow: calc(1 - 0.5 * min(var(--climb) * 2, 1));
 }
+/* only in design C (styles/designs/c.css) */
+.hero-ridge,
+.hero-actions {
+  display: none;
+}
 
-/* a hint to scroll, gone as soon as the climb starts */
+/*
+ * A hint to scroll, gone as soon as the climb starts. Only where the space below the hero's text
+ * (half of the free space) has room for it: 1.5rem wide there, and 0 otherwise.
+ */
 .hero-cue {
   position: absolute;
   bottom: 1.5rem;
   left: calc(50% - 0.75rem);
-  width: 1.5rem;
+  width: clamp(0rem, (var(--free) / 2 - 4rem) * 99, 1.5rem);
   fill: none;
   stroke: currentColor;
   stroke-width: 2.5;

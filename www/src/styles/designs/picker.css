@@ -1,0 +1,61 @@
+/* TEMPORARY: the picker of components/design-picker.tsx */
+.design-picker {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.25rem;
+  border: 1px solid var(--color-edge);
+  border-radius: 999px;
+  background: var(--color-night);
+  color: var(--color-cream);
+  font:
+    500 0.75rem/1 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  box-shadow: 0 6px 20px -6px rgb(0 0 0 / 0.45);
+}
+.design-picker-label {
+  padding-inline: 0.625rem 0.375rem;
+  color: var(--color-horn);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.design-picker a {
+  padding: 0.5rem 0.75rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.design-picker a:hover {
+  background: var(--color-shadow);
+}
+.design-picker a:focus-visible {
+  outline: 2px solid var(--color-hat);
+  outline-offset: 2px;
+}
+:root[data-design="a"] .design-picker [data-design-option="a"],
+:root[data-design="b"] .design-picker [data-design-option="b"],
+:root[data-design="c"] .design-picker [data-design-option="c"] {
+  background: var(--color-hat);
+  color: var(--color-charcoal);
+}
+@media (max-width: 30rem) {
+  .design-picker-label {
+    display: none;
+  }
+  /* the letter only */
+  .design-picker a {
+    font-size: 0;
+  }
+  .design-picker a b {
+    font-size: 0.75rem;
+  }
+}
+@media print {
+  .design-picker {
+    display: none;
+  }
+}
