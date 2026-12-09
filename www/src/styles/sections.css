@@ -447,13 +447,13 @@
   --room: 5.25rem; /* right of the track, for the time of the slowest lane */
   --bar: 0.875rem;
   --time: 1.375rem; /* the size of the time after a bar, which is higher than the bar */
-  --goat: 3.5rem;
+  --goat: 2.375rem;
   @variant md {
     --label: 9.75rem;
     --room: 6.5rem;
     --bar: 1.125rem;
     --time: 1.75rem;
-    --goat: 4.5rem;
+    --goat: 3.75rem;
   }
 }
 .race-lanes {
@@ -461,8 +461,12 @@
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.75rem;
   padding-block: 1rem 1.75rem;
+  @variant md {
+    /* (the goats reach up into it) */
+    gap: 2.5rem;
+  }
 }
 /* the start line, and a guide every 30 s */
 .race-lanes::before {
@@ -479,6 +483,7 @@
   box-shadow: inset 2px 0 0 var(--line);
 }
 .race-lanes li {
+  position: relative;
   padding-right: var(--room);
   @variant md {
     display: grid;
@@ -488,8 +493,12 @@
 }
 .race-name {
   @apply font-mono text-[0.8125rem] font-bold tracking-[0.08em] uppercase;
+  /* above its bar, with the room a goat's head needs (the same in every lane) */
+  margin-bottom: 0.875rem;
   padding-left: 0.75rem;
+  line-height: 1.375rem;
   @variant md {
+    margin-bottom: 0;
     padding-left: 0;
     line-height: var(--time);
     white-space: nowrap;
@@ -501,14 +510,6 @@
 .race-track {
   display: flex;
   align-items: center;
-  /* room for the goat above the bar */
-  padding-top: calc(var(--goat) * 140 / 162);
-}
-[data-lane="gatsby"] .race-track {
-  padding-top: 0.5rem;
-  @variant md {
-    padding-top: 0;
-  }
 }
 /* a strip of barrier tape, like the highlight of the hero: its leading end is striped */
 .race-bar {
@@ -540,11 +541,11 @@
   );
   box-shadow: none;
 }
-/* the goat stands on the leading end */
+/* the goat runs ahead of its bar, on the same ground: the bar is its trail */
 .race-goat {
   position: absolute;
-  right: -1.125rem;
-  bottom: calc(100% - 2px);
+  bottom: -1px;
+  left: calc(100% + 0.875rem);
   width: var(--goat);
   overflow: visible;
 }
@@ -556,6 +557,9 @@
   width: 0;
   margin-left: 1rem;
   white-space: nowrap;
+}
+[data-lane="goatly"] .race-result {
+  margin-left: calc(var(--goat) + 0.875rem);
 }
 .race-time {
   font-family: var(--font-display);
@@ -570,9 +574,16 @@
 }
 .race-badge {
   @apply font-mono text-xs font-bold tracking-[0.06em] uppercase;
+  /* at the end of the name's line, where a phone has no room for it after the time */
+  position: absolute;
+  top: 0;
+  right: 0;
   padding: 0.25em 0.5em;
   background: var(--color-hat);
   color: var(--color-charcoal);
+  @variant md {
+    position: static;
+  }
 }
 /* the axis: a tick every 10 s, a longer one and a number every 30 s */
 .race-axis {

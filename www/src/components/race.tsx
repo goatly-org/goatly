@@ -17,8 +17,8 @@ const RACE_MS = 3200
 
 /**
  * The cold build as a race. Every bar grows at the same speed and stops at its build time, so the
- * finished race is a bar chart of the build times, over an axis of seconds. A goat trots on each
- * goatly bar and jumps when its build is done.
+ * finished race is a bar chart of the build times, over an axis of seconds. A goat trots ahead of
+ * each goatly bar, which is its trail, and jumps when its build is done.
  *
  * The markup is the finished race. While the race runs, the bars (`--fill`), the times and
  * `data-state` of the lanes are set here, not through React.
