@@ -136,10 +136,15 @@ jobs:
       - name: Tag and push
         env:
           RELEASED: ${{ needs.publish.outputs.released }}
-        # (skips tags that exist: a re-run)
+        # (skips tags that exist: a re-run. set -f: the list is split on spaces, never globbed)
         run: |
+          set -f
           refs=()
           for tag in $RELEASED; do
+            if ! [[ "$tag" =~ ^(goatly|@goatly/[a-z0-9-]+)@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag: not name@version of a goatly package"
+              exit 1
+            fi
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
               echo "$tag: already tagged"
               continue
@@ -153,4 +158,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASED: ${{ needs.publish.outputs.released }}
-        run: node scripts/github-release.mjs $RELEASED
+        run: |
+          set -f
+          node scripts/github-release.mjs $RELEASED

@@ -7,16 +7,21 @@ name: Version
 # the pull request "chore(release): <version>" from it. Merging that pull request starts the
 # Publish workflow (publish.yml), which stages the new versions on npm.
 #
-#   version        installs the root's devDependencies (changesets) and runs scripts/version.mjs with
-#                  read permissions only; the changes leave the job as a patch
-#   pull-request   applies the patch, pushes the branch and opens the pull request: it installs and
-#                  runs nothing from the repository's dependencies, so none of their code runs with
-#                  write permissions
+#   version        installs the root's devDependencies (changesets, oxfmt) and runs
+#                  scripts/version.mjs, with read permissions only. Its changes leave the job as a
+#                  patch, the only thing the other jobs take from it
+#   pull-request   checks the patch and applies it (scripts/release-pr.mjs: only the changes a
+#                  release makes, or it fails), then pushes the branch and opens or updates the pull
+#                  request, with a title and description made from the checked changes. It installs
+#                  and runs nothing from the repository's dependencies, so none of their code runs
+#                  with write permissions, and their code in the version job can't get anything but
+#                  a release's changes onto the branch
+#   ci             starts CI on the branch: GitHub starts no workflows for pushes and pull requests
+#                  of the workflow token, but a workflow_dispatch it allows. Its checks show on the
+#                  pull request. CI runs with read permissions only (ci.yml)
 #
-# GitHub starts no workflows for pushes and pull requests of the workflow token, so the
-# pull-request job starts CI on the branch itself (workflow_dispatch, which GitHub allows): its
-# checks show on the pull request. Opening pull requests needs "Allow GitHub Actions to create and
-# approve pull requests" (the repository's Settings, Actions, General).
+# Opening pull requests needs "Allow GitHub Actions to create and approve pull requests" (the
+# repository's Settings, Actions, General).
 #
 # The branch is rewritten on every push to develop: change the changelog through the changesets on
 # develop (or edit the pull request's branch right before merging it).
@@ -48,7 +53,6 @@ jobs:
       pull-requests: read
     outputs:
       changed: ${{ steps.version.outputs.changed }}
-      title: ${{ steps.version.outputs.title }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,23 +70,25 @@ jobs:
           fi
       - if: steps.pending.outputs.found
         uses: pnpm/action-setup@v6
+      # (no caches: what this job saves, other runs on develop would restore)
       - if: steps.pending.outputs.found
         uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
-      # the root's devDependencies only: @changesets/cli, and oxfmt for the changelogs
+      # the root's devDependencies only, without install scripts (none of them needs one)
       - if: steps.pending.outputs.found
-        run: pnpm install --frozen-lockfile --filter goatly-monorepo
+        run: pnpm install --frozen-lockfile --filter goatly-monorepo --ignore-scripts
       - id: version
         if: steps.pending.outputs.found
         name: Version the packages
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/version.mjs --pr-body "$RUNNER_TEMP/release-pr/body.md"
+        run: node scripts/version.mjs
       - if: steps.version.outputs.changed == 'true'
         name: Save the changes as a patch
         run: |
+          mkdir -p "$RUNNER_TEMP/release-pr"
           git add --all
           git diff --cached --binary > "$RUNNER_TEMP/release-pr/release.patch"
           { echo '```'; git diff --cached --stat; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -90,7 +96,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-pr
-          path: ${{ runner.temp }}/release-pr
+          path: ${{ runner.temp }}/release-pr/release.patch
           if-no-files-found: error
           retention-days: 7
 
@@ -102,20 +108,25 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      # starts CI on the branch
-      actions: write
     steps:
       # (the pushed commit, which the patch was made on)
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
           name: release-pr
           path: ${{ runner.temp }}/release-pr
+      # (the script is loaded before it applies the patch, so the patch can't change it)
+      - id: check
+        name: Check and apply the patch
+        run: node scripts/release-pr.mjs "$RUNNER_TEMP/release-pr/release.patch" --pr-body "$RUNNER_TEMP/pr-body.md"
       - name: Commit and push
         env:
-          TITLE: ${{ needs.version.outputs.title }}
+          TITLE: ${{ steps.check.outputs.title }}
         run: |
-          git apply --index "$RUNNER_TEMP/release-pr/release.patch"
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git commit -m "$TITLE"
@@ -124,16 +135,16 @@ jobs:
       - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          TITLE: ${{ needs.version.outputs.title }}
+          TITLE: ${{ steps.check.outputs.title }}
           BASE: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          body="$RUNNER_TEMP/release-pr/body.md"
+          body="$RUNNER_TEMP/pr-body.md"
           {
             echo
             echo "---"
             echo
-            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, on every push to \`$BASE\` that has changesets. It started CI on this branch: its checks show here."
+            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, on every push to \`$BASE\` that has changesets: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
           } >> "$body"
           number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
           if [ -n "$number" ]; then
@@ -143,6 +154,15 @@ jobs:
             exit 1
           fi
           echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    name: Start CI on the release branch
+    needs: pull-request
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      # workflow_dispatch, and nothing else: this job checks out and runs nothing
+      actions: write
+    steps:
       # the Linux jobs, as on a push to develop; Windows and macOS by hand before merging
       # (Actions > CI > Run workflow on changeset-release/develop)
       - name: Start CI on the branch

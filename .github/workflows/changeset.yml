@@ -19,8 +19,11 @@ concurrency:
 jobs:
   changeset:
     name: Changeset
-    # (the release pull request is the one that removes the changesets)
-    if: github.head_ref != 'changeset-release/develop'
+    # (the release pull request is the one that removes the changesets; a fork's branch of that
+    # name is checked)
+    if: >-
+      github.head_ref != 'changeset-release/develop' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: starsling-ubuntu-26.04
     env:
       # (pnpm exec would install the whole workspace when it finds it not installed)
@@ -38,7 +41,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --filter goatly-monorepo
+      # the root's devDependencies only, without install scripts (none of them needs one)
+      - run: pnpm install --frozen-lockfile --filter goatly-monorepo --ignore-scripts
       - name: Check for a changeset
         env:
           BASE: ${{ github.base_ref }}

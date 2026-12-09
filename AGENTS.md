@@ -55,6 +55,10 @@ package also needs a changeset (see "Versions and releases").
   which also updates `GOATLY_VERSION` (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
   (`packages/goatly/src/node/build/index.ts`) and the READMEs' install instructions; merging it
   starts the Publish workflow. See CONTRIBUTING.md.
+- Keep the release workflows' boundaries when changing them ("Keeping the release workflows safe"
+  in CONTRIBUTING.md): no dependency code in a job with write or OIDC permissions, explicit
+  permissions on every job, inputs through `env:` rather than `${{ }}` in `run:`, and the checks in
+  `scripts/release-pr.mjs` and `scripts/npm-publish.mjs` tightened, never skipped.
 
 ## Cross-platform and Bun
 

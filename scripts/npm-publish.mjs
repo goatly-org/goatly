@@ -10,9 +10,10 @@
 // `plan` lists the packages whose version (package.json) isn't on npm yet, without building
 // anything: in GitHub Actions it writes them to the step's outputs as `pending` (name@version ...,
 // empty when every version is on npm). `pack` packs each of them into <dir>, with
-// <dir>/release.json listing them in dependency order. `publish` runs npm stage publish of those
-// tarballs (npm 11.15.0 or later), in a job that installs, builds and
-// runs nothing else: nothing but npm runs where the OIDC token can be requested. A maintainer then
+// <dir>/release.json listing them in dependency order. `publish` checks release.json against the
+// packages' package.json files and runs npm stage publish of those tarballs (npm 11.15.0 or
+// later), in a job that installs, builds and runs nothing else: nothing but npm runs where the
+// OIDC token can be requested. A maintainer then
 // approves the staged versions with 2FA, which publishes them. In GitHub Actions, `publish` writes
 // `released` (name@version ... staged or on npm) to the step's outputs, also after a failure.
 //
@@ -194,11 +195,34 @@ async function pack() {
 
 // npm stage publish of the release's tarballs: npm keeps each version out of public access until a
 // maintainer approves it with 2FA. Staging isn't public, so a failure doesn't stop the others.
+// release.json comes from the pack job, where the dependencies' code ran (pnpm install, the
+// build): each entry must be a public package at the version of its package.json, with the
+// dist-tag and the tarball name that pack gives it
+function checkRelease(release) {
+  if (!Array.isArray(release)) throw new Error("release.json: not a list")
+  const byName = new Map(packages().map((manifest) => [manifest.name, manifest]))
+  for (const entry of release) {
+    const { name, version, tarball, tag } = entry ?? {}
+    const manifest = byName.get(name)
+    const expectedTarball = `${String(name).replace(/^@/, "").replace("/", "-")}-${version}.tgz`
+    const problems = [
+      !manifest && "not a public package in packages/*",
+      manifest && manifest.version !== version && `its package.json has ${manifest.version}`,
+      tag !== (isPrerelease(String(version)) ? prereleaseTag : "latest") && `dist-tag ${tag}`,
+      tarball !== expectedTarball && `tarball ${tarball}, not ${expectedTarball}`,
+    ].filter(Boolean)
+    if (problems.length > 0) {
+      throw new Error(`release.json, ${name}@${version}: ${problems.join("; ")}`)
+    }
+  }
+}
+
 async function publish() {
   if (!dirArg) usage()
-  requireNpm("11.15.0", "Staged publishing")
   const dir = path.resolve(dirArg)
   const release = JSON.parse(fs.readFileSync(path.join(dir, "release.json"), "utf8"))
+  checkRelease(release)
+  requireNpm("11.15.0", "Staged publishing")
   const staged = []
   // what is on npm already (approved after an earlier attempt of the job)
   const onNpm = []

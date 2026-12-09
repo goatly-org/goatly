@@ -13,7 +13,7 @@
 // It needs GITHUB_TOKEN (contents: write) and GITHUB_REPOSITORY, which GitHub Actions sets; with
 // --dry-run it only prints the releases.
 import fs from "node:fs"
-import { changelogEntry, noChanges, publicPackages } from "./changelog.mjs"
+import { changelogEntry, noChanges, publicPackages } from "./release-lib.mjs"
 
 const args = process.argv.slice(2)
 const dryRun = args.includes("--dry-run")

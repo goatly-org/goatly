@@ -78,8 +78,10 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    and deletes them, and writes goatly's version to `GOATLY_VERSION`
    (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
    (`packages/goatly/src/node/build/index.ts`) and, unless it is a prerelease, the install
-   instructions in the READMEs. Its description shows the new changelog entries and lists the other
-   files that mention the old version (benchmarks, which record a past one). GitHub starts no
+   instructions in the READMEs. Before pushing, it checks that the commit makes only those changes
+   ("Keeping the release workflows safe" below). Its description shows the new changelog entries
+   and lists the other files that mention the old version (benchmarks, which record a past one).
+   GitHub starts no
    workflows for a pull request the workflow opened, so the workflow starts CI on the branch
    (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). The
    branch is rewritten on every push to `develop`: fix a changelog line in its changeset on
@@ -114,6 +116,27 @@ the same way when the release is ready:
 pnpm changeset pre enter beta   # writes .changeset/pre.json; releases are now 0.4.0-beta.0, beta.1…
 pnpm changeset pre exit         # the next release pull request is 0.4.0, with every change since 0.3.x
 ```
+
+### Keeping the release workflows safe
+
+The release workflows keep the code of the dependencies away from the permissions that matter:
+
+- The Version workflow runs changesets (and oxfmt) in a job that can only read. Its changes leave
+  that job as a patch, the only thing the job that pushes takes from it: there,
+  `scripts/release-pr.mjs` applies the patch and fails unless it only deletes changesets, adds to
+  the packages' changelogs, changes their `version` and writes the new version strings exactly as
+  `scripts/version.mjs` does (`scripts/release-lib.mjs`). That job installs nothing, and the
+  workflow token can't push changes to `.github/workflows`. CI, which the workflow starts on the
+  release branch, has a read-only token. If the check rejects a real release (a new pattern of
+  install instructions, a changesets update), teach `scripts/release-lib.mjs` the change; never
+  skip the check.
+- The Publish workflow builds and packs without the OIDC permission. The job that has it runs only
+  npm and `scripts/npm-publish.mjs`, which checks `release.json` against the packages' `package.json`
+  files, and npm only stages: nothing is public before a maintainer approves it with 2FA.
+- Every job declares its permissions, no workflow runs on `pull_request_target` or `workflow_run`,
+  and inputs reach scripts through environment variables, never through `${{ }}` in their text.
+
+Still read the release pull request before merging it: its diff is the changelog users will read.
 
 ### Setting up a new package
 

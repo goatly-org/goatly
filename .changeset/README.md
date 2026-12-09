@@ -23,3 +23,7 @@ On every push to `develop`, the Version workflow turns the changesets into the r
 - `changedFilePatterns`: changes to tests, benchmarks and Markdown files in a package don't need a
   changeset (the Changeset check on pull requests).
 - `privatePackages`: examples, fixtures and private packages (`private: true`) are not versioned.
+
+The Version workflow checks that `changeset version` changes only versions, changelogs and
+changesets (`scripts/release-pr.mjs`): an option that makes it change more (dependency ranges,
+other files) needs that check taught too.
