@@ -5,22 +5,30 @@ name: Publish
 # renaming the file breaks publishing until every package's trusted publisher is recreated on
 # npmjs.com.
 #
-# Run it from the Actions tab on the default branch once a version bump is merged (the Version
-# workflow, version.yml, opens its pull request; "Releases" in CONTRIBUTING.md). It stages every
-# package whose version (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer
-# then approves the staged versions on npmjs.com with 2FA, which publishes them:
+# It runs on each push to the default branch that changes a package.json, which merging the release
+# pull request does (the Version workflow, version.yml, opens it from the changesets; "Releases" in
+# CONTRIBUTING.md), and by hand from the Actions tab. It stages every package whose version
+# (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer then approves the staged
+# versions on npmjs.com with 2FA, which publishes them:
+#   plan     lists the versions that aren't on npm, installing nothing: without any, the run ends
 #   pack     builds the packages and packs them, without the OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
-#   tag      a git tag <name>@<version> on this commit for each version it staged
+#   tag      a git tag <name>@<version> on this commit for each version it staged, and a draft
+#            GitHub release with their changelog entries (scripts/github-release.mjs), to publish
+#            once npm has the versions
 #
-# It doesn't run CI (the pull requests merged into the default branch passed it), so the version
-# bump itself goes untested: GitHub starts no workflows for the pull request the Version workflow opens.
+# It doesn't run CI: the pull requests merged into the default branch passed it, and the Version
+# workflow starts CI on the release pull request.
 #
 # If it fails partway, re-run the failed jobs: they skip what is on npm (a version staged by the
 # first attempt fails again with "already staged": approve it).
 
 on:
+  push:
+    branches: [develop]
+    paths:
+      - packages/*/package.json
   workflow_dispatch:
     inputs:
       dry-run:
@@ -35,10 +43,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  pack:
-    name: Build and pack
+  plan:
+    name: Find the versions to publish
     # only from the default branch
     if: github.ref_name == github.event.repository.default_branch
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      pending: ${{ steps.plan.outputs.pending }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: plan
+        run: node scripts/npm-publish.mjs plan
+
+  pack:
+    name: Build and pack
+    needs: plan
+    if: needs.plan.outputs.pending != ''
     runs-on: starsling-ubuntu-26.04
     permissions:
       contents: read
@@ -92,7 +120,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
 
   tag:
-    name: Tag the staged versions
+    name: Tag and draft the release
     needs: publish
     # (also when staging some failed: tags what was staged)
     if: ${{ !cancelled() && needs.publish.outputs.released != '' }}
@@ -101,13 +129,22 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Tag and push
         env:
           RELEASED: ${{ needs.publish.outputs.released }}
-        # (skips tags that exist: a re-run)
+        # (skips tags that exist: a re-run. set -f: the list is split on spaces, never globbed)
         run: |
+          set -f
           refs=()
           for tag in $RELEASED; do
+            if ! [[ "$tag" =~ ^(goatly|@goatly/[a-z0-9-]+)@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag: not name@version of a goatly package"
+              exit 1
+            fi
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
               echo "$tag: already tagged"
               continue
@@ -116,3 +153,11 @@ jobs:
             refs+=("refs/tags/$tag")
           done
           if [ ${#refs[@]} -gt 0 ]; then git push origin "${refs[@]}"; fi
+      # (Node only, nothing installed; skips releases that exist: a re-run)
+      - name: Draft the GitHub release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASED: ${{ needs.publish.outputs.released }}
+        run: |
+          set -f
+          node scripts/github-release.mjs $RELEASED
