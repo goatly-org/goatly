@@ -182,7 +182,7 @@ const card = "card grid grid-cols-[1fr_auto] items-start gap-x-4"
 export function InstallSection() {
   return (
     <section className={`${container} py-24 md:py-40`}>
-      <SectionHead title="Travel light." />
+      <SectionHead index={1} eyebrow="Install size" title="Travel light." />
       <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         <Tile
           timeline={packagesTimeline}

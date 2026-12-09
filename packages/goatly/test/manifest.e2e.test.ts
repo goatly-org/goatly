@@ -13,7 +13,7 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
 
 const site = path.resolve(import.meta.dirname, "fixtures/manifest")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9384
+const PORT = 9471
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const exists = (url: string) => fs.existsSync(path.join(site, "public", url.split("?")[0]!))

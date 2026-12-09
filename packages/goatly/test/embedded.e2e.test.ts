@@ -2,9 +2,10 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { chromium, newPage, pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { execFile } from "./exec"
 
 /**
  * goatly inside another server (`develop({ embedded })`, the `host` API of goatly/node): a host
@@ -351,10 +352,7 @@ describe("e2e: a hosted build", () => {
   /** builds the site and returns the text of its browser bundles */
   const bundles = (hosted: boolean) => {
     // (a script file, not `node -e`: the build's child processes inherit the flags of this one)
-    execFileSync(process.execPath, ["build.mjs", hosted ? "hosted" : "plain"], {
-      cwd: dir,
-      stdio: "pipe",
-    })
+    execFile(process.execPath, ["build.mjs", hosted ? "hosted" : "plain"], { cwd: dir })
     const assets = path.join(dir, "public/assets")
     return fs
       .readdirSync(assets)

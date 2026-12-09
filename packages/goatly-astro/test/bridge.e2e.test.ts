@@ -1,9 +1,10 @@
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { chromium, newPage, stopProcess } from "../../goatly/test/e2e-helpers"
+import { execFile } from "../../goatly/test/exec"
 
 /**
  * A Gatsby site on its way to Astro (test/fixtures/site), built and developed with `astro build`
@@ -189,12 +190,7 @@ describe.skipIf(!astroRunsHere)("e2e: astro build of a Gatsby site with Astro pa
 
   beforeAll(async () => {
     clean()
-    output = execFileSync(process.execPath, [astroBin, "build"], {
-      cwd: site,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
+    output = execFile(process.execPath, [astroBin, "build"], { cwd: site, env })
     server = await serveStatic(dist, STATIC_PORT)
     browser = await chromium?.launch()
   })
@@ -324,12 +320,7 @@ describe.skipIf(!astroRunsHere)("e2e: astro build of a Gatsby site with Astro pa
   })
 
   it("builds again from goatly's cache", () => {
-    const again = execFileSync(process.execPath, [astroBin, "build"], {
-      cwd: site,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
+    const again = execFile(process.execPath, [astroBin, "build"], { cwd: site, env })
     // goatly's incremental build: no page query runs again, no page is rendered again
     expect(again).toMatch(/run page queries - [\d.]+s - 0\/0 - 8 unchanged/)
     expect(again).toMatch(/build static HTML for pages - [\d.]+s - 0\/0 - 8 unchanged/)

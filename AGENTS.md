@@ -31,6 +31,20 @@ pnpm test
 Browser tests are skipped when Playwright is not installed. A pull request that changes a published
 package also needs a changeset (see "Versions and releases").
 
+## Tests on pull requests
+
+- On a pull request, CI runs the tests that its changes affect (`pnpm test --changed origin/develop`),
+  not all of them: the ones that import a changed file, and the ones that use it otherwise
+  (`scripts/affected-tests.mjs`, "Affected tests" in CONTRIBUTING.md). Pushes to `develop` run
+  every test.
+- A test that uses a file of another package, a fixture or an example without importing it must
+  name it by a path written as one string (`"../../../examples/blog"`), or its package must depend
+  on that project: this is how the script knows that a change there affects the test.
+- A change that no rule in `scripts/affected-tests.mjs` knows runs every test. Add a rule there
+  for a new kind of file that no test uses, and never one that skips tests that a change can break.
+- Test files are `*.test.ts(x)` in `packages/<name>/test` or `scripts/test` (the latter run for
+  any change). Change `scripts/affected-tests.mjs` together with `include` in `vitest.config.ts`.
+
 ## Versions and releases
 
 - Add a changeset to a pull request that changes a published package (`goatly`, `@goatly/*`): a
