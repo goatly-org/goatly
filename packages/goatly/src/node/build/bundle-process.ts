@@ -57,7 +57,7 @@ export type BuildStage = Extract<ViteStage, "build-javascript" | "build-html">
 export const BUILD_STAGES: BuildStage[] = ["build-javascript", "build-html"]
 
 /** a stage's Babel settings (see `babelrc.stages` in the store) */
-export type BabelStage = { plugins: any[]; presets: any[]; options: Record<string, unknown> }
+type BabelStage = { plugins: any[]; presets: any[]; options: Record<string, unknown> }
 
 /** what the child bundles with: the main process's state after its config hooks */
 export interface BundleInput {

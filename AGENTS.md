@@ -24,6 +24,7 @@ pnpm build
 pnpm typecheck
 pnpm lint        # oxlint --deny-warnings: warnings fail it
 pnpm fmt:check   # fix with: pnpm fmt
+pnpm knip        # unused files, exports and dependencies (after pnpm build)
 pnpm test
 ```
 

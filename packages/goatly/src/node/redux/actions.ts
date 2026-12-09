@@ -10,7 +10,7 @@ import type {
 } from "../types"
 
 /** the plugin an action is dispatched for (a flattened plugin, or just its name) */
-export interface ActionPlugin {
+interface ActionPlugin {
   name: string
   [key: string]: unknown
 }
@@ -19,14 +19,14 @@ export interface ActionPlugin {
  * Fields any action can have: the plugin that dispatched it and the options of the API run it was
  * dispatched in (spread into the action, like Gatsby's `actionOptions`).
  */
-export interface ActionBase {
+interface ActionBase {
   plugin?: ActionPlugin | null
   traceId?: string
   parentSpan?: unknown
 }
 
 /** a babel setting plugins record (goatly doesn't use Babel) */
-export interface BabelSetting {
+interface BabelSetting {
   stage?: string
   [key: string]: unknown
 }

@@ -14,13 +14,13 @@ import {
   type TimingSegment,
 } from "./reporter-transports"
 
-export interface ActivityArgs {
+interface ActivityArgs {
   parentSpan?: unknown
   id?: string
   tags?: Record<string, unknown>
 }
 
-export interface ActivityTracker {
+interface ActivityTracker {
   start(): void
   end(): void
   done(): void
@@ -30,7 +30,7 @@ export interface ActivityTracker {
   panicOnBuild(errorMeta: unknown, error?: unknown): void
 }
 
-export interface ProgressActivityTracker extends ActivityTracker {
+interface ProgressActivityTracker extends ActivityTracker {
   tick(increment?: number): void
   total: number
   updateProgress?(value: number): void
@@ -108,11 +108,11 @@ const BRIDGED = (!isMainThread && process.env.GOATLY_REPORTER_BRIDGE === "1") ||
 export const REPORTER_BRIDGE_ENV = { GOATLY_REPORTER_BRIDGE: "1" }
 /** env for child processes whose output should go to the parent's transports */
 export const REPORTER_PROCESS_BRIDGE_ENV = { GOATLY_REPORTER_BRIDGE: "process" }
-export type BridgeMessage =
+type BridgeMessage =
   | { kind: "log"; entry: LogEntry }
   | { kind: "activityStart" | "activityUpdate" | "activityEnd"; activity: ActivityInfo }
 /** a child process's output, as it sends it to its parent (see receiveChildOutput) */
-export interface ReporterProcessMessage {
+interface ReporterProcessMessage {
   type: "goatly:reporter"
   message: BridgeMessage
 }
@@ -692,6 +692,5 @@ class Reporter {
 }
 
 export type { Reporter }
-export type { ActivityInfo, LogEntry, LogEntryError, LogLevel, ReporterTransport, TimingSegment }
+
 export const reporter: Reporter = new Reporter()
-export default reporter

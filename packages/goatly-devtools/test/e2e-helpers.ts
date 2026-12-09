@@ -17,11 +17,11 @@ export {
 } from "../../goatly/test/e2e-helpers"
 
 /** this package */
-export const pkgDir = path.resolve(import.meta.dirname, "..")
+const pkgDir = path.resolve(import.meta.dirname, "..")
 /** the goatly CLI */
 export const coreBin = path.resolve(pkgDir, "../goatly/bin/goatly.js")
 /** the DevTools fixture: DevTools() and datastoreInspector() in develop */
-export const fixture = path.join(import.meta.dirname, "fixtures/devtools")
+const fixture = path.join(import.meta.dirname, "fixtures/devtools")
 
 /**
  * A copy of test/fixtures/devtools in a temporary directory (sharing its node_modules), so develop
@@ -42,7 +42,7 @@ export function devtoolsFixtureCopy(): string {
 }
 
 /** the panel's RPC functions, typed by the contract */
-export type Call = <K extends keyof DatastoreRpc>(
+type Call = <K extends keyof DatastoreRpc>(
   name: K,
   ...args: Parameters<DatastoreRpc[K]>
 ) => Promise<ReturnType<DatastoreRpc[K]>>

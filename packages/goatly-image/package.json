@@ -63,7 +63,6 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "gatsby": "workspace:goatly@*",
-    "graphql": "^16.15.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsdown": "^0.23.8",

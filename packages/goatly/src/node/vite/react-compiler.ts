@@ -171,7 +171,7 @@ export function findReactCompilerBabelRegistration(stage: string): Record<string
 }
 
 /** Babel's config files, in the order Babel looks for them in the site's root */
-export const BABEL_CONFIG_FILES = [
+const BABEL_CONFIG_FILES = [
   "babel.config.js",
   "babel.config.cjs",
   "babel.config.mjs",
@@ -298,7 +298,7 @@ type OxcTransformReact = typeof import("oxc-transform-react")
 let loaded: Promise<OxcTransformReact> | undefined
 
 /** Loads `oxc-transform-react` from goatly's dependencies or the site's. */
-export function loadOxcTransformReact(directory: string): Promise<OxcTransformReact> {
+function loadOxcTransformReact(directory: string): Promise<OxcTransformReact> {
   return (loaded ??= (async () => {
     for (const base of [import.meta.url, path.join(directory, "package.json")]) {
       let resolved: string
@@ -401,7 +401,7 @@ export function resetReactCompilerState() {
 const reported = new Map<string, string>()
 
 /** Formats one Oxc diagnostic for the terminal. */
-export function formatDiagnostic(error: OxcError): string {
+function formatDiagnostic(error: OxcError): string {
   return (error.codeframe ?? `${error.message}${error.helpMessage ? `\n${error.helpMessage}` : ""}`)
     .replace(/^\n+/, "")
     .trimEnd()
