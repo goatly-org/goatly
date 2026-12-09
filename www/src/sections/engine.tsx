@@ -8,7 +8,7 @@ const SWAPS = [
   { part: "Runtime", old: "Node.js", now: "Node.js or Bun" },
   { part: "Cache", old: "LMDB", now: "Built-in SQLite" },
   // docs/architecture-memory.md: the heap limit and the query workers follow the machine's memory
-  { part: "Resources", old: "Parameter tuning", now: "Adaptive" },
+  { part: "Resources", old: "Manual limits", now: "Adaptive" },
 ]
 
 // Gatsby 5 APIs that goatly implements with the same signatures
