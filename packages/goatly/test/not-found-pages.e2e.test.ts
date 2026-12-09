@@ -14,7 +14,7 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
-const SERVE_PORT = 9371
+const SERVE_PORT = 9374
 const DEVELOP_PORT = 9372
 
 const files: Record<string, string> = {
