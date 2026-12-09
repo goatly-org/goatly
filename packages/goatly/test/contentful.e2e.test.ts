@@ -21,7 +21,7 @@ import { CERT, startContentfulMock } from "./fixtures/contentful/mock-contentful
 const site = path.resolve(import.meta.dirname, "fixtures/contentful")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const run = promisify(execFile)
-const PORT = 9386
+const PORT = 9389
 
 const env = () => ({ ...process.env, CONTENTFUL_HOST: mock.host, NODE_EXTRA_CA_CERTS: CERT })
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
