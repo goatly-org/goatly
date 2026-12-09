@@ -109,6 +109,8 @@ describe("e2e: building the example blog with real Gatsby plugins", () => {
     expect(html).toMatch(/<link rel="modulepreload" href="\/assets\/[^"]+\.js"/)
     expect(html).toMatch(/<script type="module" src="\/assets\/app-[^"]+\.js"/)
     expect(html).toContain('window.pagePath="/"')
+    // (develop's version of the data: not in a build)
+    expect(html).not.toContain("___dataVersion")
   })
 
   it("writes chunk-map.json: the JS and CSS page components need beyond the client entry", () => {

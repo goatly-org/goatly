@@ -23,6 +23,7 @@ import {
 } from "../vite/plugin"
 import { clientEntry, ssrEntry } from "../vite/paths"
 import { inlineJson } from "../../runtime/inline-json"
+import { DATA_UPDATE_EVENT, DATA_VERSION_EVENT } from "../../runtime/data-update"
 import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
 import { slash, trailingSlashRedirect } from "../utils/paths"
@@ -228,15 +229,16 @@ const DEV_FOUND_EVENT = "goatly:dev-found"
  * document. The open page is loaded again once the URL has a page: Vite's client reloads it when
  * the site's page components change (a page file was added), as it reloads the site's pages, and
  * the page asks whether its URL has a document now (`DEV_NOT_FOUND_EVENT`: a page that
- * createPages created from data), when it starts and after every data update.
+ * createPages created from data), when it starts and after every data update. It has the data's
+ * version (`dataVersion`), as the pages have (see DATA_VERSION_EVENT).
  */
-function dev404Html(pathname: string, clientScript: string): string {
+function dev404Html(pathname: string, dataVersion: number, clientScript: string): string {
   const pages = [...store.getState().pages.keys()].sort()
   const list = pages
     .slice(0, 300)
     .map((p) => `<li><a href="${p}">${p}</a></li>`)
     .join("")
-  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul><script>window.___devNotFound=true</script><script type="module" src="${clientScript}"></script></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><title>404 – page not found</title><style>body{font-family:system-ui,sans-serif;max-width:48rem;margin:3rem auto;padding:0 1rem;line-height:1.5}code{background:#f2f2f2;padding:.1em .3em;border-radius:3px}</style></head><body><h1>404: page not found</h1><p>There's no page at <code>${pathname.replace(/</g, "&lt;")}</code> (development 404 page). Create a React component in <code>src/pages/404</code> to customize it.</p><p>${pages.length} pages exist:</p><ul>${list}</ul><script>window.___devNotFound=true;window.___dataVersion=${dataVersion}</script><script type="module" src="${clientScript}"></script></body></html>`
 }
 
 /**
@@ -399,6 +401,17 @@ export async function develop(options: DevelopOptions) {
     if (typeof pathname !== "string" || !pathname.startsWith("/")) return
     if (findPageForPath(pathname) ?? notFoundPage(pathname)) client.send(DEV_FOUND_EVENT, {})
   })
+  /**
+   * The version of the site's data, one more on each update (notifyClients): the documents have
+   * the version of the page data they inline (`window.___dataVersion`), and the browser loads the
+   * page's data again when an update or the answer to its question (DATA_VERSION_EVENT) has
+   * another one (see onDataUpdate). (Vite's client doesn't keep the events that arrive before the
+   * page listens.)
+   */
+  let dataVersion = 0
+  vite.environments.client.hot.on(DATA_VERSION_EVENT, (_data: unknown, client: any) =>
+    client.send(DATA_UPDATE_EVENT, { version: dataVersion }),
+  )
 
   const clientWarmed = new Set<string>()
   /** Where renderPage puts the head HTML, replaced with the page's CSS after the render. */
@@ -462,6 +475,8 @@ export async function develop(options: DevelopOptions) {
     page: Page,
     status = 200,
   ): Promise<{ status: number; html: string }> {
+    // (read before the page data: an update that ends meanwhile makes the page load it again)
+    const version = dataVersion
     const pageData = await getPageData(page)
     const clientScript = fsUrl(clientEntry)
     let html: string
@@ -479,6 +494,7 @@ export async function develop(options: DevelopOptions) {
           scripts: [clientScript],
           headHtml: DEV_CSS_MARKER,
           inlinePageData: true,
+          dataVersion: version,
           buildHash: "develop",
           generator: config.generatorMeta !== false && "goatly (develop)",
         })
@@ -503,9 +519,9 @@ export async function develop(options: DevelopOptions) {
           },
           error: e,
         })
-        html = shellHtml(page.path, pageData, clientScript)
+        html = shellHtml(page.path, pageData, version, clientScript)
       }
-    } else html = shellHtml(page.path, pageData, clientScript)
+    } else html = shellHtml(page.path, pageData, version, clientScript)
     return {
       status,
       html: await transformAroundMarkup(html, markup, (h) =>
@@ -514,9 +530,9 @@ export async function develop(options: DevelopOptions) {
     }
   }
 
-  function shellHtml(pagePath: string, pageData: unknown, clientScript: string) {
+  function shellHtml(pagePath: string, pageData: unknown, version: number, clientScript: string) {
     // client-side rendering only (SSR disabled or failed)
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};</script><script type="module" src="${clientScript}"></script></body></html>`
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};window.___dataVersion=${version};</script><script type="module" src="${clientScript}"></script></body></html>`
   }
 
   // ---- middlewares ---------------------------------------------------------------------------
@@ -664,7 +680,10 @@ export async function develop(options: DevelopOptions) {
         // tags, as for the pages)
         const html =
           (await notFoundHtml(url)) ??
-          (await vite.transformIndexHtml(htmlUrl(url), dev404Html(pathname, fsUrl(clientEntry))))
+          (await vite.transformIndexHtml(
+            htmlUrl(url),
+            dev404Html(pathname, dataVersion, fsUrl(clientEntry)),
+          ))
         return res.status(404).type("html").send(html)
       }
       const { html } = await renderHtml(url, page)
@@ -704,8 +723,8 @@ export async function develop(options: DevelopOptions) {
   const notifyClients = () => {
     vite.environments.client.hot.send({
       type: "custom",
-      event: "goatly:data-update",
-      data: {},
+      event: DATA_UPDATE_EVENT,
+      data: { version: ++dataVersion },
     })
     for (const listener of dataUpdateListeners) {
       try {
