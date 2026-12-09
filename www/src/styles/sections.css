@@ -154,6 +154,11 @@
     box-shadow: 6px 6px 0 var(--drop);
   }
 
+  /* a number of the build (sections/speed.tsx), under a ruled line like the head of a section */
+  .stat {
+    padding-top: 1.5rem;
+    border-top: 2px solid var(--line);
+  }
   .stat-number {
     font-family: var(--font-display);
     font-size: clamp(4rem, 11vw, 6.25rem);
@@ -433,46 +438,165 @@
 }
 
 /*
- * The build race (components/race.tsx). --fill is the share of the track a bar has reached;
- * without it (the markup) the bar is at --final, the finished race.
+ * The build race (components/race.tsx): a bar chart on an axis of seconds. --fill is the share of
+ * the track a bar has reached; without it (the markup) the bar is at --final, the finished race.
+ * --tick is the share of the track that 10 s take.
  */
+.race {
+  --label: 0rem; /* the column of the lanes' names (from md; above the bars before) */
+  --room: 5.25rem; /* right of the track, for the time of the slowest lane */
+  --bar: 1.5rem;
+  --goat: 3.5rem;
+  @variant md {
+    --label: 9.75rem;
+    --room: 6.5rem;
+    --bar: 2rem;
+    --goat: 4.5rem;
+  }
+}
+.race-lanes {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding-block: 1rem 1.75rem;
+}
+/* the start line, and a guide every 30 s */
+.race-lanes::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 var(--room) 0 var(--label);
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(var(--tick) * 300% - 1px),
+    color-mix(in oklab, var(--color-cream) 14%, transparent) calc(var(--tick) * 300% - 1px)
+      calc(var(--tick) * 300%)
+  );
+  box-shadow: inset 2px 0 0 var(--line);
+}
+.race-lanes li {
+  padding-right: var(--room);
+  @variant md {
+    display: grid;
+    grid-template-columns: var(--label) minmax(0, 1fr);
+    align-items: end;
+  }
+}
+.race-name {
+  @apply font-mono text-[0.8125rem] font-bold tracking-[0.08em] uppercase;
+  padding-left: 0.75rem;
+  @variant md {
+    padding-left: 0;
+    line-height: var(--bar);
+    white-space: nowrap;
+  }
+}
+[data-lane="gatsby"] .race-name {
+  color: color-mix(in oklab, currentColor 62%, transparent);
+}
 .race-track {
   display: flex;
   align-items: center;
-  /* room for the goat above the bar and for the time after it */
-  padding: 3rem 5rem 0.25rem 0;
+  /* room for the goat above the bar */
+  padding-top: calc(var(--goat) * 140 / 162);
 }
 [data-lane="gatsby"] .race-track {
-  padding-top: 1rem;
+  padding-top: 0.5rem;
+  @variant md {
+    padding-top: 0;
+  }
 }
+/* a strip of barrier tape, like the highlight of the hero: its leading end is striped */
 .race-bar {
   position: relative;
   flex: none;
+  box-sizing: border-box;
   width: calc(var(--fill, var(--final)) * 100%);
-  min-width: 2px;
-  height: 14px;
-  background: var(--color-hat);
+  min-width: 0.875rem;
+  height: var(--bar);
+  border-right: 0.875rem solid transparent;
+  background:
+    linear-gradient(var(--color-hat), var(--color-hat)) padding-box,
+    repeating-linear-gradient(
+        -45deg,
+        var(--color-charcoal) 0 0.28rem,
+        var(--color-hat) 0.28rem 0.56rem
+      )
+      border-box;
+  box-shadow: 4px 4px 0 #0b0d10;
 }
+/* Gatsby's bar: hatched, an outline */
 [data-lane="gatsby"] .race-bar {
-  background: color-mix(in oklab, var(--color-cream) 28%, transparent);
+  min-width: 4px;
+  border: 2px solid color-mix(in oklab, var(--color-cream) 42%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-cream) 26%, transparent) 0 2px,
+    transparent 2px 8px
+  );
+  box-shadow: none;
 }
+/* the goat stands on the leading end */
 .race-goat {
   position: absolute;
-  right: -0.4rem;
+  right: -1.25rem;
   bottom: calc(100% - 2px);
-  width: 3.25rem;
+  width: var(--goat);
   overflow: visible;
 }
-.race-time {
+/* the time and how much faster, after the bar (no width: they never push the bar) */
+.race-result {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
   width: 0;
-  margin-left: 0.85rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
+  margin-left: 1rem;
   white-space: nowrap;
 }
+.race-time {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 900;
+  font-stretch: 72%;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  @variant md {
+    font-size: 1.75rem;
+  }
+}
+[data-lane="gatsby"] .race-time {
+  color: color-mix(in oklab, currentColor 68%, transparent);
+}
 .race-badge {
-  @apply text-sm text-cream/70;
+  @apply font-mono text-xs font-bold tracking-[0.06em] uppercase;
+  padding: 0.25em 0.5em;
+  background: var(--color-hat);
+  color: var(--color-charcoal);
+}
+/* the axis: a tick every 10 s, a longer one and a number every 30 s */
+.race-axis {
+  position: relative;
+  height: 2.25rem;
+  margin: 0 var(--room) 0 var(--label);
+  border-top: 2px solid var(--line);
+  background:
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(var(--tick) * 300%)) 0
+      0 / 100% 0.625rem no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(var(--tick) * 100%)) 0
+      0 / 100% 0.3125rem no-repeat;
+  color: color-mix(in oklab, currentColor 68%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.race-axis span {
+  position: absolute;
+  top: 0.875rem;
+  left: calc(var(--at) * 100%);
+  translate: -50%;
+  white-space: nowrap;
 }
 [data-state="running"] .race-badge {
   opacity: 0;
@@ -594,22 +718,28 @@
   }
 }
 
-/* two bars under a number: Gatsby's value and goatly's share of it */
+/* two bars under a number, drawn like the bars of the race: Gatsby's value and goatly's share of it */
 .meter {
   display: grid;
-  gap: 4px;
-  max-width: 15rem;
+  gap: 5px;
+  max-width: 17rem;
   margin-top: 1.25rem;
 }
 .meter span {
-  height: 6px;
+  box-sizing: border-box;
+  height: 10px;
   transform-origin: 0 50%;
 }
 .meter-gatsby {
-  background: color-mix(in oklab, var(--color-cream) 28%, transparent);
+  border: 2px solid color-mix(in oklab, var(--color-cream) 42%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-cream) 26%, transparent) 0 2px,
+    transparent 2px 6px
+  );
 }
 .meter-goatly {
-  width: max(4px, var(--share) * 100%);
+  width: max(6px, var(--share) * 100%);
   background: var(--color-hat);
 }
 [data-reveal="pending"] .meter span {
