@@ -130,6 +130,8 @@ describe("e2e: gatsby-theme-i18n with @goatly/compat-gatsby-theme-i18n-react-i18
         const { page, errors } = await newPage(browser)
         await page.goto(`http://localhost:${DEVELOP_PORT}/de/about/`)
         await expect.poll(() => page.textContent("#text")).toBe("Wir bauen statische Seiten.")
+        // (the text above is already in the served HTML: wait for the client before the edit)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
         fs.writeFileSync(file, original.replace("Wir bauen", "Wir schreiben"))
         await expect.poll(() => page.textContent("#text")).toBe("Wir schreiben statische Seiten.")
         // a new file (of a namespace in i18nextOptions.ns) reloads the page with it
