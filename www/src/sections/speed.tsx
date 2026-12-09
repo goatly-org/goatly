@@ -16,7 +16,7 @@ function Meter({ share }: { share: number }) {
 
 export function SpeedSection() {
   return (
-    <section className="section band py-24 md:py-40">
+    <section className="band py-24 md:py-40">
       <div className={container}>
         <SectionHead
           index={2}
@@ -27,7 +27,7 @@ export function SpeedSection() {
             </>
           }
         />
-        <div data-reveal="" className="race-wrap rise mx-auto max-w-3xl">
+        <div data-reveal="" className="rise max-w-[52rem]">
           <Race />
         </div>
 

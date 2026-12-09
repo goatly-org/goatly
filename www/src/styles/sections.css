@@ -8,90 +8,197 @@
  */
 
 @layer components {
+  /* site signage: titles are condensed capitals */
+  .signage {
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-stretch: 68%;
+    text-transform: uppercase;
+  }
+
   /*
-   * A few highlighted words: charcoal on the yellow of the hat (9.2 : 1), in light and dark mode.
-   * The words never stand on yellow in the page's own text colour, which is cream in dark mode.
+   * A few highlighted words, as a strip of barrier tape: charcoal on the yellow of the hat
+   * (9.2 : 1), in light and dark mode. The stripes are the two ends of the strip. The words never
+   * stand on yellow in the page's own text colour, which is cream in dark mode.
    */
   .mark {
     display: inline-block;
-    padding-inline: 0.16em;
-    border-radius: 0.14em;
-    background: var(--color-hat);
+    padding: 0.05em 0.22em 0;
+    margin-inline: -0.08em 0.1em;
+    border-inline: 0.3em solid transparent;
+    background:
+      linear-gradient(var(--color-hat), var(--color-hat)) padding-box,
+      repeating-linear-gradient(
+          -45deg,
+          var(--color-charcoal) 0 0.09em,
+          var(--color-hat) 0.09em 0.2em
+        )
+        border-box;
+    box-shadow: 0.06em 0.06em 0 var(--drop);
     color: var(--color-charcoal);
-  }
-
-  /* what a section is about, above its title (components/section.tsx) */
-  .eyebrow {
-    @apply mb-5 text-sm font-bold tracking-[0.16em] text-slate uppercase dark:text-horn;
-  }
-  .band .eyebrow {
-    @apply text-horn;
-  }
-  .eyebrow-index {
-    display: none;
-  }
-  .section-lede {
-    color: color-mix(in oklab, currentColor 78%, transparent);
+    line-height: 0.98;
+    rotate: -2deg;
   }
 
   .button {
-    @apply inline-block rounded-full bg-hat px-6 py-3 font-bold text-charcoal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
-    box-shadow: inset 0 -3px 0 var(--color-hat-shade);
+    @apply inline-block bg-hat px-6 py-3 text-charcoal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
+    border: 2px solid var(--color-charcoal);
+    border-radius: var(--corner);
+    box-shadow: 4px 4px 0 var(--drop);
+    font-weight: 800;
+    font-stretch: 85%;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
     transition:
       translate 0.15s ease-out,
       box-shadow 0.15s ease-out;
     &:hover {
-      translate: 0 -2px;
-      box-shadow:
-        inset 0 -3px 0 var(--color-hat-shade),
-        0 6px 0 -2px color-mix(in oklab, var(--color-charcoal) 18%, transparent);
+      translate: -2px -2px;
+      box-shadow: 6px 6px 0 var(--drop);
     }
     &:active {
-      translate: 0 1px;
-      box-shadow: inset 0 -1px 0 var(--color-hat-shade);
+      translate: 2px 2px;
+      box-shadow: 2px 2px 0 var(--drop);
+    }
+    @variant dark {
+      --drop: var(--color-cream);
     }
   }
 
+  /* the header and the footer are ruled off; the line of the header lies inside its 4.25rem */
+  .site-header {
+    box-shadow: inset 0 -2px 0 var(--line);
+  }
+  .version {
+    border: 2px solid var(--line);
+    border-radius: 4px;
+  }
+  .site-footer {
+    @apply pt-6 pb-10 font-mono text-xs tracking-[0.04em] text-slate dark:text-horn;
+    border-top: 2px solid var(--line);
+  }
+
+  /* the head of a section (components/section.tsx): a ruled line, a numbered label, the title */
+  .section-head {
+    padding-top: 1rem;
+    border-top: 2px solid var(--line);
+  }
+  .section-title {
+    font-size: clamp(2.75rem, 10vw, 6.5rem);
+    line-height: 0.92;
+  }
+  .section-lede {
+    color: color-mix(in oklab, currentColor 78%, transparent);
+  }
+  /* a label in monospace, with a tick scale that runs out to the right */
+  .eyebrow {
+    @apply mb-10 flex items-center gap-3 font-mono text-[0.8125rem] font-bold tracking-[0.08em] uppercase;
+  }
+  .eyebrow::after {
+    content: "";
+    flex: 1;
+    height: 0.5rem;
+    margin-left: 0.5rem;
+    background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 0.5rem);
+    opacity: 0.5;
+  }
+  .eyebrow-index {
+    padding: 0.2em 0.5em;
+    background: var(--color-hat);
+    color: var(--color-charcoal);
+  }
+  /* a check mark in place of the number (the APIs that still work, sections/engine.tsx) */
+  .eyebrow-check {
+    width: 1.2em;
+    height: 1.5em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
   .footnote {
-    @apply mt-12 text-center text-sm text-slate dark:text-horn;
+    @apply mt-12 text-sm text-slate dark:text-horn;
   }
 
   /* the charcoal tile of the logo, as a surface */
   .panel {
-    @apply rounded-3xl bg-charcoal text-cream dark:bg-night dark:ring-1 dark:ring-edge;
-  }
-  .band {
     @apply bg-charcoal text-cream dark:bg-night;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+    box-shadow: 6px 6px 0 var(--color-hat);
+  }
+  /* a dark section, fenced off with barrier tape (dark in light mode too: its lines are light) */
+  .band {
+    @apply text-cream;
+    --line: color-mix(in oklab, var(--color-cream) 72%, var(--color-charcoal));
+    --band: var(--color-charcoal);
+    border-block: 0.875rem solid transparent;
+    background:
+      linear-gradient(var(--band), var(--band)) padding-box,
+      repeating-linear-gradient(
+          -45deg,
+          var(--color-hat) 0 0.75rem,
+          var(--color-charcoal) 0.75rem 1.5rem
+        )
+        border-box;
+    @variant dark {
+      --band: var(--color-night);
+    }
   }
   .card {
-    @apply rounded-3xl border border-ear bg-paper p-6 md:p-8 dark:border-edge dark:bg-shadow;
+    @apply bg-paper p-6 md:p-8 dark:bg-shadow;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+    box-shadow: 6px 6px 0 var(--drop);
   }
 
   .stat-number {
     font-family: var(--font-display);
-    font-size: clamp(3.25rem, 9vw, 5rem);
-    font-weight: 800;
+    font-size: clamp(4rem, 11vw, 6.25rem);
+    font-weight: 900;
+    font-stretch: 72%;
     line-height: 1;
-    letter-spacing: -0.03em;
   }
   .stat-label {
-    @apply mt-2 block font-bold text-slate dark:text-horn;
+    @apply mt-2 block font-mono text-[0.8125rem] font-bold tracking-[0.08em] text-slate uppercase dark:text-horn;
   }
   .stat-note {
     @apply mt-3 block text-sm;
     color: color-mix(in oklab, currentColor 72%, transparent);
   }
 
-  /* the end of the page (sections/cta.tsx) */
+  /* the end of the page (sections/cta.tsx): a yellow sign, charcoal on the yellow of the hat */
   .closing {
-    @apply mx-auto flex max-w-3xl flex-col items-center text-center;
+    @apply flex flex-col items-start bg-hat px-6 py-10 text-charcoal md:p-16;
+    border: 2px solid var(--color-charcoal);
+    border-radius: var(--corner);
+    box-shadow: 8px 8px 0 var(--drop);
+    @variant dark {
+      --drop: var(--color-cream);
+    }
   }
   .closing-title {
-    @apply font-display text-[clamp(2rem,5.5vw,3.5rem)] leading-none font-extrabold tracking-tight text-balance;
+    font-size: clamp(2.5rem, 8vw, 5.5rem);
+    line-height: 0.92;
   }
   .closing-text {
     @apply mt-5 mb-9 max-w-md text-lg text-pretty;
-    color: color-mix(in oklab, currentColor 78%, transparent);
+  }
+  .closing .button {
+    --drop: var(--color-hat-shade);
+    background: var(--color-charcoal);
+    color: var(--color-cream);
+  }
+  .closing a:not(.button) {
+    font-weight: 700;
+    &:hover {
+      text-decoration-color: var(--color-charcoal);
+    }
+    &:focus-visible {
+      outline-color: var(--color-charcoal);
+    }
   }
 }
 
@@ -114,8 +221,11 @@
  * the commands above it, --chars: its own).
  */
 .terminal {
-  @apply rounded-xl border border-ear bg-charcoal text-cream dark:border-edge dark:bg-night;
+  @apply bg-charcoal text-cream dark:bg-night;
   --key: 42ms;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  box-shadow: 6px 6px 0 var(--color-hat);
 }
 .terminal-typed {
   display: inline-block;
@@ -173,7 +283,7 @@
   }
 }
 .terminal-tab {
-  @apply rounded-md px-2 py-0.5 font-sans text-xs font-bold text-horn hover:text-cream focus-visible:outline-2 focus-visible:outline-hat;
+  @apply rounded-[3px] px-2 py-0.5 font-sans text-xs font-bold text-horn hover:text-cream focus-visible:outline-2 focus-visible:outline-hat;
 }
 .terminal-tab[aria-selected="true"] {
   background: color-mix(in oklab, var(--color-cream) 14%, transparent);
@@ -340,8 +450,7 @@
   flex: none;
   width: calc(var(--fill, var(--final)) * 100%);
   min-width: 2px;
-  height: 10px;
-  border-radius: 0 4px 4px 0;
+  height: 14px;
   background: var(--color-hat);
 }
 [data-lane="gatsby"] .race-bar {
@@ -350,7 +459,7 @@
 .race-goat {
   position: absolute;
   right: -0.4rem;
-  bottom: calc(100% - 1.5px);
+  bottom: calc(100% - 2px);
   width: 3.25rem;
   overflow: visible;
 }
@@ -494,7 +603,6 @@
 }
 .meter span {
   height: 6px;
-  border-radius: 0 3px 3px 0;
   transform-origin: 0 50%;
 }
 .meter-gatsby {
@@ -528,22 +636,30 @@
   }
 }
 .flip-face {
-  @apply absolute inset-0 flex flex-col rounded-3xl p-5 md:p-7;
+  @apply absolute inset-0 flex flex-col p-5 md:p-7;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  box-shadow: 5px 5px 0 var(--drop);
   backface-visibility: hidden;
 }
 .flip-old {
-  @apply border border-ear bg-paper text-slate dark:border-edge dark:bg-shadow dark:text-horn;
+  @apply bg-paper text-slate dark:bg-shadow dark:text-horn;
 }
 .flip-new {
-  @apply bg-charcoal text-cream dark:bg-night dark:ring-1 dark:ring-edge;
+  @apply bg-charcoal text-cream dark:bg-night;
+  box-shadow: 5px 5px 0 var(--drop-dark);
   transform: rotateX(180deg);
 }
 .flip-part {
-  @apply text-xs font-bold tracking-[0.16em] uppercase;
+  @apply font-mono text-xs font-bold tracking-[0.16em] uppercase;
   color: color-mix(in oklab, currentColor 72%, transparent);
 }
 .flip-value {
-  @apply mt-auto font-display text-xl leading-tight font-extrabold tracking-tight md:text-3xl;
+  @apply mt-auto font-display text-xl md:text-[1.75rem];
+  font-weight: 900;
+  font-stretch: 75%;
+  line-height: 1.05;
+  text-transform: uppercase;
 }
 .flip-new .flip-value {
   color: var(--color-hat);
@@ -559,11 +675,13 @@
   transition: transform 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) calc(0.3s + var(--i) * 130ms);
 }
 
-/* the APIs that still work, passing by in two rows */
+/* the APIs that still work, passing by in two rows: a tag each, with the line and a hard shadow */
 .marquee {
   display: flex;
   gap: 0.75rem;
   overflow: hidden;
+  /* room for the shadows of the tags */
+  padding-bottom: 4px;
   mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
 }
 .marquee-items {
@@ -574,7 +692,10 @@
   justify-content: space-around;
 }
 .marquee-item {
-  @apply inline-flex items-center gap-2 rounded-full border border-ear bg-paper px-4 py-2 font-mono text-sm whitespace-nowrap dark:border-edge dark:bg-shadow;
+  @apply inline-flex items-center gap-2 bg-paper px-4 py-2 font-mono text-sm whitespace-nowrap dark:bg-shadow;
+  border: 2px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 var(--drop);
 }
 .marquee-item svg {
   fill: none;
@@ -684,8 +805,11 @@
 .trail-label {
   position: absolute;
   translate: -50% -100%;
-  font-size: clamp(0.75rem, 2.2vw, 1.125rem);
+  font-family: var(--font-mono);
+  font-size: clamp(0.6875rem, 1.8vw, 0.9375rem);
   font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 [data-reveal="pending"] .path-draw {

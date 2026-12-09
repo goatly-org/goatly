@@ -5,6 +5,7 @@ export const container = "mx-auto max-w-5xl px-6"
 /** the place of an element in a staggered entrance (`.rise`, global.css) */
 export const nth = (i: number) => ({ "--i": i }) as CSSProperties
 
+/** the head of a section: a ruled line, a numbered label and the title (styles/sections.css) */
 export function SectionHead({
   index,
   eyebrow,
@@ -19,19 +20,16 @@ export function SectionHead({
   children?: ReactNode
 }) {
   return (
-    <header data-reveal="" className="section-head mx-auto mb-14 max-w-3xl text-center md:mb-20">
+    <header data-reveal="" className="section-head mb-14 md:mb-20">
       <p className="eyebrow rise">
         <span className="eyebrow-index">{String(index).padStart(2, "0")}</span>
         {eyebrow}
       </p>
-      <h2
-        className="section-title rise font-display text-[clamp(2.25rem,7vw,4.5rem)] leading-none font-extrabold tracking-tight text-balance"
-        style={nth(1)}
-      >
+      <h2 className="signage section-title rise text-balance" style={nth(1)}>
         {title}
       </h2>
       {children && (
-        <p className="section-lede rise mx-auto mt-6 max-w-xl text-lg text-pretty" style={nth(2)}>
+        <p className="section-lede rise mt-6 max-w-xl text-lg text-pretty" style={nth(2)}>
           {children}
         </p>
       )}
@@ -39,7 +37,7 @@ export function SectionHead({
   )
 }
 
-/** the yellow highlight of the hero headline */
+/** the highlighted words of the hero headline: a strip of barrier tape */
 export function Mark({ children }: { children: ReactNode }) {
   return <span className="mark">{children}</span>
 }

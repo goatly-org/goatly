@@ -31,22 +31,6 @@ export default function IndexPage() {
         {/* the goat and the headline stay pinned while the goat climbs into the header (global.css) */}
         <section className="hero" data-climb-hero>
           <div className="hero-stage sticky flex flex-col items-center text-center">
-            {/* design C: a mountain range along the foot of the hero (styles/designs/c.css) */}
-            <svg
-              viewBox="0 0 1440 220"
-              preserveAspectRatio="xMidYMax slice"
-              className="hero-ridge"
-              aria-hidden="true"
-            >
-              <path
-                className="ridge-far"
-                d="M0 220 V128 L96 78 L176 120 L300 44 L420 132 L520 96 L610 150 L720 118 L820 160 L940 92 L1040 148 L1150 58 L1270 140 L1360 96 L1440 132 V220 Z"
-              />
-              <path
-                className="ridge-near"
-                d="M0 220 V176 L110 122 L200 178 L290 150 L400 200 L560 184 L720 206 L880 186 L1010 204 L1120 160 L1210 196 L1330 126 L1440 178 V220 Z"
-              />
-            </svg>
             <div className="hero-spacer-top" />
             <div className="hero-body">
               <svg
@@ -59,7 +43,7 @@ export default function IndexPage() {
               </svg>
               <div className="hero-copy">
                 {/* always two lines: the height of the hero is calculated from it (global.css) */}
-                <h1 className="hero-headline font-display font-extrabold tracking-tight">
+                <h1 className="signage hero-headline">
                   <span className="block whitespace-nowrap">Your Gatsby site has</span>
                   <span className="block whitespace-nowrap">
                     <Mark>more years</Mark> in it.
@@ -69,8 +53,6 @@ export default function IndexPage() {
                   Run your existing Gatsby site on Vite, oxc and React&nbsp;19, and move to another
                   framework when you are ready.
                 </p>
-                {/* design C: the links are part of the hero */}
-                <Actions className="hero-actions" />
               </div>
             </div>
             <div className="hero-spacer-bottom" />
@@ -80,9 +62,9 @@ export default function IndexPage() {
           </div>
         </section>
 
-        <section className="hero-after mx-auto flex max-w-2xl flex-col items-center pt-8 pb-12 text-center md:pb-16">
+        <section className="mx-auto flex max-w-2xl flex-col items-center pt-8 pb-12 text-center md:pb-16">
           <Terminal sessions={sessions} className="reveal mb-10 w-full max-w-md" />
-          <Actions className="reveal" />
+          <Actions className="reveal justify-center" />
         </section>
       </div>
 

@@ -1,6 +1,5 @@
 import { useEffect, type ReactNode } from "react"
 import { Link, graphql, useStaticQuery, withPrefix } from "goatly"
-import { DesignPicker } from "./design-picker"
 import { useReveal } from "./in-view"
 import { Wordmark } from "./wordmark"
 
@@ -136,7 +135,7 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
             <a
               href={NPM}
               aria-label={`goatly ${version} on npm`}
-              className="version rounded-full border border-ear px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat dark:border-edge dark:hover:border-hat"
+              className="version px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat"
             >
               v{version}
             </a>
@@ -158,8 +157,8 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
 
       <div className="pt-17">
         {children}
-        <footer className="site-footer mx-auto max-w-5xl px-6">
-          <p className="border-t border-ear pt-6 pb-10 text-center text-sm text-slate dark:border-edge dark:text-horn">
+        <footer className="mx-auto max-w-5xl px-6">
+          <p className="site-footer">
             Static sites only (SSG). Built with goatly, TanStack Redact and Tailwind CSS.
             <br />
             <a href={GITHUB} className={link}>
@@ -169,7 +168,6 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
           </p>
         </footer>
       </div>
-      <DesignPicker />
     </>
   )
 }
