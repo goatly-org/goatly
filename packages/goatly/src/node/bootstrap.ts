@@ -8,7 +8,6 @@ import { apiRunnerNode, waitForCascade } from "./api-runner"
 import {
   closeCaches,
   commitCacheRun,
-  getCache,
   mergeCacheRuns,
   openPluginCache,
   quietPluginCacheOpenFailure,
@@ -26,7 +25,7 @@ import { reportNotFoundPages } from "./not-found-pages"
 import { loadPlugins } from "./plugins/load-plugins"
 import { extractAndCompileQueries, type CompiledQueries } from "./query/compile"
 import { graphqlForApis } from "./query/graphql-runner"
-import { emitter, getChangedNodeTypes, store } from "./redux"
+import { getChangedNodeTypes, store } from "./redux"
 import { reporter } from "./reporter"
 import {
   buildSchema,
@@ -93,7 +92,7 @@ export const BOOTSTRAP_PHASES = [
   "postBootstrap",
 ] as const
 
-export type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
+type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
 const GOATLY_VERSION = "0.3.1"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
@@ -838,5 +837,3 @@ function writeInferenceState(cacheDir: string) {
   const valid = new Map([...metadata].filter(([type]) => !changed.has(type)))
   writeFileIfChanged(file, v8.serialize({ version: INFERENCE_STATE_VERSION, metadata: valid }))
 }
-
-export { emitter, getCache }

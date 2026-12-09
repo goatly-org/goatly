@@ -357,7 +357,7 @@ export function readNode(store: InspectableStore, id: string): Node | undefined 
  * value's `contentDigest` and, while it is pending (it can change without a new record), the
  * store's version
  */
-export function revisionOf(
+function revisionOf(
   store: DataStore,
   inspection: LogFileInspection | undefined,
   id: string,
@@ -379,7 +379,7 @@ function ownString(object: unknown, key: string): string | null {
   return typeof value === "string" ? value : null
 }
 
-export function own(object: unknown, key: string): unknown {
+function own(object: unknown, key: string): unknown {
   if (typeof object !== "object" || object === null) return undefined
   const descriptor = Object.getOwnPropertyDescriptor(object, key)
   return descriptor && "value" in descriptor ? descriptor.value : undefined

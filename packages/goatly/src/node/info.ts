@@ -14,7 +14,7 @@ import { resolveApiFile } from "./loader/import-module"
 import { GATSBY_ENV_ALIASES } from "./utils/env"
 import { availableMemoryMb, totalMemoryMb, userHeapLimit } from "./utils/memory"
 
-export interface PackageInfo {
+interface PackageInfo {
   name: string
   /** the range in the site's package.json, if it lists the package */
   wanted?: string
@@ -84,7 +84,7 @@ export interface CoreUtilsInfo {
 
 const MB = 1048576
 /** a cap on directory walks, so `info` stays fast on .cache/public of very large sites */
-export const MAX_WALK_ENTRIES = 250_000
+const MAX_WALK_ENTRIES = 250_000
 const API_FILES = ["gatsby-config", "gatsby-node", "gatsby-browser", "gatsby-ssr"]
 /** packages always reported, listed in the site's package.json or not */
 const CORE_PACKAGES = ["gatsby", "goatly", "react", "react-dom", "vite", "typescript"]

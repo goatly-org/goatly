@@ -15,7 +15,7 @@ import {
 export const PROD_404_PLUGIN = "prod-404-500"
 
 /** the page prod-404-500 builds for a section: `/de` → `/de/404.html` (static hosts look for it) */
-export const notFoundHtmlPath = (prefix: string) => `${prefix}/404.html`
+const notFoundHtmlPath = (prefix: string) => `${prefix}/404.html`
 
 const toggleSlash = (p: string) => (p.endsWith("/") ? p.slice(0, -1) : `${p}/`)
 
@@ -100,7 +100,7 @@ export interface ResolvedNotFoundPage extends NotFoundEntry {
   file: string
 }
 
-export function prod404PluginId(state = store.getState()): string | undefined {
+function prod404PluginId(state = store.getState()): string | undefined {
   return state.flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
 }
 
