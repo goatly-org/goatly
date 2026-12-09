@@ -75,7 +75,7 @@ export function copyStub(dir: string) {
 }
 
 /** whether Bun is installed (its cases run only then) */
-export const bunInstalled = spawnSync("bun", ["--version"]).status === 0
+const bunInstalled = spawnSync("bun", ["--version"]).status === 0
 
 /** the runtimes to run the spawned cases on */
 export const runtimes: Array<"node" | "bun"> = bunInstalled ? ["node", "bun"] : ["node"]

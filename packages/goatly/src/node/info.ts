@@ -61,7 +61,7 @@ export interface EnvironmentInfo {
   env: Record<string, string>
 }
 
-export interface CoreUtilsInfo {
+interface CoreUtilsInfo {
   storage: "sqlite" | "lmdb" | "invalid"
   /** the value of GOATLY_CORE_UTILS_STORAGE, when it is set */
   value?: string

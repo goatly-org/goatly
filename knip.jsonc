@@ -56,6 +56,8 @@
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    // no build: index.cjs is the entry (package.json "exports"), its test is found through Vitest
+    "packages/goatly-no-lmdb": {},
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
       "gatsby": true,

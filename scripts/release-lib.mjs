@@ -72,7 +72,9 @@ export const hasInstallInstructions = (file) =>
 
 // Markdown `text` with the install instructions naming the new versions of `changes`
 // ([{ name, to }]): "gatsby": "npm:goatly@^1.2.3", "goatly's version (1.2.3)",
-// "@goatly/redact": "^1.2.3". Prereleases leave them as they are: they name the latest release.
+// "@goatly/redact": "^1.2.3", and a package of the scope under another name, as in an override
+// ("lmdb": "npm:@goatly/no-lmdb@^1.2.3"). Prereleases leave them as they are: they name the latest
+// release.
 export function withInstallVersions(text, changes) {
   const v = String.raw`\d+\.\d+\.\d+`
   for (const { name, to } of changes) {
@@ -82,8 +84,10 @@ export function withInstallVersions(text, changes) {
         .replace(new RegExp(String.raw`(npm:goatly@\^)${v}\b`, "g"), `$1${to}`)
         .replace(new RegExp(String.raw`(goatly's version \()${v}(\))`, "g"), `$1${to}$2`)
     } else if (name.startsWith("@goatly/")) {
-      const quoted = name.replace("/", "\\/")
-      text = text.replace(new RegExp(String.raw`("${quoted}": "\^)${v}(")`, "g"), `$1${to}$2`)
+      const quoted = name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+      text = text
+        .replace(new RegExp(String.raw`("${quoted}": "\^)${v}(")`, "g"), `$1${to}$2`)
+        .replace(new RegExp(String.raw`(npm:${quoted}@\^)${v}\b`, "g"), `$1${to}`)
     }
   }
   return text

@@ -1,11 +1,9 @@
 # @goatly/no-lmdb
 
-Not published to npm yet: it is published once a maintainer sets it up (see
-[Setting up a new package](../../CONTRIBUTING.md#setting-up-a-new-package)), and its first release
-is 0.1.0, the version the setup below asks for. Once `"private"` is removed from its package.json,
-that first release is the Version workflow with bump `minor` and only `@goatly/no-lmdb`
-(`node scripts/version.mjs minor --only @goatly/no-lmdb`): a `patch` bump, the default, takes it
-from 0.0.0 to 0.0.1, which `^0.1.0` doesn't match (nor does an exact version such as goatly's).
+Not on npm yet: it is published once a maintainer sets it up (see
+[Setting up a new package](../../CONTRIBUTING.md#setting-up-a-new-package)). It is then released
+together with goatly, at goatly's version, and the release pull request writes that version into the
+setup snippets below.
 
 A stand-in for the `lmdb` package that `gatsby-core-utils` (used by most Gatsby plugins) installs,
 for [goatly](../goatly) sites. A site's
@@ -27,23 +25,23 @@ lmdb) keep it.
 
 | Package manager (verified versions)           | Where                                         | Entry                                                           |
 | --------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------- |
-| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)       | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.1.0" }` |
-| pnpm 10 (10.28.0), 11 (11.29.0), 12 (12.26.0) | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
-| pnpm 9 (9.15.9)                               | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
-| Yarn 1 (1.22.22)                              | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.0"`     |
-| Yarn 4 (4.9.2, 4.19.0)                        | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.1.0"`        |
+| npm 10.9.9, 11.21.3; Bun 1.4.0+ (1.4.4)       | package.json `overrides`                      | `"gatsby-core-utils": { "lmdb": "npm:@goatly/no-lmdb@^0.3.1" }` |
+| pnpm 10 (10.28.0), 11 (11.29.0), 12 (12.26.0) | pnpm-workspace.yaml `overrides`               | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.3.1"`        |
+| pnpm 9 (9.15.9)                               | package.json `"pnpm": { "overrides": { … } }` | `"gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.3.1"`        |
+| Yarn 1 (1.22.22)                              | package.json `resolutions`                    | `"**/gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.3.1"`     |
+| Yarn 4 (4.9.2, 4.19.0)                        | package.json `resolutions`                    | `"gatsby-core-utils/lmdb": "npm:@goatly/no-lmdb@^0.3.1"`        |
 
 npm, next to goatly's `"gatsby": "$gatsby"` override:
 
 ```sh
-npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.1.0'
+npm pkg set 'overrides.gatsby=$gatsby' 'overrides.gatsby-core-utils.lmdb=npm:@goatly/no-lmdb@^0.3.1'
 ```
 
 pnpm 10 and later (pnpm-workspace.yaml):
 
 ```yaml
 overrides:
-  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.1.0"
+  "gatsby-core-utils>lmdb": "npm:@goatly/no-lmdb@^0.3.1"
 allowBuilds:
   lmdb: false # installed only without the override
   msgpackr-extract: false
@@ -68,7 +66,7 @@ lockfile was updated with the new entry. A private registry or mirror must serve
 ## Check it
 
 `npx gatsby info` (goatly releases after 0.3.1) lists, under `gatsby-core-utils storage`, the lmdb
-each copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb 0.1.0` once the override applies,
+each copy of gatsby-core-utils gets: `lmdb is @goatly/no-lmdb <version>` once the override applies,
 `lmdb is lmdb 2.5.3` when it does not (a wrong place for the entry, Bun before 1.4, npm keeping the
 lockfile's lmdb).
 
