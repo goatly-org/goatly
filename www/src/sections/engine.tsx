@@ -4,10 +4,11 @@ import { container, SectionHead } from "../components/section"
 const SWAPS = [
   { part: "Bundler", old: "webpack", now: "Vite 8 + Rolldown" },
   { part: "Transforms", old: "Babel", now: "oxc" },
-  { part: "React", old: "18", now: "18 or 19" },
   { part: "Config", old: "CommonJS", now: "TypeScript + ESM" },
   { part: "Runtime", old: "Node.js", now: "Node.js or Bun" },
   { part: "Cache", old: "LMDB", now: "Built-in SQLite" },
+  // docs/architecture-memory.md: the heap limit and the query workers follow the machine's memory
+  { part: "Memory", old: "--max-old-space-size", now: "Self-tuning" },
 ]
 
 // Gatsby 5 APIs that goatly implements with the same signatures

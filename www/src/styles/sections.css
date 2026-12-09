@@ -655,11 +655,16 @@
   color: color-mix(in oklab, currentColor 72%, transparent);
 }
 .flip-value {
-  @apply mt-auto font-display text-xl md:text-[1.75rem];
+  @apply mt-auto font-display;
+  /* (a step smaller on the narrowest phones, where "TypeScript" would reach past the card) */
+  font-size: clamp(1.0625rem, 5.6vw, 1.25rem);
   font-weight: 900;
   font-stretch: 75%;
   line-height: 1.05;
   text-transform: uppercase;
+  @variant md {
+    font-size: 1.75rem;
+  }
 }
 .flip-new .flip-value {
   color: var(--color-hat);
