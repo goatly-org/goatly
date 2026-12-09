@@ -163,6 +163,7 @@ describe("gatsby-core-utils' get-lmdb", () => {
           execFileSync(runtime === "node" ? process.execPath : "bun", [script, root, ...args], {
             cwd: blog,
             encoding: "utf8",
+            stdio: "pipe",
             // as in a site: without pnpm's NODE_PATH (node_modules/.pnpm/node_modules)
             env: { ...process.env, NODE_PATH: undefined },
           }),

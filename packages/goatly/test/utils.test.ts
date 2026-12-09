@@ -296,6 +296,7 @@ describe("Gatsby compatible utilities", () => {
       // forever; node strips the source's types)
       const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
         encoding: "utf8",
+        stdio: "pipe",
         timeout: 30_000,
       })
       fs.writeFileSync(path.join(dir, "file"), "fifo")
@@ -1380,7 +1381,7 @@ describe("configureBuildHeap", () => {
     const out = execFileSync(
       process.execPath,
       ["--max-old-space-size=4000", "--input-type=module", "-e", script],
-      { encoding: "utf8" },
+      { encoding: "utf8", stdio: "pipe" },
     )
     expect(Number(out.trim())).toBeLessThan(1000)
   })

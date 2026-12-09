@@ -74,7 +74,10 @@ describe("parser (oxc, from the rolldown that Vite runs)", () => {
     `
     // (the built package – run `pnpm build` first)
     const urls: string[] = JSON.parse(
-      execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" }),
+      execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+        stdio: "pipe",
+      }),
     )
     const viteRolldownUtils = createRequire(require.resolve("vite/package.json")).resolve(
       "rolldown/utils",

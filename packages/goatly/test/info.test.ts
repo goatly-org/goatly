@@ -152,6 +152,7 @@ describe.runIf(bunInstalled)("info with Bun (the built package: run `pnpm build`
     return execFileSync("bun", ["--bun", bin, "info"], {
       cwd: tempSite({}),
       encoding: "utf8",
+      stdio: "pipe",
       env: { ...clean, ...env },
     })
   }

@@ -124,6 +124,8 @@ describe("e2e: kitchen sink incremental builds", () => {
     execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
       encoding: "utf8",
+      // (stderr too: the failing builds' errors are in the error thrown, not in the test output)
+      stdio: "pipe",
       env: { ...process.env, GOATLY_SILENT: "", CI: "1", ...env },
     })
   // (the line a step printed when it ended – not its progress lines on slow machines)
@@ -674,6 +676,7 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
     return execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: site,
       encoding: "utf8",
+      stdio: "pipe",
       env: { ...process.env, GOATLY_SILENT: "", CI: "1", ...env },
     })
   }

@@ -380,6 +380,7 @@ await import(${JSON.stringify(pathToFileURL(path.join(dir, "main.mjs")).href)})
 `
       const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
         encoding: "utf8",
+        stdio: "pipe",
       })
       expect(out.trim()).toBe("transformed transformed transformed")
     } finally {

@@ -127,6 +127,7 @@ console.log(JSON.stringify({
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
       cwd: fixture,
       encoding: "utf8",
+      stdio: "pipe",
     })
     const result = JSON.parse(out.trim().split("\n").at(-1)!)
     expect(result.react).toBe(redactFiles(fixture).get("react"))
