@@ -129,13 +129,13 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
   const { version } = site.siteMetadata
   return (
     <>
-      <header className="fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">
+      <header className="site-header fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">
         <nav className="mx-auto grid max-w-5xl grid-cols-[1fr_auto_1fr] items-center gap-6 px-6 py-4">
           <div className="flex items-center gap-6">
             <a
               href={NPM}
               aria-label={`goatly ${version} on npm`}
-              className="rounded-full border border-ear px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat dark:border-edge dark:hover:border-hat"
+              className="version px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat"
             >
               v{version}
             </a>
@@ -158,7 +158,7 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
       <div className="pt-17">
         {children}
         <footer className="mx-auto max-w-5xl px-6">
-          <p className="border-t border-ear pt-6 pb-10 text-center text-sm text-slate dark:border-edge dark:text-horn">
+          <p className="site-footer">
             Static sites only (SSG). Built with goatly, TanStack Redact and Tailwind CSS.
             <br />
             <a href={GITHUB} className={link}>
