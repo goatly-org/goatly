@@ -1,8 +1,9 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { execFile } from "./exec"
 import { removeSite } from "./e2e-helpers"
 
 /**
@@ -223,7 +224,9 @@ function expectAllPages(dir: string) {
 }
 /** the next build trusts every page: the recovered build saved complete incremental state */
 function expectNothingToDoNext(dir: string, env: Record<string, string>) {
-  const next = build(dir, env, { clean: false })
+  // (without slow bundles: with no query to run, workers have nothing to buffer while they wait)
+  const { HOG_SLOW_BUNDLE_MS: _, ...nextEnv } = env
+  const next = build(dir, nextEnv, { clean: false })
   expect(next.code, next.out).toBe(0)
   expect(next.out).toMatch(/run page queries - [\d.]+s - 0\/0/)
   expect(next.out).toMatch(new RegExp(`build static HTML for pages .* ${PAGES} unchanged`))
@@ -245,7 +248,7 @@ const SMALL = { GOATLY_WORKER_HEAP_MB: "256" }
 
 /** heap limit (MB) Node gives a worker thread without resourceLimits on this machine */
 const nodeDefaultWorkerLimit = Number(
-  execFileSync(
+  execFile(
     process.execPath,
     [
       "-e",
@@ -253,7 +256,7 @@ const nodeDefaultWorkerLimit = Number(
        new Worker("require('node:worker_threads').parentPort.postMessage(require('node:v8').getHeapStatistics().heap_size_limit)", { eval: true })
          .once("message", (m) => { console.log(Math.round(m / 1048576)); process.exit(0) })`,
     ],
-    { encoding: "utf8", env: cleanEnv() },
+    { env: cleanEnv() },
   ).trim(),
 )
 
@@ -265,9 +268,7 @@ function workerLimitFor(oldMb: number) {
   const script = `const { Worker } = require("node:worker_threads")
     new Worker("require('node:worker_threads').parentPort.postMessage(require('node:v8').getHeapStatistics().heap_size_limit)", { eval: true, resourceLimits: { maxOldGenerationSizeMb: ${oldMb} } })
       .once("message", (m) => { console.log(Math.round(m / 1048576)); process.exit(0) })`
-  return Number(
-    execFileSync(process.execPath, ["-e", script], { encoding: "utf8", env: cleanEnv() }).trim(),
-  )
+  return Number(execFile(process.execPath, ["-e", script], { env: cleanEnv() }).trim())
 }
 
 describe("worker heap limits", () => {

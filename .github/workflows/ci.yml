@@ -101,6 +101,20 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Vitest starts the test files that took longest in the last run first, by their durations
+      # in node_modules/.vite/vitest. Without them it starts the largest files first, and a slow
+      # file that is not among the largest (worker-oom.e2e takes as long as all the other files on
+      # the other 3 workers) starts late, and the run waits for it. Restored from the last
+      # successful run of this Node version (after the install, which creates node_modules),
+      # saved with what this run measured. Only the order of the test files depends on it.
+      - name: Cache the durations of the test files
+        uses: actions/cache@v5
+        with:
+          path: node_modules/.vite/vitest
+          key: vitest-results-${{ runner.os }}-${{ matrix.node }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            vitest-results-${{ runner.os }}-${{ matrix.node }}-
+            vitest-results-${{ runner.os }}-
       # browser tests (scripts, client navigation) are skipped when Playwright is not installed.
       # The browser download is cached per Playwright version (it can take minutes when the
       # download host is slow); the system packages it needs still come from apt every time.
