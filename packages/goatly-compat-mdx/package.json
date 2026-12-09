@@ -1,6 +1,6 @@
 {
   "name": "@goatly/compat-mdx",
-  "version": "0.1.1",
+  "version": "0.3.1",
   "description": "gatsby-plugin-mdx 5 for goatly: the same Mdx nodes, schema and options, with .mdx files and the ?__contentFilePath= templates compiled by Vite instead of webpack loaders",
   "keywords": [
     "gatsby",
