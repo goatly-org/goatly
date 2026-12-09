@@ -7,7 +7,10 @@ export function CtaSection() {
     <section className={`${container} pb-28 md:pb-40`}>
       <div data-reveal="" className="closing">
         <h2 className="signage closing-title rise text-balance">Try it on your site.</h2>
-        <Actions className="rise" style={nth(1)} />
+        <p className="closing-text rise" style={nth(1)}>
+          If your site uses something goatly does not support, the build tells you what to change.
+        </p>
+        <Actions className="rise" style={nth(2)} />
       </div>
     </section>
   )
