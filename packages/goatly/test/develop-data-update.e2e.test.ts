@@ -98,10 +98,19 @@ describe("e2e: develop data updates", () => {
 
   it.skipIf(!chromium)("doesn't load the data again when it hasn't changed", async () => {
     const { page, errors, pageDataRequests } = await open()
+    // the answer to the page's question (no update is announced meanwhile)
+    const answered = new Promise<void>((resolve) => {
+      page.on("websocket", (socket: any) =>
+        socket.on("framereceived", (frame: any) => {
+          if (String(frame.payload).includes("goatly:data-update")) resolve()
+        }),
+      )
+    })
     await page.goto(url("/"))
     await page.waitForFunction(() => (window as any).__rendered === true)
-    // (time for the page's question and the answer)
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await answered
+    // (one more round trip: a refresh would have requested the page data by then)
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(pageDataRequests).toEqual([])
     expect(await page.textContent("h1")).toBe("one")
     // an update while it is open: the page shows it
@@ -112,6 +121,8 @@ describe("e2e: develop data updates", () => {
   })
 
   it.skipIf(!chromium)("shows data that changed while the page loaded", async () => {
+    // (the data the page is served with)
+    await setTitle("two")
     // the client entry is held back until the update has been announced: the page hydrates from
     // the data inlined in its document, which is older
     const { page, errors } = await open()

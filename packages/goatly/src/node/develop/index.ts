@@ -332,8 +332,8 @@ export async function develop(options: DevelopOptions) {
   /**
    * The version of the site's data, one more on each update (notifyClients): the documents have
    * the version of the page data they inline (`window.___dataVersion`), and the browser loads the
-   * page's data again when an update or the answer to its question (DATA_VERSION_EVENT) has a
-   * newer one. (Vite's client doesn't keep the events that arrive before the page listens.)
+   * page's data again when an update or the answer to its question (DATA_VERSION_EVENT) has
+   * another one (see onDataUpdate). (Vite's client doesn't keep the events that arrive before the page listens.)
    */
   let dataVersion = 0
   vite.environments.client.hot.on(DATA_VERSION_EVENT, (_data: unknown, client: any) =>

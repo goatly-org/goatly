@@ -41,17 +41,25 @@ describe("develop data updates in the browser", () => {
     expect(updates).toBe(2)
   })
 
-  it("ignores versions that are not newer than the data the page has", () => {
+  it("ignores the version of the data the page has", () => {
     const hot = fakeHot()
     let updates = 0
     onDataUpdate(hot, 3, () => updates++)
     hot.emit(DATA_UPDATE_EVENT, { version: 3 })
-    hot.emit(DATA_UPDATE_EVENT, { version: 2 })
     expect(updates).toBe(0)
-    // (newer ones after an older one, out of order)
-    hot.emit(DATA_UPDATE_EVENT, { version: 6 })
-    hot.emit(DATA_UPDATE_EVENT, { version: 5 })
+  })
+
+  it("updates for an older version (the dev server restarted)", () => {
+    const hot = fakeHot()
+    let updates = 0
+    // a document from the previous server: the new one answers with its own version
+    onDataUpdate(hot, 12, () => updates++)
+    hot.emit(DATA_UPDATE_EVENT, { version: 0 })
     expect(updates).toBe(1)
+    hot.emit(DATA_UPDATE_EVENT, { version: 0 })
+    expect(updates).toBe(1)
+    hot.emit(DATA_UPDATE_EVENT, { version: 1 })
+    expect(updates).toBe(2)
   })
 
   it("always updates for an update without a version", () => {

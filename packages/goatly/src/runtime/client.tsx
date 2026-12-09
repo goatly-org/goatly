@@ -520,7 +520,8 @@ export async function startClient() {
       loader.invalidate()
       const loc = currentState!.location
       const fresh = await loader.loadPage(loc.pathname + loc.search)
-      if (fresh) {
+      // (not after a navigation meanwhile: it loaded the new data of its own page)
+      if (fresh && currentState?.location === loc) {
         currentState = { location: loc, pageResources: fresh }
         setRootState?.(currentState)
       }
