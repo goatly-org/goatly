@@ -6,6 +6,70 @@
 @import "@fontsource-variable/archivo/standard.css";
 @import "./sections.css";
 
+/*
+ * Until Archivo has loaded, its text is set in Arial Bold (or Liberation Sans or Arimo, which have
+ * Arial's widths, on Linux and ChromeOS), or else Roboto Bold (Android), scaled to the width of
+ * Archivo's condensed cut: the hero headline keeps its size when Archivo replaces it, instead of
+ * shrinking by a quarter. How much narrower Archivo is depends on its width and on the text, so
+ * there is a face for each width the site sets it in, picked by font-stretch:
+ *   68%: the capitals of the titles (.signage, styles/sections.css)
+ *   72%: the figures of .stat-number and .race-time
+ *   75%: the capitals of .flip-value
+ * Each size-adjust is the width of that text in Archivo divided by its width in the fallback, on
+ * average. For the titles it is that of "Leave when you’re ready.", which on screens of most widths
+ * comes closest to filling its column: so it breaks into lines where it does in Archivo. The lines
+ * keep their height without overrides of the ascent and descent: every use of Archivo sets a
+ * line-height.
+ */
+@font-face {
+  font-family: "Archivo Fallback";
+  src:
+    local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"),
+    local("LiberationSans-Bold"), local("Arimo Bold"), local("Arimo-Bold");
+  font-weight: 900;
+  font-stretch: 68%;
+  size-adjust: 75.4%;
+}
+@font-face {
+  font-family: "Archivo Fallback";
+  src:
+    local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"),
+    local("LiberationSans-Bold"), local("Arimo Bold"), local("Arimo-Bold");
+  font-weight: 900;
+  font-stretch: 72%;
+  size-adjust: 88.6%;
+}
+@font-face {
+  font-family: "Archivo Fallback";
+  src:
+    local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"),
+    local("LiberationSans-Bold"), local("Arimo Bold"), local("Arimo-Bold");
+  font-weight: 900;
+  font-stretch: 75%;
+  size-adjust: 85.4%;
+}
+@font-face {
+  font-family: "Archivo Fallback Roboto";
+  src: local("Roboto Bold"), local("Roboto-Bold");
+  font-weight: 900;
+  font-stretch: 68%;
+  size-adjust: 83.4%;
+}
+@font-face {
+  font-family: "Archivo Fallback Roboto";
+  src: local("Roboto Bold"), local("Roboto-Bold");
+  font-weight: 900;
+  font-stretch: 72%;
+  size-adjust: 88.4%;
+}
+@font-face {
+  font-family: "Archivo Fallback Roboto";
+  src: local("Roboto Bold"), local("Roboto-Bold");
+  font-weight: 900;
+  font-stretch: 75%;
+  size-adjust: 92.1%;
+}
+
 /* brand colours, see assets/brand/README.md */
 @theme {
   --color-charcoal: #1e2227;
@@ -20,7 +84,9 @@
   --color-edge: #3b4048;
   /* below charcoal: the dark panels in dark mode */
   --color-night: #14171b;
-  --font-display: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display:
+    "Archivo Variable", "Archivo Fallback", "Archivo Fallback Roboto", ui-sans-serif, system-ui,
+    sans-serif;
 }
 
 /*
