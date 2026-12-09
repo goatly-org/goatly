@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react"
 import type { GatsbySSR } from "goatly"
+import archivoLatin from "@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2"
 import Layout, { CLIMB_DISTANCE } from "./src/components/layout"
 import "./src/styles/global.css"
 
@@ -22,5 +23,18 @@ export const onRenderBody: GatsbySSR["onRenderBody"] = ({
     // read by the scroll-driven climb in global.css
     style: { "--climb-distance": `${CLIMB_DISTANCE}px` } as CSSProperties,
   })
-  setHeadComponents([<script key="head" dangerouslySetInnerHTML={{ __html: HEAD_SCRIPT }} />])
+  setHeadComponents([
+    <script key="head" dangerouslySetInnerHTML={{ __html: HEAD_SCRIPT }} />,
+    // The Latin file of Archivo (global.css), fetched together with the stylesheet rather than once
+    // the page is laid out: the headlines are set in it from the first paint more often, instead
+    // of in its fallback
+    <link
+      key="archivo"
+      rel="preload"
+      href={archivoLatin}
+      as="font"
+      type="font/woff2"
+      crossOrigin="anonymous"
+    />,
+  ])
 }

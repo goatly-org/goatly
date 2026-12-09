@@ -6,8 +6,24 @@ import { setDataStore, LogFileDataStore } from "../src/node/datastore"
 import { resetActionCaches, getActionsForApi, clearBoundActionCache } from "../src/node/actions"
 import { clearQueryEngineCaches } from "../src/node/schema/query-engine"
 import { reporter } from "../src/node/reporter"
+import { consoleTransport } from "../src/node/reporter-transports"
 import type { FlattenedPlugin } from "../src/node/types"
 import { resetInlineRootsNeeded } from "../src/node/schema/inline-objects"
+
+// The reporter prints to process.stdout and process.stderr, which Vitest doesn't attribute to a
+// test: the errors that tests provoke on purpose (invalid plugin options, a node of another
+// plugin's type) would end up in the output of every run. Printed through `console`, Vitest keeps
+// them with their test and shows them when it fails (silent: "passed-only" in vitest.config.ts).
+// Still the default transports: a reporter in a gatsby-config replaces them as it would these.
+const toConsole = (method: "log" | "error") =>
+  ({
+    write: (text: string) => {
+      console[method](text.replace(/\n$/, ""))
+      return true
+    },
+  }) as unknown as NodeJS.WritableStream
+reporter.setTransports(consoleTransport({ stdout: toConsole("log"), stderr: toConsole("error") }))
+reporter.transportSource = "default"
 
 /** each freshState() gets an empty logfile store of its own, in a directory removed on exit */
 let storeRoot: string | undefined

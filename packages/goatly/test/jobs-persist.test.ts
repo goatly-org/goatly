@@ -44,6 +44,8 @@ exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
 
   async function start() {
     vi.resetModules()
+    // (modules that handle the exit of their process add a listener each time they are loaded)
+    const exitListeners = process.listeners("exit")
     const cache = await import("../src/node/cache")
     cache.setCacheRoot(cacheDir)
     cache.startCacheRun()
@@ -73,6 +75,9 @@ exports.IMAGE_PROCESSING = async ({ inputPaths, outputDir, args }) => {
         if (commit) await cache.commitCacheRun()
         else cache.persistCaches()
         cache.closeCaches()
+        // the process exits
+        for (const listener of process.listeners("exit"))
+          if (!exitListeners.includes(listener)) process.removeListener("exit", listener)
       },
     }
   }
