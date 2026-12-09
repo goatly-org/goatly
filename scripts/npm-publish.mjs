@@ -2,14 +2,18 @@
 // Publishes the packages in packages/* to npm with trusted publishing (OIDC, no npm token) from
 // .github/workflows/publish.yml, and sets up new packages for it ("Publishing" in CONTRIBUTING.md).
 //
+//   node scripts/npm-publish.mjs plan                        Publish workflow, before installing
 //   node scripts/npm-publish.mjs pack <dir>                  Publish workflow, after `pnpm build`
 //   node scripts/npm-publish.mjs publish <dir> [--dry-run]   Publish workflow
 //   node scripts/npm-publish.mjs bootstrap [--dry-run]       a new package, on a maintainer's machine
 //
-// `pack` packs each package whose version (package.json) isn't on npm yet into <dir>, with
-// <dir>/release.json listing them in dependency order. `publish` runs
-// npm stage publish of those tarballs (npm 11.15.0 or later), in a job that installs, builds and
-// runs nothing else: nothing but npm runs where the OIDC token can be requested. A maintainer then
+// `plan` lists the packages whose version (package.json) isn't on npm yet, without building
+// anything: in GitHub Actions it writes them to the step's outputs as `pending` (name@version ...,
+// empty when every version is on npm). `pack` packs each of them into <dir>, with
+// <dir>/release.json listing them in dependency order. `publish` checks release.json against the
+// packages' package.json files and runs npm stage publish of those tarballs (npm 11.15.0 or
+// later), in a job that installs, builds and runs nothing else: nothing but npm runs where the
+// OIDC token can be requested. A maintainer then
 // approves the staged versions with 2FA, which publishes them. In GitHub Actions, `publish` writes
 // `released` (name@version ... staged or on npm) to the step's outputs, also after a failure.
 //
@@ -115,6 +119,38 @@ function checkManifest(manifest) {
 
 const isPrerelease = (version) => version.includes("-")
 
+// fails when a package isn't on npm at all: npm only adds a trusted publisher to a package that
+// exists
+function exitIfMissing(missing) {
+  if (missing.length === 0) return
+  console.error(
+    `\nNot on npm yet: ${missing.join(", ")}. npm only adds a trusted publisher to a package ` +
+      "that exists: run `node scripts/npm-publish.mjs bootstrap` (CONTRIBUTING.md, Publishing).",
+  )
+  process.exit(1)
+}
+
+async function plan() {
+  const pending = []
+  const missing = []
+  for (const manifest of inDependencyOrder(packages())) {
+    const { name, version } = manifest
+    checkManifest(manifest)
+    const versions = await publishedVersions(name)
+    if (!versions) missing.push(name)
+    else if (versions.includes(version)) console.log(`${name}@${version}: already on npm`)
+    else {
+      console.log(`${name}@${version}: to publish`)
+      pending.push(`${name}@${version}`)
+    }
+  }
+  exitIfMissing(missing)
+  if (pending.length === 0) console.log("\nNothing to publish: every package's version is on npm")
+  if (process.env.GITHUB_OUTPUT) {
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `pending=${pending.join(" ")}\n`)
+  }
+}
+
 async function pack() {
   if (!dirArg) usage()
   const out = path.resolve(dirArg)
@@ -148,13 +184,7 @@ async function pack() {
       tag: isPrerelease(version) ? prereleaseTag : "latest",
     })
   }
-  if (missing.length > 0) {
-    console.error(
-      `\nNot on npm yet: ${missing.join(", ")}. npm only adds a trusted publisher to a package ` +
-        "that exists: run `node scripts/npm-publish.mjs bootstrap` (CONTRIBUTING.md, Publishing).",
-    )
-    process.exit(1)
-  }
+  exitIfMissing(missing)
   fs.writeFileSync(path.join(out, "release.json"), `${JSON.stringify(release, null, 2)}\n`)
   console.log(
     release.length > 0
@@ -165,11 +195,34 @@ async function pack() {
 
 // npm stage publish of the release's tarballs: npm keeps each version out of public access until a
 // maintainer approves it with 2FA. Staging isn't public, so a failure doesn't stop the others.
+// release.json comes from the pack job, where the dependencies' code ran (pnpm install, the
+// build): each entry must be a public package at the version of its package.json, with the
+// dist-tag and the tarball name that pack gives it
+function checkRelease(release) {
+  if (!Array.isArray(release)) throw new Error("release.json: not a list")
+  const byName = new Map(packages().map((manifest) => [manifest.name, manifest]))
+  for (const entry of release) {
+    const { name, version, tarball, tag } = entry ?? {}
+    const manifest = byName.get(name)
+    const expectedTarball = `${String(name).replace(/^@/, "").replace("/", "-")}-${version}.tgz`
+    const problems = [
+      !manifest && "not a public package in packages/*",
+      manifest && manifest.version !== version && `its package.json has ${manifest.version}`,
+      tag !== (isPrerelease(String(version)) ? prereleaseTag : "latest") && `dist-tag ${tag}`,
+      tarball !== expectedTarball && `tarball ${tarball}, not ${expectedTarball}`,
+    ].filter(Boolean)
+    if (problems.length > 0) {
+      throw new Error(`release.json, ${name}@${version}: ${problems.join("; ")}`)
+    }
+  }
+}
+
 async function publish() {
   if (!dirArg) usage()
-  requireNpm("11.15.0", "Staged publishing")
   const dir = path.resolve(dirArg)
   const release = JSON.parse(fs.readFileSync(path.join(dir, "release.json"), "utf8"))
+  checkRelease(release)
+  requireNpm("11.15.0", "Staged publishing")
   const staged = []
   // what is on npm already (approved after an earlier attempt of the job)
   const onNpm = []
@@ -299,12 +352,13 @@ async function bootstrap() {
 
 function usage() {
   console.error(
-    "usage: node scripts/npm-publish.mjs pack <dir> | publish <dir> [--dry-run] | bootstrap [--dry-run]",
+    "usage: node scripts/npm-publish.mjs plan | pack <dir> | publish <dir> [--dry-run] | bootstrap [--dry-run]",
   )
   process.exit(1)
 }
 
-if (command === "pack") await pack()
+if (command === "plan") await plan()
+else if (command === "pack") await pack()
 else if (command === "publish") await publish()
 else if (command === "bootstrap") await bootstrap()
 else usage()
