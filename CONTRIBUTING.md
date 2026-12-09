@@ -26,6 +26,9 @@ Run processes with `execFile` rather than `execFileSync`: without `stdio`, `exec
 the process's stderr into the output of every run, and with it, the stderr is lost when the
 process succeeds and the test then fails on its output.
 
+Test files run at the same time, so a server that a test starts needs a port that no other test
+file uses: a test that finds another file's server on its port fails on what that server answers.
+
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a
 published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test` on Windows
