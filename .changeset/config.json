@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
+  "baseBranch": "develop",
+  "changelog": ["@changesets/changelog-github", { "repo": "goatly-org/goatly" }],
+  "commit": false,
+  "format": "oxfmt",
+  "fixed": [["goatly", "@goatly/*"]],
+  "linked": [],
+  "access": "public",
+  "updateInternalDependencies": "patch",
+  "bumpVersionsWithWorkspaceProtocolOnly": true,
+  "privatePackages": { "version": false, "tag": false },
+  "changedFilePatterns": ["**", "!test/**", "!bench/**", "!**/*.md"],
+  "ignore": [],
+  "___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH": {
+    "onlyUpdatePeerDependentsWhenOutOfRange": true
+  }
+}

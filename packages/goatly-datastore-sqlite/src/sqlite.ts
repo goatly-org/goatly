@@ -15,8 +15,7 @@ export interface Database {
 }
 
 const require = createRequire(import.meta.url)
-export const isBun =
-  typeof (process.versions as Record<string, string | undefined>).bun === "string"
+const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
 
 /** Opens a database with the runtime's built-in SQLite (no native dependencies). */
 export function openDatabase(file: string, options: { readonly?: boolean } = {}): Database {

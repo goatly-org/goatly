@@ -109,7 +109,7 @@ ${steps.map((step, i) => `  ${i + 1}. ${step}`).join("\n")}`
  * and its siteMetadata, where the site's values win. Component shadowing is not supported
  * (see `checkShadowing`).
  */
-export async function resolvePluginRefs(
+async function resolvePluginRefs(
   plugins: PluginRef[],
   rootDir: string,
   siteMetadata: Record<string, unknown>,

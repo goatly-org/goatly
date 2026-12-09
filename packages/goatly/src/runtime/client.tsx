@@ -43,6 +43,8 @@ declare global {
     ___push?: (to: string) => void
     ___replace?: (to: string) => void
     ___swUpdated?: boolean
+    /** develop's own 404 page: the URL has no page, and the site no 404 page */
+    ___devNotFound?: boolean
   }
 }
 
@@ -240,6 +242,11 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
       return
     }
   }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page renders no router (see startClient): navigation loads the document
+    window.location[options.replace ? "replace" : "assign"](to)
+    return
+  }
   if (window.___swUpdated) {
     window.location.href = pathname + search + hash
     return
@@ -338,6 +345,23 @@ export async function startClient() {
   const redirect = findRedirect(window.location.pathname)
   if (redirect) {
     window.location.replace(redirect.toPath)
+    return
+  }
+  if (process.env.NODE_ENV !== "production" && window.___devNotFound) {
+    // develop's own 404 page: the site's onClientEntry has run, and the URL has no redirect.
+    // There is no page to render, and no router: navigate() loads the document (navigateImpl).
+    // Data may create a page for the URL (createPages): the dev server is asked now (an update
+    // that ended while this page was loading was announced before anything listened) and after
+    // every update, and the URL is loaded again when it has a document. (Not by a request for the
+    // page's data: "/index" would get the home page's, and a missing one is an error in the
+    // console.)
+    const hot = (import.meta as any).hot
+    if (hot) {
+      const ask = () => hot.send("goatly:dev-not-found", { pathname: window.location.pathname })
+      hot.on("goatly:data-update", ask)
+      hot.on("goatly:dev-found", () => window.location.reload())
+      ask()
+    }
     return
   }
 

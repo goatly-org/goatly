@@ -17,7 +17,7 @@ import { createContentDigest } from "../utils/content-digest"
  * A record is keyed by the job without its inputs' contents (name, input paths, output directory,
  * args, plugin name), and holds the content digest it completed with: a job whose input changed
  * replaces the record of its earlier version instead of adding one. The main thread keeps an index
- * of the records (query workers report theirs to it, see `takeReportedJobs`), each with the run
+ * of the records (query workers forward their jobs to it, see `forwardJobs`), each with the run
  * that last wrote or reused it. At the start of the next run (`pruneCompletedJobs`) it deletes the
  * records whose inputs or output directory are gone, and those superseded: a job of the same name,
  * inputs, output directory and plugin with other args (e.g. another image width) was used in a
@@ -111,16 +111,8 @@ export function indexJobRecord(entry: JobIndexEntry) {
   else unindexed.push(entry)
 }
 
-/** a query worker's records since it last reported them (sent to the main thread) */
-export function takeReportedJobs(): JobIndexEntry[] | undefined {
-  if (!unindexed.length) return undefined
-  const entries = unindexed
-  unindexed = []
-  return entries
-}
-
 /** the main thread: records written or reused (by a query worker) */
-export function addJobIndexEntries(entries: JobIndexEntry[]) {
+function addJobIndexEntries(entries: JobIndexEntry[]) {
   if (!index) {
     unindexed.push(...entries)
     return

@@ -1,0 +1,981 @@
+/*
+ * The sections below the hero. Imported by global.css.
+ *
+ * Entrances (components/in-view.ts): the markup is the final state. An element with `data-reveal`
+ * that is below the screen gets data-reveal="pending" (the rules here put it into the state its
+ * entrance starts from) and data-reveal="in" when it scrolls into view (the rules here hold the
+ * transitions to the final state). Without JavaScript and with reduced motion neither is ever set.
+ */
+
+@layer components {
+  /* site signage: titles are condensed capitals */
+  .signage {
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-stretch: 68%;
+    text-transform: uppercase;
+  }
+
+  /*
+   * A few highlighted words, as a strip of barrier tape: charcoal on the yellow of the hat
+   * (9.2 : 1), in light and dark mode. The stripes are the two ends of the strip. The words never
+   * stand on yellow in the page's own text colour, which is cream in dark mode.
+   */
+  .mark {
+    display: inline-block;
+    padding: 0.05em 0.22em 0;
+    margin-inline: -0.08em 0.1em;
+    border-inline: 0.3em solid transparent;
+    background:
+      linear-gradient(var(--color-hat), var(--color-hat)) padding-box,
+      repeating-linear-gradient(
+          -45deg,
+          var(--color-charcoal) 0 0.09em,
+          var(--color-hat) 0.09em 0.2em
+        )
+        border-box;
+    box-shadow: 0.06em 0.06em 0 var(--drop);
+    color: var(--color-charcoal);
+    line-height: 0.98;
+    rotate: -2deg;
+  }
+
+  .button {
+    @apply inline-block bg-hat px-6 py-3 text-charcoal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
+    border: 2px solid var(--color-charcoal);
+    border-radius: var(--corner);
+    box-shadow: 4px 4px 0 var(--drop);
+    font-weight: 800;
+    font-stretch: 85%;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    transition:
+      translate 0.15s ease-out,
+      box-shadow 0.15s ease-out;
+    &:hover {
+      translate: -2px -2px;
+      box-shadow: 6px 6px 0 var(--drop);
+    }
+    &:active {
+      translate: 2px 2px;
+      box-shadow: 2px 2px 0 var(--drop);
+    }
+    @variant dark {
+      --drop: var(--color-cream);
+    }
+  }
+
+  /* the header and the footer are ruled off; the line of the header lies inside its 4.25rem */
+  .site-header {
+    box-shadow: inset 0 -2px 0 var(--line);
+  }
+  .version {
+    border: 2px solid var(--line);
+    border-radius: 4px;
+  }
+  .site-footer {
+    @apply pt-6 pb-10 font-mono text-xs tracking-[0.04em] text-slate dark:text-horn;
+    border-top: 2px solid var(--line);
+  }
+
+  /* the head of a section (components/section.tsx): a ruled line, a numbered label, the title */
+  .section-head {
+    padding-top: 1rem;
+    border-top: 2px solid var(--line);
+  }
+  .section-title {
+    font-size: clamp(2.5rem, 8.5vw, 5.5rem);
+    line-height: 0.92;
+  }
+  .section-lede {
+    color: color-mix(in oklab, currentColor 78%, transparent);
+  }
+  /* a label in monospace, with a tick scale that runs out to the right */
+  .eyebrow {
+    @apply mb-10 flex items-center gap-3 font-mono text-[0.8125rem] font-bold tracking-[0.08em] uppercase;
+  }
+  .eyebrow::after {
+    content: "";
+    flex: 1;
+    height: 0.5rem;
+    margin-left: 0.5rem;
+    background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 0.5rem);
+    opacity: 0.5;
+  }
+  .eyebrow-index {
+    padding: 0.2em 0.5em;
+    background: var(--color-hat);
+    color: var(--color-charcoal);
+  }
+  /* a check mark in place of the number (the APIs that still work, sections/engine.tsx) */
+  .eyebrow-check {
+    width: 1.2em;
+    height: 1.5em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .footnote {
+    @apply mt-12 text-sm text-slate dark:text-horn;
+  }
+
+  /* the charcoal tile of the logo, as a surface */
+  .panel {
+    @apply bg-charcoal text-cream dark:bg-night;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+    box-shadow: 6px 6px 0 var(--color-hat);
+  }
+  /* a dark section, fenced off with barrier tape (dark in light mode too: its lines are light) */
+  .band {
+    @apply text-cream;
+    --line: color-mix(in oklab, var(--color-cream) 72%, var(--color-charcoal));
+    --band: var(--color-charcoal);
+    border-block: 0.875rem solid transparent;
+    background:
+      linear-gradient(var(--band), var(--band)) padding-box,
+      repeating-linear-gradient(
+          -45deg,
+          var(--color-hat) 0 0.75rem,
+          var(--color-charcoal) 0.75rem 1.5rem
+        )
+        border-box;
+    @variant dark {
+      --band: var(--color-night);
+    }
+  }
+  .card {
+    @apply bg-paper p-6 md:p-8 dark:bg-shadow;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+    box-shadow: 6px 6px 0 var(--drop);
+  }
+
+  /* a number of the build (sections/speed.tsx), under a ruled line like the head of a section */
+  .stat {
+    padding-top: 1.5rem;
+    border-top: 2px solid var(--line);
+  }
+  .stat-number {
+    font-family: var(--font-display);
+    font-size: clamp(4rem, 11vw, 6.25rem);
+    font-weight: 900;
+    font-stretch: 72%;
+    line-height: 1;
+  }
+  .stat-label {
+    @apply mt-2 block font-mono text-[0.8125rem] font-bold tracking-[0.08em] text-slate uppercase dark:text-horn;
+  }
+  .stat-note {
+    @apply mt-3 block text-sm;
+    color: color-mix(in oklab, currentColor 72%, transparent);
+  }
+
+  /* the end of the page (sections/cta.tsx): a yellow sign, charcoal on the yellow of the hat */
+  .closing {
+    @apply flex flex-col items-start bg-hat px-6 py-10 text-charcoal md:p-16;
+    border: 2px solid var(--color-charcoal);
+    border-radius: var(--corner);
+    box-shadow: 8px 8px 0 var(--drop);
+    @variant dark {
+      --drop: var(--color-cream);
+    }
+  }
+  .closing-title {
+    font-size: clamp(2.25rem, 7vw, 4.75rem);
+    line-height: 0.92;
+  }
+  .closing-text {
+    @apply mt-5 mb-9 max-w-md text-lg text-pretty;
+  }
+  .closing .button {
+    --drop: var(--color-hat-shade);
+    background: var(--color-charcoal);
+    color: var(--color-cream);
+  }
+  .closing a:not(.button) {
+    font-weight: 700;
+    &:hover {
+      text-decoration-color: var(--color-charcoal);
+    }
+    &:focus-visible {
+      outline-color: var(--color-charcoal);
+    }
+  }
+}
+
+/* fade and slide in, one after the other (--i, see nth() of components/section.tsx) */
+[data-reveal="pending"].rise,
+[data-reveal="pending"] .rise {
+  opacity: 0;
+  translate: 0 2.5rem;
+}
+[data-reveal="in"].rise,
+[data-reveal="in"] .rise {
+  transition:
+    opacity 0.8s ease,
+    translate 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: calc(var(--i, 0) * 110ms);
+}
+
+/*
+ * The terminal: each command is typed once the one before it is done (--before: the characters of
+ * the commands above it, --chars: its own).
+ */
+.terminal {
+  @apply bg-charcoal text-cream dark:bg-night;
+  --key: 42ms;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  box-shadow: 6px 6px 0 var(--color-hat);
+}
+.terminal-typed {
+  display: inline-block;
+  overflow: hidden;
+  width: calc(var(--chars) * 1ch);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.terminal-last {
+  box-sizing: content-box;
+  border-right: 0.55em solid var(--color-hat);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-last {
+    animation: terminal-caret 1.1s steps(1) infinite;
+  }
+}
+[data-reveal="pending"] .terminal-typed {
+  width: 0;
+}
+[data-reveal="pending"] .terminal-last {
+  opacity: 0;
+}
+/* typed at its entrance, and (.terminal-switched) after a switch to another session */
+.terminal {
+  --start: 0.5s;
+}
+[data-reveal="in"] .terminal-typed {
+  animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+    calc(var(--start) + var(--before) * var(--key)) backwards;
+}
+/* the caret waits for the last line */
+[data-reveal="in"] .terminal-last {
+  animation:
+    terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+      calc(var(--start) + var(--before) * var(--key)) backwards,
+    terminal-caret 1.1s steps(1) infinite,
+    terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .terminal-switched {
+    --start: 0.12s;
+    --key: 18ms;
+  }
+  .terminal-switched .terminal-typed {
+    animation: terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+      calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+  .terminal-switched .terminal-last {
+    animation:
+      terminal-type calc(var(--chars) * var(--key)) steps(var(--chars))
+        calc(var(--start) + var(--before) * var(--key)) backwards,
+      terminal-caret 1.1s steps(1) infinite,
+      terminal-wait 1ms calc(var(--start) + var(--before) * var(--key)) backwards;
+  }
+}
+.terminal-tab {
+  @apply rounded-[3px] px-2 py-0.5 font-sans text-xs font-bold text-horn hover:text-cream focus-visible:outline-2 focus-visible:outline-hat;
+}
+.terminal-tab[aria-selected="true"] {
+  background: color-mix(in oklab, var(--color-cream) 14%, transparent);
+  color: var(--color-cream);
+}
+@keyframes terminal-type {
+  from {
+    width: 0;
+  }
+}
+@keyframes terminal-wait {
+  from,
+  to {
+    border-color: transparent;
+  }
+}
+@keyframes terminal-caret {
+  50% {
+    border-color: transparent;
+  }
+}
+
+/*
+ * Install (sections/install.tsx): each tile counts from Gatsby's number down to goatly's, and its
+ * graphic is painted along with the number. A tile has data-state="counting" while that plays and
+ * "done" after; the markup, without either, is the end.
+ */
+[data-count] {
+  display: inline-block;
+  transform-origin: 0 85%;
+}
+[data-state="done"] [data-count] {
+  animation: count-land 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes count-land {
+  40% {
+    transform: scale(1.09);
+  }
+}
+
+/*
+ * One dot per package. Gatsby's dots are lit while they are counted (the clip path of .dots-lit)
+ * and stay as faint ones; then goatly's row turns yellow, dot by dot.
+ */
+.package-dots {
+  --lit: 0.62;
+  fill: var(--color-cream);
+}
+.package-dots .dots-gone {
+  opacity: 0.2;
+}
+.package-dots .dots-lit {
+  opacity: calc(1 - (1 - var(--lit)) / 0.8);
+}
+.package-dots .dot-goatly {
+  fill: var(--color-hat);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+[data-state="counting"] .dot-goatly {
+  fill: var(--color-cream);
+  opacity: var(--lit);
+}
+[data-state="done"] .dot-goatly {
+  animation: dot-pop 0.55s cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--n) * 14ms) backwards;
+}
+@keyframes dot-pop {
+  from {
+    fill: var(--color-cream);
+    opacity: var(--lit);
+  }
+  45% {
+    transform: scale(1.8);
+  }
+}
+
+/* install size: the area of the yellow circle is goatly's share of Gatsby's (the dashed ring) */
+.size-circles .circle-gatsby {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
+}
+.size-circles .circle-goatly {
+  fill: var(--color-hat);
+  stroke: var(--color-charcoal);
+  stroke-width: 2.5;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+[data-state="done"] .circle-goatly {
+  animation: circle-land 0.6s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes circle-land {
+  35% {
+    transform: scale(1.14, 0.88);
+  }
+  70% {
+    transform: scale(0.96, 1.05);
+  }
+}
+
+/* an outline while there are vulnerabilities, the yellow shield with its check mark at zero */
+.shield-body {
+  fill: var(--color-hat);
+  stroke: var(--color-charcoal);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.shield-check {
+  fill: none;
+  stroke: var(--color-charcoal);
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+[data-state="counting"] .shield-body {
+  fill: transparent;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.45;
+}
+[data-state="counting"] .shield-check {
+  stroke-dashoffset: 1;
+}
+[data-state="done"] .shield-body {
+  animation: shield-pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
+}
+[data-state="done"] .shield-check {
+  animation: shield-check 0.45s ease-out 0.3s backwards;
+}
+@keyframes shield-pop {
+  from {
+    fill: transparent;
+    transform: scale(0.8);
+  }
+}
+@keyframes shield-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/*
+ * The build race (components/race.tsx): a bar chart on an axis of seconds. --fill is the share of
+ * the track a bar has reached; without it (the markup) the bar is at --final, the finished race.
+ * --tick is the share of the track that 10 s take.
+ */
+.race {
+  --label: 0rem; /* the column of the lanes' names (from md; above the bars before) */
+  --room: 5.25rem; /* right of the track, for the time of the slowest lane */
+  --bar: 0.875rem;
+  --time: 1.375rem; /* the size of the time after a bar, which is higher than the bar */
+  --goat: 2.375rem;
+  @variant md {
+    --label: 9.75rem;
+    --room: 6.5rem;
+    --bar: 1.125rem;
+    --time: 1.75rem;
+    --goat: 3.75rem;
+  }
+}
+.race-lanes {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  padding-block: 1rem 1.75rem;
+  @variant md {
+    /* (the goats reach up into it) */
+    gap: 2.5rem;
+  }
+}
+/* the start line, and a guide every 30 s */
+.race-lanes::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 var(--room) 0 var(--label);
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(var(--tick) * 300% - 1px),
+    color-mix(in oklab, var(--color-cream) 14%, transparent) calc(var(--tick) * 300% - 1px)
+      calc(var(--tick) * 300%)
+  );
+  box-shadow: inset 2px 0 0 var(--line);
+}
+.race-lanes li {
+  position: relative;
+  padding-right: var(--room);
+  @variant md {
+    display: grid;
+    grid-template-columns: var(--label) minmax(0, 1fr);
+    align-items: end;
+  }
+}
+.race-name {
+  @apply font-mono text-[0.8125rem] font-bold tracking-[0.08em] uppercase;
+  /* above its bar, with the room a goat's head needs (the same in every lane) */
+  margin-bottom: 0.875rem;
+  padding-left: 0.75rem;
+  line-height: 1.375rem;
+  @variant md {
+    margin-bottom: 0;
+    padding-left: 0;
+    line-height: var(--time);
+    white-space: nowrap;
+  }
+}
+[data-lane="gatsby"] .race-name {
+  color: color-mix(in oklab, currentColor 62%, transparent);
+}
+.race-track {
+  display: flex;
+  align-items: center;
+}
+/* a strip of barrier tape, like the highlight of the hero: its leading end is striped */
+.race-bar {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: calc(var(--fill, var(--final)) * 100%);
+  min-width: 0.75rem;
+  height: var(--bar);
+  border-right: 0.75rem solid transparent;
+  background:
+    linear-gradient(var(--color-hat), var(--color-hat)) padding-box,
+    repeating-linear-gradient(
+        -45deg,
+        var(--color-charcoal) 0 0.2rem,
+        var(--color-hat) 0.2rem 0.4rem
+      )
+      border-box;
+  box-shadow: 3px 3px 0 #0b0d10;
+}
+/* Gatsby's bar: hatched, an outline */
+[data-lane="gatsby"] .race-bar {
+  min-width: 4px;
+  border: 2px solid color-mix(in oklab, var(--color-cream) 42%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-cream) 26%, transparent) 0 2px,
+    transparent 2px 8px
+  );
+  box-shadow: none;
+}
+/* the goat runs ahead of its bar, on the same ground: the bar is its trail */
+.race-goat {
+  position: absolute;
+  bottom: -1px;
+  left: calc(100% + 0.875rem);
+  width: var(--goat);
+  overflow: visible;
+}
+/* the time and how much faster, after the bar (no width: they never push the bar) */
+.race-result {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 0;
+  margin-left: 1rem;
+  white-space: nowrap;
+}
+[data-lane="goatly"] .race-result {
+  margin-left: calc(var(--goat) + 0.875rem);
+}
+.race-time {
+  font-family: var(--font-display);
+  font-size: var(--time);
+  font-weight: 900;
+  font-stretch: 72%;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+[data-lane="gatsby"] .race-time {
+  color: color-mix(in oklab, currentColor 68%, transparent);
+}
+.race-badge {
+  @apply font-mono text-xs font-bold tracking-[0.06em] uppercase;
+  /* at the end of the name's line, where a phone has no room for it after the time */
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0.25em 0.5em;
+  background: var(--color-hat);
+  color: var(--color-charcoal);
+  @variant md {
+    position: static;
+  }
+}
+/* the axis: a tick every 10 s, a longer one and a number every 30 s */
+.race-axis {
+  position: relative;
+  height: 2.25rem;
+  margin: 0 var(--room) 0 var(--label);
+  border-top: 2px solid var(--line);
+  background:
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(var(--tick) * 300%)) 0
+      0 / 100% 0.625rem no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc(var(--tick) * 100%)) 0
+      0 / 100% 0.3125rem no-repeat;
+  color: color-mix(in oklab, currentColor 68%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.race-axis span {
+  position: absolute;
+  top: 0.875rem;
+  left: calc(var(--at) * 100%);
+  translate: -50%;
+  white-space: nowrap;
+}
+[data-state="running"] .race-badge {
+  opacity: 0;
+}
+[data-state="done"] .race-badge {
+  animation: race-badge 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards;
+}
+@keyframes race-badge {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+/* trot and jump, from assets/brand/motion/goatly-trot.svg and goatly-build-done.svg */
+.goat-scene .goat {
+  transform-origin: 122px 92px;
+}
+.goat-scene .leg1 {
+  transform-origin: 103.5px 72px;
+}
+.goat-scene .leg2 {
+  transform-origin: 114.5px 72px;
+}
+.goat-scene .leg3 {
+  transform-origin: 135.5px 72px;
+}
+.goat-scene .leg4 {
+  transform-origin: 144.5px 72px;
+}
+[data-state="running"] .goat {
+  animation: goatly-trot-bob 0.5s ease-in-out infinite;
+}
+[data-state="running"] :is(.leg1, .leg3) {
+  animation: goatly-leg-a 0.5s ease-in-out infinite;
+}
+[data-state="running"] :is(.leg2, .leg4) {
+  animation: goatly-leg-b 0.5s ease-in-out infinite;
+}
+[data-state="done"] .goat {
+  animation: goatly-party-goat 1.6s both;
+}
+[data-state="done"] .hat {
+  animation: goatly-party-hat 1.6s both;
+}
+@keyframes goatly-trot-bob {
+  0%,
+  50%,
+  100% {
+    transform: translate(0px, 0px);
+  }
+  25%,
+  75% {
+    transform: translate(0px, -2px);
+  }
+}
+@keyframes goatly-leg-a {
+  0%,
+  100% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+@keyframes goatly-leg-b {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+@keyframes goatly-party-goat {
+  0%,
+  12% {
+    transform: translate(0px, 0px) scale(1, 1);
+  }
+  24% {
+    transform: translate(0px, 2px) scale(1.04, 0.94);
+    animation-timing-function: ease-out;
+  }
+  48% {
+    transform: translate(0px, -22px) scale(0.98, 1.04);
+    animation-timing-function: ease-in;
+  }
+  72% {
+    transform: translate(0px, 0px) scale(1.06, 0.92);
+  }
+  84% {
+    transform: translate(0px, -2px) scale(0.98, 1.03);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1, 1);
+  }
+}
+@keyframes goatly-party-hat {
+  0%,
+  24% {
+    transform: translate(0px, 0px) rotate(0deg);
+    animation-timing-function: ease-out;
+  }
+  48% {
+    transform: translate(-4px, -30px) rotate(-200deg);
+    animation-timing-function: ease-in;
+  }
+  72% {
+    transform: translate(0px, -6px) rotate(-345deg);
+  }
+  80% {
+    transform: translate(0px, 0px) rotate(-366deg);
+  }
+  90% {
+    transform: translate(0px, 0px) rotate(-357deg);
+  }
+  100% {
+    transform: translate(0px, 0px) rotate(-360deg);
+  }
+}
+
+/* two bars under a number, drawn like the bars of the race: Gatsby's value and goatly's share of it */
+.meter {
+  display: grid;
+  gap: 5px;
+  max-width: 17rem;
+  margin-top: 1.25rem;
+}
+.meter span {
+  box-sizing: border-box;
+  height: 10px;
+  transform-origin: 0 50%;
+}
+.meter-gatsby {
+  border: 2px solid color-mix(in oklab, var(--color-cream) 42%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-cream) 26%, transparent) 0 2px,
+    transparent 2px 6px
+  );
+}
+.meter-goatly {
+  width: max(6px, var(--share) * 100%);
+  background: var(--color-hat);
+}
+[data-reveal="pending"] .meter span {
+  transform: scaleX(0);
+}
+[data-reveal="in"] .meter span {
+  transition: transform 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s;
+}
+
+/*
+ * The toolchain: each tile is a card with Gatsby's part on its front and goatly's on its back. The
+ * markup shows the back; the entrance flips the cards over one after the other.
+ */
+.flip {
+  perspective: 60rem;
+}
+.flip-card {
+  position: relative;
+  height: 9.5rem;
+  transform: rotateX(180deg);
+  transform-style: preserve-3d;
+  @variant md {
+    height: 11.5rem;
+  }
+}
+.flip-face {
+  @apply absolute inset-0 flex flex-col p-5 md:p-7;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  box-shadow: 5px 5px 0 var(--drop);
+  backface-visibility: hidden;
+}
+.flip-old {
+  @apply bg-paper text-slate dark:bg-shadow dark:text-horn;
+}
+.flip-new {
+  @apply bg-charcoal text-cream dark:bg-night;
+  box-shadow: 5px 5px 0 var(--drop-dark);
+  transform: rotateX(180deg);
+}
+.flip-part {
+  @apply font-mono text-xs font-bold tracking-[0.16em] uppercase;
+  color: color-mix(in oklab, currentColor 72%, transparent);
+}
+.flip-value {
+  @apply mt-auto font-display;
+  /* (a step smaller on the narrowest phones, where "TypeScript" would reach past the card) */
+  font-size: clamp(1.0625rem, 5.6vw, 1.25rem);
+  font-weight: 900;
+  font-stretch: 75%;
+  line-height: 1.05;
+  text-transform: uppercase;
+  @variant md {
+    font-size: 1.75rem;
+  }
+}
+.flip-new .flip-value {
+  color: var(--color-hat);
+}
+.flip-was {
+  @apply mt-1 text-sm;
+  color: color-mix(in oklab, currentColor 68%, transparent);
+}
+[data-reveal="pending"] .flip-card {
+  transform: rotateX(0deg);
+}
+[data-reveal="in"] .flip-card {
+  transition: transform 0.9s cubic-bezier(0.3, 1.3, 0.5, 1) calc(0.3s + var(--i) * 130ms);
+}
+
+/* the APIs that still work, passing by in two rows: a tag each, with the line and a hard shadow */
+.marquee {
+  display: flex;
+  gap: 0.75rem;
+  overflow: hidden;
+  /* room for the shadows of the tags */
+  padding-bottom: 4px;
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+}
+.marquee-items {
+  display: flex;
+  flex: none;
+  gap: 0.75rem;
+  min-width: 100%;
+  justify-content: space-around;
+}
+.marquee-item {
+  @apply inline-flex items-center gap-2 bg-paper px-4 py-2 font-mono text-sm whitespace-nowrap dark:bg-shadow;
+  border: 2px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 var(--drop);
+}
+.marquee-item svg {
+  fill: none;
+  stroke: var(--color-hat-shade);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marquee-items {
+    animation: marquee 60s linear infinite;
+  }
+  .marquee[data-reverse] .marquee-items {
+    animation-direction: reverse;
+  }
+  .marquee:hover .marquee-items {
+    animation-play-state: paused;
+  }
+}
+/* reduced motion: the items once, wrapped */
+@media (prefers-reduced-motion: reduce) {
+  .marquee {
+    padding-inline: 1.5rem;
+    mask-image: none;
+  }
+  .marquee-items {
+    flex: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .marquee-items[aria-hidden] {
+    display: none;
+  }
+}
+@keyframes marquee {
+  to {
+    transform: translateX(calc(-100% - 0.75rem));
+  }
+}
+
+/* the way out: three summits, a dotted trail to each from base camp, a flag on top */
+.trail {
+  --ink: var(--color-charcoal);
+  --rock: var(--color-ear);
+  --rock-front: #d6c7ae;
+  --rock-far: color-mix(in oklab, var(--color-ear) 45%, transparent);
+  --snow: var(--color-paper);
+  @variant dark {
+    --ink: var(--color-night);
+    --rock: var(--color-shadow);
+    --rock-front: var(--color-edge);
+    --rock-far: color-mix(in oklab, var(--color-shadow) 55%, transparent);
+    --snow: var(--color-cream);
+  }
+}
+.trail :is(.peak, .snow, .ground, .flag-pole, .flag-cloth) {
+  stroke: var(--ink);
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.trail .peak-far {
+  fill: var(--rock-far);
+}
+.trail .peak {
+  fill: var(--rock);
+}
+.trail .peak-front {
+  fill: var(--rock-front);
+}
+.trail .snow {
+  fill: var(--snow);
+}
+.trail .ground {
+  fill: none;
+  @variant dark {
+    stroke: var(--color-edge);
+  }
+}
+.trail .flag-pole {
+  @variant dark {
+    stroke: var(--color-horn);
+  }
+}
+.trail .flag-cloth {
+  fill: var(--color-hat);
+}
+.trail .path {
+  fill: none;
+  stroke: var(--color-charcoal);
+  stroke-width: 3.5px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 9;
+  vector-effect: non-scaling-stroke;
+  @variant dark {
+    stroke: var(--color-hat);
+  }
+}
+.trail .path-draw {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 22;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.trail-label {
+  position: absolute;
+  translate: -50% -100%;
+  font-family: var(--font-mono);
+  font-size: clamp(0.6875rem, 1.8vw, 0.9375rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+[data-reveal="pending"] .path-draw {
+  stroke-dashoffset: 1;
+}
+[data-reveal="pending"] .flag {
+  scale: 0;
+}
+[data-reveal="pending"] .trail-label {
+  opacity: 0;
+  translate: -50% -60%;
+}
+/* --start: when the trail reaches the foot of the summit (s), --i: the summit */
+[data-reveal="in"] .path-draw {
+  transition: stroke-dashoffset var(--draw, 1.1s) linear var(--start, 0.3s);
+}
+[data-reveal="in"] .flag {
+  transition: scale 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) calc(var(--start) + 1.1s);
+}
+[data-reveal="in"] .trail-label {
+  transition:
+    opacity 0.4s ease calc(var(--start) + 1.3s),
+    translate 0.4s ease-out calc(var(--start) + 1.3s);
+}

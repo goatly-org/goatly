@@ -14,7 +14,7 @@ import { isBun } from "../utils/runtime"
  * nodes with msgpackr too). Decoded `Buffer`s are copies,
  * not views of a (reused) read buffer.
  */
-export const NODE_CODEC = {
+const NODE_CODEC = {
   structuredClone: true,
   maxSharedStructures: 8160,
   copyBuffers: true,
@@ -53,7 +53,7 @@ export function createStoredNodeCodec(options: {
  * them continues with a plain Uint8Array copy of its input, and would return that node's Buffers as
  * Uint8Arrays.
  */
-export function loadStructures(codec: Packr) {
+function loadStructures(codec: Packr) {
   codec.pack(null)
 }
 

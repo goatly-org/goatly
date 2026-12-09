@@ -17,12 +17,25 @@ on:
         type: boolean
         default: true
 
+# read only, whatever the repository's default for the workflow token: no job writes anything, and
+# the Version workflow starts this workflow on the release branch by itself (version.yml)
+permissions:
+  contents: read
+
 # a new push to a pull request cancels that pull request's run still in progress. Pushes to develop
 # and manual runs get a group of their own (the run id), so each commit there is tested in full
 # and none waits for or cancels another.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+
+env:
+  # Pull requests run the tests that their changes affect: `vitest --changed`, which here also
+  # finds the tests that use a changed file without importing it, like the e2e tests that run a
+  # package's build (scripts/affected-tests.mjs). A change of the lockfile, of this workflow or of
+  # a file that the script doesn't know runs all of them. So do pushes to develop and manual
+  # runs: github.base_ref is only set for pull requests.
+  CHANGED: ${{ github.base_ref && format('--changed origin/{0}', github.base_ref) || '' }}
 
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
@@ -39,6 +52,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm fmt:check
+
+  # unused files, exports and dependencies. Knip loads the gatsby-config files of the fixtures and
+  # examples, and some of them import the packages' build output: build first.
+  knip:
+    name: Knip
+    runs-on: starsling-ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm knip
 
   test:
     name: Node ${{ matrix.node }}
@@ -61,6 +90,9 @@ jobs:
             browser: true
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -89,7 +121,12 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm test
+      # Without --changed: the selection of the tests below is not what decides whether its own
+      # test runs. It checks that Vitest calls scripts/affected-tests.mjs, and what that selects.
+      - name: Test the selection of the affected tests
+        if: env.CHANGED != ''
+        run: pnpm vitest run scripts/test
+      - run: pnpm test $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths. Each only
@@ -117,6 +154,67 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
+  # @goatly/image: its Rust addon links libvips (from apt), so it is built in this job only. The
+  # other jobs run the package's unit tests and skip the ones that need the addon.
+  image:
+    name: Image (libvips)
+    runs-on: starsling-ubuntu-26.04
+    env:
+      PLAYWRIGHT_VERSION: 1.63.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      # (libheif's AVIF encoder is a plugin package of its own)
+      - name: Install libvips
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvips-dev libheif-plugin-aomenc
+      - name: Install Rust
+        run: |
+          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cache the Rust build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/goatly-image/native/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+      - run: pnpm install --frozen-lockfile
+      - name: Cache the Playwright browser
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
+      - name: Install Playwright
+        run: |
+          npm install --global playwright@$PLAYWRIGHT_VERSION
+          echo "NODE_PATH=$(npm root --global)" >> "$GITHUB_ENV"
+      - name: Install the Playwright browser and its system packages
+        run: npx playwright install --with-deps chromium
+      - run: pnpm build
+      - run: pnpm --filter @goatly/image build:native
+      - name: Image tests
+        run: pnpm vitest run packages/goatly-image $CHANGED
+      - name: Build the libvips gallery example with Bun
+        working-directory: examples/gallery-libvips
+        run: |
+          rm -rf .cache public
+          bun --bun ../../packages/goatly/bin/goatly.js build
+          # every image the pages reference was written
+          for url in $(grep -oh '/static/[^" ,&)<]*' public/index.html public/about/index.html public/legacy/index.html public/photos/*/index.html | sort -u); do
+            test -s "public$url" || { echo "missing: $url"; exit 1; }
+          done
+
   bun:
     name: Bun (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -132,6 +230,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -183,10 +284,10 @@ jobs:
           grep -q "query workers: 2, heap budget 16 MB (GOATLY_WORKER_HEAP_MB)" build.log
           grep -q "dropped its caches" build.log
       - name: info with Bun
-        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun
+        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun $CHANGED
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
       - name: Renderer test with Bun
-        run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts
+        run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts $CHANGED
       - name: Build the Redact fixture with Bun
         working-directory: packages/goatly-redact/test/fixtures/redact
         run: bun --bun ../../../../goatly/bin/goatly.js build
@@ -197,7 +298,7 @@ jobs:
           packages/goatly-redact/test/redact-patches.test.ts
           packages/goatly-redact/test/redact-class-components.e2e.test.ts
           packages/goatly-redact/test/redact-document-metadata.e2e.test.ts
-          -t Bun
+          -t Bun $CHANGED
       # the Bun cases of the devtools: the panel in develop, the CLI and serve (on a site directory)
       - name: DevTools tests with Bun
         run: >-
@@ -205,7 +306,7 @@ jobs:
           packages/goatly-devtools/test/panel.e2e.test.ts
           packages/goatly-devtools/test/offline-cli.test.ts
           packages/goatly-devtools/test/offline-serve.e2e.test.ts
-          -t Bun
+          -t Bun $CHANGED
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
-        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun"
+        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun" $CHANGED

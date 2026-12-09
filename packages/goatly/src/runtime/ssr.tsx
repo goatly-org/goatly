@@ -10,6 +10,7 @@ import type { PageData, PageResources } from "./loader"
 import { isRedirect } from "./router"
 import { createHtmlAttributeCollector } from "./head-tags"
 import { headMarkupParts } from "./head-markup"
+import { inlineJson } from "./inline-json"
 
 export interface RenderPageInput {
   pagePath: string
@@ -40,6 +41,12 @@ export interface RenderPageOutput {
    * writePageFile), without joining them into `html` first
    */
   parts: string[]
+  /**
+   * What React rendered of the page, as it is in the document: the markup of the body (what the
+   * browser hydrates) and of the Head export. develop leaves it out of Vite's HTML transform, which
+   * would rewrite it (e.g. a `srcset`'s white space).
+   */
+  markup: string[]
   staticQueryHashes: string[]
 }
 
@@ -288,10 +295,8 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
     )
   }
 
-  const windowData = `/*<![CDATA[*/window.pagePath=${JSON.stringify(pagePath)};window.___renderedPath=${JSON.stringify(url)};window.___buildHash=${JSON.stringify(input.buildHash ?? "")};${
-    input.inlinePageData
-      ? `window.___pageData=${JSON.stringify(pageData).replace(/</g, "\\u003c")};`
-      : ""
+  const windowData = `/*<![CDATA[*/window.pagePath=${inlineJson(pagePath)};window.___renderedPath=${inlineJson(url)};window.___buildHash=${inlineJson(input.buildHash ?? "")};${
+    input.inlinePageData ? `window.___pageData=${inlineJson(pageData)};` : ""
   }/*]]>*/`
   postBodyComponents.push(
     createElement("script", {
@@ -361,6 +366,9 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
       return (html ??= parts.join(""))
     },
     parts,
+    // (in the order of the document: renderer's head resources and the Head export's markup, the
+    // rest of it, then the body)
+    markup: [preamble + head.meta, head.rest, body].filter(Boolean),
     staticQueryHashes: [...ssr.staticQueryUsage].sort(),
   }
 }

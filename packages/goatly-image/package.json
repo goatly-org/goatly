@@ -1,0 +1,83 @@
+{
+  "name": "@goatly/image",
+  "version": "0.0.0",
+  "private": true,
+  "description": "gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp for goatly, without sharp: images are processed by libvips through a Rust addon (the libvips crate)",
+  "keywords": [
+    "gatsby-plugin",
+    "gatsby-plugin-image",
+    "goatly",
+    "goatly-plugin",
+    "libvips"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-image"
+  },
+  "files": [
+    "dist",
+    "types",
+    "gatsby-node.js",
+    "gatsby-ssr.js",
+    "gatsby-worker.js",
+    "native/*.node",
+    "native/Cargo.toml",
+    "native/Cargo.lock",
+    "native/build.rs",
+    "native/src",
+    "scripts"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "browser": "./dist/runtime/index.browser.js",
+      "default": "./dist/runtime/index.js"
+    },
+    "./graphql-utils": {
+      "types": "./types/graphql-utils.d.ts",
+      "default": "./dist/node/graphql-utils.js"
+    },
+    "./sharp": {
+      "types": "./types/sharp.d.ts",
+      "default": "./dist/node/sharp.js"
+    },
+    "./gatsby-node": "./gatsby-node.js",
+    "./gatsby-ssr": "./gatsby-ssr.js",
+    "./gatsby-worker": "./gatsby-worker.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "build:native": "node scripts/build-native.mjs",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "dependencies": {
+    "magic-string": "^1.4.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.2.0",
+    "gatsby": "workspace:goatly@*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "^0.23.8",
+    "vite": "^8.4.1"
+  },
+  "peerDependencies": {
+    "gatsby": "*",
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "gatsby": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}

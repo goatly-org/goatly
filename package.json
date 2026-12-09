@@ -10,10 +10,14 @@
     "lint": "oxlint --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery typecheck"
+    "knip": "knip",
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
   },
   "devDependencies": {
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.1.0",
     "@types/node": "~22.18.0",
+    "knip": "^6.53.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "tsrs": "7.1.0-beta.tsrs9",
@@ -22,5 +26,5 @@
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
   },
-  "packageManager": "pnpm@10.34.9"
+  "packageManager": "pnpm@12.26.0"
 }
