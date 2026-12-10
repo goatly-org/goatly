@@ -33,17 +33,52 @@ function fail(message) {
   process.exit(1)
 }
 
+// the shared libraries an ELF64 little-endian file needs (DT_NEEDED in its dynamic section)
+function elfNeeded(data) {
+  const shoff = Number(data.readBigUInt64LE(0x28))
+  const shentsize = data.readUInt16LE(0x3a)
+  const shnum = data.readUInt16LE(0x3c)
+  const section = (i) => {
+    const at = shoff + i * shentsize
+    return {
+      type: data.readUInt32LE(at + 4),
+      offset: Number(data.readBigUInt64LE(at + 0x18)),
+      size: Number(data.readBigUInt64LE(at + 0x20)),
+      link: data.readUInt32LE(at + 0x28),
+    }
+  }
+  const needed = []
+  for (let i = 0; i < shnum; i++) {
+    const dynamic = section(i)
+    if (dynamic.type !== 6) continue // SHT_DYNAMIC
+    const strings = section(dynamic.link)
+    for (let at = dynamic.offset; at + 16 <= dynamic.offset + dynamic.size; at += 16) {
+      const tag = data.readBigInt64LE(at)
+      if (tag === 0n) break // DT_NULL
+      if (tag !== 1n) continue // DT_NEEDED
+      const start = strings.offset + Number(data.readBigUInt64LE(at + 8))
+      needed.push(data.toString("latin1", start, data.indexOf(0, start)))
+    }
+  }
+  return needed
+}
+
 // what the file says it is built for: "linux-x64-gnu", "linux-arm64-musl", "darwin-x64"… or null
 function builtFor(file) {
   const data = fs.readFileSync(file)
-  // ELF, 64-bit, little endian, a shared object (ET_DYN); glibc by its versioned symbols
-  // (GLIBC_2.x), musl by the C library an Alpine build needs (libc.musl-<arch>.so.1)
+  // ELF, 64-bit, little endian, a shared object (ET_DYN); glibc or musl by the C library it needs:
+  // glibc's libc.so.6, or musl's (libc.musl-<arch>.so.1 on Alpine, or libc.so, which musl's
+  // dynamic linker takes as itself and glibc never names)
   if (data.readUInt32BE(0) === 0x7f454c46 && data[4] === 2 && data[5] === 1) {
     if (data.readUInt16LE(16) !== 3) return null
     const arch = { 0x3e: "x64", 0xb7: "arm64" }[data.readUInt16LE(18)]
-    const glibc = data.includes("GLIBC_2.")
-    const musl = data.includes("libc.musl-")
-    if (!arch || glibc === musl) return null
+    const needed = elfNeeded(data)
+    const glibc = needed.includes("libc.so.6")
+    const musl = needed.some((n) => n === "libc.so" || /^(libc\.musl|ld-musl)-/.test(n))
+    if (!arch || glibc === musl) {
+      console.error(`${file}: ELF, machine ${data.readUInt16LE(18)}, needs ${needed.join(", ")}`)
+      return null
+    }
     return `linux-${arch}-${musl ? "musl" : "gnu"}`
   }
   // Mach-O 64-bit, arm64 or x86-64, a dynamic library or a bundle
