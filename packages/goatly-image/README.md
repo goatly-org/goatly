@@ -44,7 +44,8 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental. On Linux (glibc, x64 and arm64) and macOS (arm64) it installs ready to use:
+It is experimental. On Linux (glibc and musl, x64 and arm64) and macOS (Apple silicon and Intel)
+it installs ready to use:
 the addon is prebuilt, with libvips from sharp's own prebuilt packages (see
 [Installation](#installation)).
 [`examples/gallery-libvips`](../../examples/gallery-libvips) is a site that uses it.
@@ -76,11 +77,14 @@ every Node.js version and Bun), and with libvips through an optional dependency,
 image libraries, AVIF and MozJPEG included, in one library of about 19 MB). The package managers
 install the one for the platform only:
 
-| Platform                                                             | libvips                           |
-| -------------------------------------------------------------------- | --------------------------------- |
-| Linux, glibc 2.34 or later, x64 (Ubuntu 22.04+, Debian 12+, RHEL 9+) | `@img/sharp-libvips-linux-x64`    |
-| Linux, glibc 2.34 or later, arm64                                    | `@img/sharp-libvips-linux-arm64`  |
-| macOS, arm64                                                         | `@img/sharp-libvips-darwin-arm64` |
+| Platform                                                             | libvips                              |
+| -------------------------------------------------------------------- | ------------------------------------ |
+| Linux, glibc 2.34 or later, x64 (Ubuntu 22.04+, Debian 12+, RHEL 9+) | `@img/sharp-libvips-linux-x64`       |
+| Linux, glibc 2.34 or later, arm64                                    | `@img/sharp-libvips-linux-arm64`     |
+| Linux, musl 1.2.5 or later, x64 (Alpine 3.20+)                       | `@img/sharp-libvips-linuxmusl-x64`   |
+| Linux, musl 1.2.5 or later, arm64 (Alpine 3.20+)                     | `@img/sharp-libvips-linuxmusl-arm64` |
+| macOS, arm64 (Apple silicon)                                         | `@img/sharp-libvips-darwin-arm64`    |
+| macOS, x64 (Intel)                                                   | `@img/sharp-libvips-darwin-x64`      |
 
 The addon looks for that package in `node_modules`, next to `@goatly/image` or in its own
 `node_modules` (npm, pnpm, Yarn with `nodeLinker: node-modules`, Bun; not Yarn Plug'n'Play). Keep
@@ -93,7 +97,7 @@ sharp's libvips packages are LGPL-3.0-or-later; the addon links them dynamically
 
 ### Building the addon
 
-Elsewhere (Alpine and other musl systems, Intel Macs, Windows, an older glibc), build the addon
+Elsewhere (Windows, other architectures, an older glibc or musl), build the addon
 from source in the installed package, and again after a reinstall or an update replaces the
 package. It needs [Rust](https://rustup.rs) and the system's libvips 8.15 or later with its
 development files, which the addon then links (the machine that builds the site needs libvips, not

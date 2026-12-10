@@ -230,7 +230,7 @@ jobs:
             test -s "public$url" || { echo "missing: $url"; exit 1; }
           done
 
-  # @goatly/image's prebuilt addons (scripts/platform.mjs), which link the libvips of sharp's
+  # @goatly/image's prebuilt glibc and macOS addons (scripts/platform.mjs), which link the libvips of sharp's
   # @img/sharp-libvips-<platform> packages: built and tested on the runners the Publish workflow
   # builds them on, without a system libvips (the check fails if the addon loads one)
   image-prebuilt:
@@ -246,6 +246,8 @@ jobs:
             os: ubuntu-24.04-arm
           - target: darwin-arm64
             os: macos-15
+          - target: darwin-x64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
@@ -277,6 +279,31 @@ jobs:
         run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
+
+  # the musl addons, in Alpine (scripts/musl.sh: the build, the check and the image tests), as the
+  # Publish workflow builds them
+  image-prebuilt-musl:
+    name: Image addon (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64-musl
+            os: ubuntu-24.04
+          - target: linux-arm64-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
+      - name: Build and test in Alpine
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e TARGET -e CHANGED
+          node:24-alpine sh packages/goatly-image/scripts/musl.sh test
 
   bun:
     name: Bun (${{ matrix.name }})

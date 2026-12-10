@@ -33,5 +33,8 @@ export function binaryName(platform = process.platform, arch = process.arch) {
 export const prebuilt = [
   "goatly-image.linux-x64-gnu.node",
   "goatly-image.linux-arm64-gnu.node",
+  "goatly-image.linux-x64-musl.node",
+  "goatly-image.linux-arm64-musl.node",
   "goatly-image.darwin-arm64.node",
+  "goatly-image.darwin-x64.node",
 ]

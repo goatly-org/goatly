@@ -14,8 +14,9 @@ name: Publish
 #   plan     checks that a push is the release pull request's merge, then lists the versions that
 #            aren't on npm, installing nothing: without any, the run ends
 #   addon    builds @goatly/image's prebuilt addons (Rust, linked to the libvips of sharp's
-#            @img/sharp-libvips-<platform> packages), one runner per platform, without the OIDC
-#            permission, and checks that each loads that libvips and resizes an image
+#            @img/sharp-libvips-<platform> packages), one runner per platform (the musl ones in
+#            Alpine: addon-musl), without the OIDC permission, and checks that each loads that
+#            libvips and resizes an image
 #   pack     builds the packages and packs them, with the addons in @goatly/image, without the
 #            OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
@@ -120,6 +121,8 @@ jobs:
             os: ubuntu-24.04-arm
           - target: darwin-arm64
             os: macos-15
+          - target: darwin-x64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@v7
         with:
@@ -148,9 +151,42 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # the musl addons, built and checked in Alpine (packages/goatly-image/scripts/musl.sh), as CI
+  # builds and tests them (the image-prebuilt-musl job in ci.yml)
+  addon-musl:
+    name: Build the image addon (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.pending != ''
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: linux-x64-musl
+            os: ubuntu-24.04
+          - target: linux-arm64-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and check in Alpine
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e TARGET
+          node:24-alpine sh packages/goatly-image/scripts/musl.sh release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          if-no-files-found: error
+          retention-days: 30
+
   pack:
     name: Build and pack
-    needs: [plan, addon]
+    needs: [plan, addon, addon-musl]
     if: needs.plan.outputs.pending != ''
     runs-on: starsling-ubuntu-26.04
     permissions:

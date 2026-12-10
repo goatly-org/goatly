@@ -37,6 +37,11 @@ function sharpLibvips() {
 }
 const env = { ...process.env }
 delete env.GOATLY_IMAGE_SHARP_LIBVIPS
+// a cdylib on musl links the C library dynamically (rustup's musl targets link it statically by
+// default, which they can't do for a shared library)
+if (binaryName().includes("-musl")) {
+  env.RUSTFLAGS = `${env.RUSTFLAGS ?? ""} -C target-feature=-crt-static`.trim()
+}
 const bundled = sharpLibvips()
 if (bundled) {
   const { version } = JSON.parse(fs.readFileSync(path.join(bundled, "package.json"), "utf8"))

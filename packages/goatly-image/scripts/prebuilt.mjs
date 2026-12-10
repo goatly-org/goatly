@@ -33,29 +33,29 @@ function fail(message) {
   process.exit(1)
 }
 
-// what the file's header says it is built for: "linux-x64", "linux-arm64", "darwin-arm64" or null
+// what the file says it is built for: "linux-x64-gnu", "linux-arm64-musl", "darwin-x64"… or null
 function builtFor(file) {
-  const header = Buffer.alloc(20)
-  const fd = fs.openSync(file, "r")
-  try {
-    fs.readSync(fd, header, 0, header.length, 0)
-  } finally {
-    fs.closeSync(fd)
+  const data = fs.readFileSync(file)
+  // ELF, 64-bit, little endian, a shared object (ET_DYN); glibc by its versioned symbols
+  // (GLIBC_2.x), musl by the C library an Alpine build needs (libc.musl-<arch>.so.1)
+  if (data.readUInt32BE(0) === 0x7f454c46 && data[4] === 2 && data[5] === 1) {
+    if (data.readUInt16LE(16) !== 3) return null
+    const arch = { 0x3e: "x64", 0xb7: "arm64" }[data.readUInt16LE(18)]
+    const glibc = data.includes("GLIBC_2.")
+    const musl = data.includes("libc.musl-")
+    if (!arch || glibc === musl) return null
+    return `linux-${arch}-${musl ? "musl" : "gnu"}`
   }
-  // ELF, 64-bit, little endian, a shared object (ET_DYN)
-  if (header.readUInt32BE(0) === 0x7f454c46 && header[4] === 2 && header[5] === 1) {
-    if (header.readUInt16LE(16) !== 3) return null
-    return { 0x3e: "linux-x64", 0xb7: "linux-arm64" }[header.readUInt16LE(18)] ?? null
-  }
-  // Mach-O 64-bit, arm64, a dynamic library or a bundle
-  if (header.readUInt32LE(0) === 0xfeedfacf && header.readUInt32LE(4) === 0x0100000c) {
-    return [6, 8].includes(header.readUInt32LE(12)) ? "darwin-arm64" : null
+  // Mach-O 64-bit, arm64 or x86-64, a dynamic library or a bundle
+  if (data.readUInt32LE(0) === 0xfeedfacf && [6, 8].includes(data.readUInt32LE(12))) {
+    const arch = { 0x0100000c: "arm64", 0x01000007: "x64" }[data.readUInt32LE(4)]
+    return arch ? `darwin-${arch}` : null
   }
   return null
 }
 
-// "goatly-image.linux-x64-gnu.node" -> "linux-x64"
-const platformOf = (name) => /^goatly-image\.([a-z0-9]+-[a-z0-9]+)/.exec(name)?.[1]
+// "goatly-image.linux-x64-gnu.node" -> "linux-x64-gnu"
+const platformOf = (name) => /^goatly-image\.(.+)\.node$/.exec(name)?.[1]
 
 // "goatly-image.linux-x64-gnu.node" -> "@img/sharp-libvips-linux-x64" (scripts/platform.mjs)
 function libvipsPackageOf(name) {
