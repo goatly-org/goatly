@@ -2,6 +2,7 @@ packages:
   - packages/*
   - packages/goatly/test/fixtures/*
   - packages/goatly-redact/test/fixtures/*
+  - packages/goatly-preact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
   - packages/goatly-compat-gatsby-theme-i18n-react-i18next/test/fixtures/*
   - examples/*

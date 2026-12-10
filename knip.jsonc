@@ -46,6 +46,11 @@
       // test/use-id.test.ts loads React from goatly's dependencies
       "ignoreDependencies": ["react", "react-dom"],
     },
+    "packages/goatly-preact": {
+      "tsdown": false,
+      "entry": ["src/index.ts", "src/renderer.ts", "src/runtime/{shared,server,client,refresh}.ts"],
+      "project": ["src/**", "test/**"],
+    },
     "packages/goatly-image": {
       "entry": ["scripts/*.mjs", "bench/*.mjs"],
       // not imported: goatly ("gatsby") is a dependency so that `pnpm -r build` builds it first.
