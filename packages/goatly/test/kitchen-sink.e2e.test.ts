@@ -548,6 +548,36 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (goatly serve)", ()
     await page.close()
   })
 
+  it("renders the latest location when an earlier one's page loads slower (back, then forward)", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.goto(url("/about"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    await page.click("#to-scripts")
+    await page.waitForSelector("#to-about")
+    // a new document on /scripts: the about page is not loaded, and its data comes late
+    let released = false
+    await page.route("**/page-data/about/page-data.json", async (route: any) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      released = true
+      await route.continue()
+    })
+    await page.reload()
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    await page.evaluate(() => ((window as any).__noReload = true))
+    // back to /about (its page loads), then forward to /scripts (on screen) before it has
+    await page.evaluate(() => history.back())
+    await page.waitForURL(url("/about"))
+    await page.evaluate(() => history.forward())
+    await page.waitForURL(url("/scripts"))
+    await expect.poll(() => released, { timeout: 5000 }).toBe(true)
+    await page.waitForTimeout(300)
+    expect(await page.textContent("h1")).toBe("Scripts")
+    expect(page.url()).toBe(url("/scripts"))
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
   it("handles links to a fragment of the page like Gatsby (route updates, scroll, focus)", async () => {
     const { page, errors } = await newPage(browser)
     await page.setViewportSize({ width: 800, height: 600 })
