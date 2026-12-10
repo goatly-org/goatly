@@ -172,7 +172,9 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       )
       // the place in the source file (not mapped twice: Node maps the module runner's stacks)
       expect(overlay.file).toBe("src/pages/render.tsx:2:9")
-      expect(overlay.frame).toMatch(/^2 +\|   throw new Error\("thrown while rendering"\)/m)
+      expect(overlay.frame).toMatch(
+        /^╭─\[src\/pages\/render\.tsx:2:9\]\n 1 │ .*\n 2 │   throw new Error\("thrown while rendering"\)\n {3}· {9}───\n/,
+      )
       expect(overlay.stack).toMatch(/frames? in node_modules/)
       await page.close()
     })
@@ -186,7 +188,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       )
       // mapped from the module the browser ran to the source file
       expect(overlay.file).toBe("src/pages/browser.tsx:2:44")
-      expect(overlay.frame).toMatch(/^2 +\|   if \(typeof window/m)
+      expect(overlay.frame).toMatch(/^ 2 │   if \(typeof window/m)
       expect(overlay.stack).toContain("at Browser (src/pages/browser.tsx:2:44)")
       await page.close()
     })
@@ -219,7 +221,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       )
       expect(overlay.message).toContain("GraphiQL (/___graphql)")
       expect(overlay.file).toBe("src/pages/query.tsx:9:9")
-      expect(overlay.frame).toMatch(/^9 +\| {9}nosuch\n +\| {9}\^$/m)
+      expect(overlay.frame).toMatch(/^ +9 │ {9}nosuch\n +· {9}──────$/m)
       // the page keeps the data of its last good query, as in Gatsby
       expect((await shown(page)).page).toBe("Overlay")
 
