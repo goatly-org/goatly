@@ -56,6 +56,10 @@
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    "packages/goatly-source-filesystem": {
+      // test/parity.test.ts runs it in a child process (and requires it with createRequire)
+      "entry": ["test/run-original.cjs"],
+    },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
       "gatsby": true,
@@ -67,6 +71,12 @@
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
       "entry": ["*.mjs"],
+    },
+    "examples/benchmark": {
+      // the benchmark scripts, as in examples/*
+      "entry": ["*.mjs"],
+      // the plugin that gatsby-config uses with SOURCE_FILESYSTEM=goatly
+      "ignoreDependencies": ["@goatly/source-filesystem"],
     },
     "examples/gallery-libvips": {
       // @goatly/image: imports of gatsby-plugin-image resolve to it

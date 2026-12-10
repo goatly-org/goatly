@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createNodeId } from "gatsby/utils"
 import { removeSite } from "../../goatly/test/e2e-helpers"
 
 /**
@@ -13,6 +15,15 @@ import { removeSite } from "../../goatly/test/e2e-helpers"
  */
 
 const fixture = path.resolve(import.meta.dirname, "fixtures/site")
+// gatsby-source-filesystem 5.16 itself, installed for examples/blog
+const originalDir = (() => {
+  try {
+    const blog = path.resolve(import.meta.dirname, "../../../examples/blog/package.json")
+    return path.dirname(createRequire(blog).resolve("gatsby-source-filesystem/package.json"))
+  } catch {
+    return undefined
+  }
+})()
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
 const hasBun = spawnSync("bun", ["--version"]).status === 0
 const RUNTIMES = [
@@ -23,11 +34,12 @@ const RUNTIMES = [
 let site: string
 let runtime = RUNTIMES[0]!
 
-function build() {
+function build(env: Record<string, string> = {}) {
   const result = spawnSync(runtime.command, [...runtime.args, "build"], {
     cwd: site,
     encoding: "utf8",
     stdio: "pipe",
+    env: { ...process.env, ...env },
   })
   const output = `${result.stdout}${result.stderr}`
   if (result.status !== 0) throw new Error(`The build failed:\n${output}`)
@@ -82,6 +94,14 @@ for (const r of RUNTIMES)
       // MD5 of the content, and with fastHash modification time and inode
       expect(hello.internal.contentDigest).toMatch(/^[0-9a-f]{32}$/)
       expect(logo.internal.contentDigest).toMatch(/^\d+(\.\d+)?\d+$/)
+      // the nodes of gatsby-source-filesystem, which the package replaces (its package.json), with
+      // the same ids; also those of the package installed as gatsby-source-filesystem (fixtures/site)
+      for (const file of index().allFile.nodes) {
+        expect(file.internal.owner).toBe("gatsby-source-filesystem")
+        expect(file.id).toBe(
+          createNodeId(path.resolve(file.absolutePath), "gatsby-source-filesystem"),
+        )
+      }
     })
 
     it("copies files to public/static for publicURL", () => {
@@ -141,6 +161,20 @@ for (const r of RUNTIMES)
         index().allDirectory.nodes.map((d: any) => `${d.sourceInstanceName}:${d.relativePath}`),
       ).toContain("content:new")
       expect(fs.existsSync(path.join(site, "public/blog/second-post/index.html"))).toBe(false)
+    })
+
+    it("shares the File type with gatsby-source-filesystem's own helpers", () => {
+      // (createFileNodeFromBuffer creates its node as gatsby-source-filesystem's, see gatsby-node.mjs)
+      build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
+      const fromBuffer = index().allFile.nodes.find((f: any) => f.name === "from-buffer")
+      expect(fromBuffer).toMatchObject({ sourceInstanceName: "__PROGRAMMATIC__", extension: "txt" })
+      expect(fromBuffer.internal.owner).toBe("gatsby-source-filesystem")
+      // (publicURL is this package's field)
+      expect(fs.readFileSync(path.join(site, "public", fromBuffer.publicURL), "utf8")).toBe(
+        "From a buffer.\n",
+      )
+      build()
+      expect(index().allFile.nodes.find((f: any) => f.name === "from-buffer")).toBeUndefined()
     })
 
     it("keeps the digests of unchanged files", () => {

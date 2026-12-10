@@ -6,7 +6,8 @@ export default {
       options: { name: "content", path: "./content", ignore: ["**/*.draft.md"] },
     },
     {
-      resolve: "@goatly/source-filesystem",
+      // (the package installed under the old name, see package.json)
+      resolve: "gatsby-source-filesystem",
       options: { name: "assets", path: `${import.meta.dirname}/assets`, fastHash: true },
     },
     "gatsby-transformer-remark",

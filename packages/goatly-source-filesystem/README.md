@@ -5,9 +5,13 @@
 xstate, fs-extra, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5, mime 4
 and picomatch: 4 packages, against 107 for gatsby-source-filesystem.
 
-Sites keep their code and their queries: the nodes have the same fields and values (except their
-ids, see [Differences](#differences-to-gatsby-source-filesystem)), so transformer plugins such as
-gatsby-transformer-remark and gatsby-transformer-sharp work with them as before.
+Sites keep their code and their queries: the nodes have the same ids, fields and values, so
+transformer plugins such as gatsby-transformer-remark and gatsby-transformer-sharp work with them as
+before. goatly registers the plugin under gatsby-source-filesystem's name (`"goatly": { "replaces":
+"gatsby-source-filesystem" }` in its `package.json`), which makes the nodes' ids and
+`internal.owner` gatsby-source-filesystem's. File nodes that other plugins create with
+gatsby-source-filesystem's own helpers, such as `createRemoteFileNode` in source plugins, are
+created under that name too, so both kinds share the `File` type in one site.
 
 ```ts
 // gatsby-config.ts
@@ -30,8 +34,8 @@ export const onCreateNode = ({ node, getNode, actions }) => {
 ```
 
 It is not published to npm yet, and it sources local files only: `createRemoteFileNode` and
-`createFileNodeFromBuffer` are not there yet. Sites and plugins that use them keep
-gatsby-source-filesystem for now; both can be installed side by side.
+`createFileNodeFromBuffer` are not there yet. Plugins that call them keep using their own
+gatsby-source-filesystem dependency.
 
 - [Installation](#installation)
 - [Plugin options](#plugin-options)
@@ -57,8 +61,9 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 { "dependencies": { "gatsby-source-filesystem": "workspace:@goatly/source-filesystem@*" } }
 ```
 
-Installed under the old name, it replaces gatsby-source-filesystem for every plugin of the site:
-plugins that import `createRemoteFileNode` or `createFileNodeFromBuffer` from it fail.
+Plugins that depend on gatsby-source-filesystem themselves get their own copy. A plugin that
+gets the site's instead (a peer dependency) and calls `createRemoteFileNode` or
+`createFileNodeFromBuffer` fails, as they are not there yet.
 
 ## Plugin options
 
@@ -80,7 +85,7 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
   a transformer made from one) and `loadNodeContent`, with gatsby-source-filesystem's types
   (`FileSystemNode`, `FileSystemConfig`, `CreateFilePathArgs`).
 - `@goatly/source-filesystem/create-file-node`: `createFileNode(path, createNodeId, pluginOptions?,
-cache?)`, the node of a file or directory, as `gatsby-source-filesystem/create-file-node` exports it.
+  cache?)`, the node of a file or directory, as `gatsby-source-filesystem/create-file-node` exports it.
 
 ## How it works
 
@@ -101,17 +106,34 @@ cache?)`, the node of a file or directory, as `gatsby-source-filesystem/create-f
 
 ## Performance
 
+On the 20,000 Markdown posts of [`examples/benchmark`](../../examples/benchmark) (21,022 pages, with
+gatsby-transformer-remark), on Node 22 on a 4-core Linux VM, medians of 3 builds in seconds:
+
+|                                             | gatsby-source-filesystem | @goatly/source-filesystem |
+| ------------------------------------------- | -----------------------: | ------------------------: |
+| source and transform nodes, cold build      |                     7.96 |                      7.30 |
+| source and transform nodes, warm build      |                     2.00 |                      0.71 |
+| warm build                                  |                     4.40 |                      3.17 |
+| with `fastHash`: source and transform, cold |                     7.62 |                      6.83 |
+| with `fastHash`: source and transform, warm |                     1.63 |                      0.55 |
+| with `fastHash`: warm build                 |                     4.29 |                      3.14 |
+
+A warm build, where nothing changed, is 1.4× faster: it reads no file and one cache entry. In a
+cold build most of the step is gatsby-transformer-remark's, and the whole build (49–56 s with
+either plugin) varies more than the difference. To reproduce:
+`cd examples/benchmark && node generate.mjs 20000 && SOURCE_FILESYSTEM=goatly pnpm build`
+(`FAST_HASH=1` for `fastHash`), and `pnpm build` again for a warm build.
+
 ## Differences to gatsby-source-filesystem
 
-- **Node ids** differ: `createNodeId` makes them from the plugin's name, `@goatly/source-filesystem`
-  (also with the old name: it is the one in `package.json`), which is also the nodes'
-  `internal.owner`. Queries that select nodes by path or name, and parent and child links, are not
-  affected. Switching a site from one plugin to the other recreates its nodes.
+- **The plugin's name** in goatly's output (timings, errors) is gatsby-source-filesystem, and it
+  uses gatsby-source-filesystem's plugin cache.
 - **Media types**: `internal.mediaType` comes from mime 4, with mime 3's type where the two differ (13
   extensions, such as `js`, `mjs` and `sql`): the same type for every extension that
   gatsby-source-filesystem knows. The 69 extensions that only mime 4 knows (such as `avci`, `jxl` and
   `ipynb`) get theirs instead of `application/octet-stream`.
-- **Links** that lead to a directory that contains them are not followed again.
+- **Links** that lead to a directory that contains them are not followed again
+  (gatsby-source-filesystem follows them until the system refuses the path, and the build fails).
 - **`publicURL`** copies through a temporary file renamed into place, so that goatly's query
   workers can copy the same file at the same time. A copy that fails stops the build with
   gatsby-source-filesystem's error `gatsby-source-filesystem_10001` (there, the error of the copy

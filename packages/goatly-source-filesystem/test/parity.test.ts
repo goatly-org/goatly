@@ -27,11 +27,11 @@ const packageDir = (() => {
 const requireFromOriginal = packageDir
   ? createRequire(path.join(packageDir, "package.json"))
   : undefined
-const original = packageDir && {
-  createFileNode: requireFromOriginal!("./create-file-node").createFileNode,
-  createFilePath: requireFromOriginal!("./create-file-path"),
-  mime: requireFromOriginal!("mime"),
-  prettyBytes: requireFromOriginal!("pretty-bytes"),
+const original = requireFromOriginal && {
+  createFileNode: requireFromOriginal("./create-file-node").createFileNode,
+  createFilePath: requireFromOriginal("./create-file-path"),
+  mime: requireFromOriginal("mime"),
+  prettyBytes: requireFromOriginal("pretty-bytes"),
 }
 const { ignoreFor } = createRequire(import.meta.url)("./run-original.cjs")
 

@@ -1,5 +1,24 @@
+import { createRequire } from "node:module"
 import path from "node:path"
-import { createFilePath } from "@goatly/source-filesystem"
+// (installed under the old name, see package.json)
+import { createFilePath } from "gatsby-source-filesystem"
+
+// ORIGINAL_SOURCE_FILESYSTEM (test/build.e2e.test.ts): the directory of gatsby-source-filesystem
+// 5.16, whose createFileNodeFromBuffer creates a File node, as source plugins create them
+export const sourceNodes = async ({ actions, createNodeId, getCache }) => {
+  if (!process.env.ORIGINAL_SOURCE_FILESYSTEM) return
+  const { createFileNodeFromBuffer } = createRequire(import.meta.url)(
+    process.env.ORIGINAL_SOURCE_FILESYSTEM,
+  )
+  await createFileNodeFromBuffer({
+    buffer: Buffer.from("From a buffer.\n"),
+    name: "from-buffer",
+    ext: ".txt",
+    createNode: actions.createNode,
+    createNodeId,
+    getCache,
+  })
+}
 
 export const onCreateNode = ({ node, getNode, actions }) => {
   if (node.internal.type === "MarkdownRemark")

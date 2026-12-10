@@ -5,6 +5,7 @@
   "dependencies": {
     "@goatly/source-filesystem": "workspace:*",
     "gatsby": "workspace:goatly@*",
+    "gatsby-source-filesystem": "workspace:@goatly/source-filesystem@*",
     "gatsby-transformer-remark": "^6.16.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -61,5 +61,8 @@
   },
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  },
+  "goatly": {
+    "replaces": "gatsby-source-filesystem"
   }
 }

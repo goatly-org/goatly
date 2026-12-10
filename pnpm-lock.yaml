@@ -226,6 +226,9 @@ importers:
       '@goatly/redact':
         specifier: workspace:*
         version: link:../../packages/goatly-redact
+      '@goatly/source-filesystem':
+        specifier: workspace:*
+        version: link:../../packages/goatly-source-filesystem
       '@tanstack/redact':
         specifier: 0.3.1
         version: 0.3.1(vite@8.4.1)
@@ -632,6 +635,9 @@ importers:
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
+      gatsby-source-filesystem:
+        specifier: workspace:@goatly/source-filesystem@*
+        version: link:../../..
       gatsby-transformer-remark:
         specifier: ^6.16.0
         version: 6.16.0(gatsby@packages+goatly)

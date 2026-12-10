@@ -14,6 +14,8 @@ export const query = graphql`
   {
     allFile(sort: [{ sourceInstanceName: ASC }, { relativePath: ASC }]) {
       nodes {
+        id
+        absolutePath
         relativePath
         relativeDirectory
         sourceInstanceName
@@ -24,6 +26,7 @@ export const query = graphql`
         internal {
           mediaType
           contentDigest
+          owner
         }
       }
     }
