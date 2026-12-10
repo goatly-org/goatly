@@ -895,6 +895,8 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
+  [`@goatly/source-filesystem`](packages/goatly-source-filesystem) (gatsby-source-filesystem's
+  local files without chokidar 3, xstate, fs-extra and gatsby-core-utils; not published yet),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),

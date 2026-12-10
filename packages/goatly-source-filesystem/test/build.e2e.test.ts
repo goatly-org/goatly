@@ -1,0 +1,156 @@
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { removeSite } from "../../goatly/test/e2e-helpers"
+
+/**
+ * A site with two @goatly/source-filesystem sources (one with `fastHash`, one with an `ignore`
+ * option) and gatsby-transformer-remark, built cold and again after its files changed, with Node
+ * and with Bun (where it is installed). The fixture is copied to a temporary directory, so that
+ * the test can change its files.
+ */
+
+const fixture = path.resolve(import.meta.dirname, "fixtures/site")
+const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
+const hasBun = spawnSync("bun", ["--version"]).status === 0
+const RUNTIMES = [
+  { name: "Node", command: process.execPath, args: [bin], enabled: true },
+  { name: "Bun", command: "bun", args: ["--bun", bin], enabled: hasBun },
+]
+
+let site: string
+let runtime = RUNTIMES[0]!
+
+function build() {
+  const result = spawnSync(runtime.command, [...runtime.args, "build"], {
+    cwd: site,
+    encoding: "utf8",
+    stdio: "pipe",
+  })
+  const output = `${result.stdout}${result.stderr}`
+  if (result.status !== 0) throw new Error(`The build failed:\n${output}`)
+  return output
+}
+
+const index = () =>
+  JSON.parse(fs.readFileSync(path.join(site, "public/page-data/index/page-data.json"), "utf8"))
+    .result.data as Record<string, any>
+const files = () =>
+  index().allFile.nodes.map((f: any) => `${f.sourceInstanceName}:${f.relativePath}`) as string[]
+
+function copyFixture() {
+  site = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-source-filesystem-site-"))
+  fs.cpSync(fixture, site, {
+    recursive: true,
+    filter: (src) => !/[\\/](node_modules|\.cache|public)$/.test(src),
+  })
+  fs.symlinkSync(
+    fs.realpathSync(path.join(fixture, "node_modules")),
+    path.join(site, "node_modules"),
+    "dir",
+  )
+}
+
+for (const r of RUNTIMES)
+  describe.runIf(r.enabled)(`e2e: build with ${r.name}`, () => {
+    beforeAll(() => {
+      runtime = r
+      copyFixture()
+    })
+    afterAll(() => removeSite(site))
+
+    it("sources the files and directories that are not ignored", () => {
+      build()
+      expect(files()).toEqual([
+        "assets:logo.svg",
+        "assets:nested/data.txt",
+        "content:blog/index.md",
+        "content:blog/second-post.md",
+        "content:hello.md",
+      ])
+      expect(
+        index().allDirectory.nodes.map((d: any) => `${d.sourceInstanceName}:${d.relativePath}`),
+      ).toEqual(["assets:", "assets:nested", "content:", "content:blog"])
+      const [logo, data, , , hello] = index().allFile.nodes
+      expect(logo).toMatchObject({ extension: "svg", relativeDirectory: "", prettySize: "100 B" })
+      expect(logo.internal.mediaType).toBe("image/svg+xml")
+      expect(data).toMatchObject({ relativeDirectory: "nested", name: "data" })
+      expect(data.internal.mediaType).toBe("text/plain")
+      expect(hello.internal.mediaType).toBe("text/markdown")
+      // MD5 of the content, and with fastHash modification time and inode
+      expect(hello.internal.contentDigest).toMatch(/^[0-9a-f]{32}$/)
+      expect(logo.internal.contentDigest).toMatch(/^\d+(\.\d+)?\d+$/)
+    })
+
+    it("copies files to public/static for publicURL", () => {
+      for (const file of index().allFile.nodes) {
+        expect(file.publicURL).toBe(
+          `/static/${file.internal.contentDigest}/${file.relativePath.split("/").pop()}`,
+        )
+        const source = path.join(site, file.sourceInstanceName, file.relativePath)
+        expect(fs.readFileSync(path.join(site, "public", file.publicURL), "utf8")).toBe(
+          fs.readFileSync(source, "utf8"),
+        )
+      }
+    })
+
+    it("gives transformers the content of the files, and createFilePath their paths", () => {
+      expect(
+        index().allMarkdownRemark.nodes.map((n: any) => [
+          n.fields.slug,
+          n.frontmatter.title,
+          n.html,
+        ]),
+      ).toEqual([
+        ["/blog/", "Blog", "<p>All the posts.</p>"],
+        ["/blog/second-post/", "Second post", "<p>The second post.</p>"],
+        ["/hello/", "Hello", "<p>Hello from <strong>goatly</strong>.</p>"],
+      ])
+      expect(
+        fs.readFileSync(path.join(site, "public/blog/second-post/index.html"), "utf8"),
+      ).toContain("<p>The second post.</p>")
+    })
+
+    it("sources changed, added and deleted files in the next build", () => {
+      const before = index().allFile.nodes.find((f: any) => f.relativePath === "hello.md")
+      fs.writeFileSync(path.join(site, "content/hello.md"), "---\ntitle: Hello\n---\n\nChanged.\n")
+      fs.rmSync(path.join(site, "content/blog/second-post.md"))
+      fs.mkdirSync(path.join(site, "content/new"))
+      fs.writeFileSync(
+        path.join(site, "content/new/post.md"),
+        "---\ntitle: New\n---\n\nNew post.\n",
+      )
+      build()
+      expect(files()).toEqual([
+        "assets:logo.svg",
+        "assets:nested/data.txt",
+        "content:blog/index.md",
+        "content:hello.md",
+        "content:new/post.md",
+      ])
+      const after = index().allFile.nodes.find((f: any) => f.relativePath === "hello.md")
+      expect(after.internal.contentDigest).not.toBe(before.internal.contentDigest)
+      expect(index().allMarkdownRemark.nodes.map((n: any) => [n.fields.slug, n.html])).toEqual([
+        ["/blog/", "<p>All the posts.</p>"],
+        ["/hello/", "<p>Changed.</p>"],
+        ["/new/post/", "<p>New post.</p>"],
+      ])
+      expect(
+        index().allDirectory.nodes.map((d: any) => `${d.sourceInstanceName}:${d.relativePath}`),
+      ).toContain("content:new")
+      expect(fs.existsSync(path.join(site, "public/blog/second-post/index.html"))).toBe(false)
+    })
+
+    it("keeps the digests of unchanged files", () => {
+      const before = Object.fromEntries(
+        index().allFile.nodes.map((f: any) => [f.relativePath, f.internal.contentDigest]),
+      )
+      build()
+      const after = Object.fromEntries(
+        index().allFile.nodes.map((f: any) => [f.relativePath, f.internal.contentDigest]),
+      )
+      expect(after).toEqual(before)
+    })
+  })

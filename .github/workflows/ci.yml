@@ -324,3 +324,10 @@ jobs:
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
         run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun" $CHANGED
+      # @goatly/source-filesystem on Bun: builds, and develop's watcher (chokidar)
+      - name: source-filesystem tests with Bun
+        run: >-
+          pnpm vitest run
+          packages/goatly-source-filesystem/test/build.e2e.test.ts
+          packages/goatly-source-filesystem/test/develop.e2e.test.ts
+          -t Bun $CHANGED

@@ -3,6 +3,7 @@ packages:
   - packages/goatly/test/fixtures/*
   - packages/goatly-redact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
+  - packages/goatly-source-filesystem/test/fixtures/*
   - examples/*
   - www
 
