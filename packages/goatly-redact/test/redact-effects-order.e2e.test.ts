@@ -168,14 +168,16 @@ const SPECIAL: Record<string, string> = { AFTER_PAGE: "after page effect", HOME:
 const log = (entries: string) => entries.split(/\s+/).map((e) => SPECIAL[e] ?? e)
 
 /** the page's effects when it mounts (layout effects, then passive effects; child first) */
-const MOUNT = `L+G1 L+C1 L+G2 L+G3 L+C2 L+C3 L+P L+S L+x.child L+x L+y.child L+y L+z.child L+z L+X L+Y
-  +G1 +C1 +G2 +G3 +C2 +C3 +pair1 +pair2 +P +S +x.child +x +y.child +y +z.child +z +X +Y`
+const MOUNT_LAYOUT =
+  "L+G1 L+C1 L+G2 L+G3 L+C2 L+C3 L+P L+S L+x.child L+x L+y.child L+y L+z.child L+z L+X L+Y"
+const MOUNT_PASSIVE =
+  "+G1 +C1 +G2 +G3 +C2 +C3 +pair1 +pair2 +P +S +x.child +x +y.child +y +z.child +z +X +Y"
 
 /** what React 19 logs: the page after hydration, then after clicking each button */
 const REACT = {
-  // AfterPage (rendered by wrapRootElement after the page), then onRouteUpdate (the first page's,
-  // like Gatsby) and onInitialClientRender come last
-  hydrate: log(`${MOUNT} AFTER_PAGE onRouteUpdate onInitialClientRender`),
+  // onRouteUpdate (the first page's, like Gatsby) after the layout effects, before the effects;
+  // AfterPage (rendered by wrapRootElement after the page), then onInitialClientRender come last
+  hydrate: log(`${MOUNT_LAYOUT} onRouteUpdate ${MOUNT_PASSIVE} AFTER_PAGE onInitialClientRender`),
   // only the components whose dependencies changed: cleanups, then effects, child first
   a: log("L-G1 L-P L+G1 L+P -G1 -pair1 -pair2 -P +G1 +pair1 +pair2 +P"),
   b: log("L-C1 L-C3 L-S L+C1 L+C3 L+S -C1 -C3 -S +C1 +C3 +S"),
@@ -201,13 +203,15 @@ const REACT = {
   // the fallback, then the content once the lazy component loaded
   lazy: log("L+F +F L-F L+L1 L+L L+L2 -F +L1 +L +L2"),
   lazyOff: log("L-L L-L1 L-L2 -L -L1 -L2"),
-  // client-side navigation: the old page cleans up parent first, then the new page's effects, then
-  // onRouteUpdate
+  // client-side navigation: the old page cleans up parent first, the new page's layout effects,
+  // onRouteUpdate (in the same commit, like Gatsby), then the effects, and the focus moves from the
+  // clicked link to the new page
   navigateAway:
     log(`L-P L-C1 L-G1 L-C2 L-G2 L-G3 L-C3 L-S L-w L-w.child L-z L-z.child L-y L-y.child L-X L-Y
-    L-H L-H1 -P -C1 -G1 -C2 -G2 -G3 -C3 -pair1 -pair2 -S -w -w.child -z -z.child -y -y.child -X -Y
-    -H -H1 HOME onRouteUpdate`),
-  navigateBack: log(`${MOUNT} onRouteUpdate`),
+    L-H L-H1 onRouteUpdate -P -C1 -G1 -C2 -G2 -G3 -C3 -pair1 -pair2 -S -w -w.child -z -z.child -y
+    -y.child -X -Y -H -H1 HOME focus`),
+  // (no focus event: the page container has kept the focus)
+  navigateBack: log(`${MOUNT_LAYOUT} onRouteUpdate ${MOUNT_PASSIVE}`),
 }
 
 /** the log since the last call (`expected`: waits until it has as many entries) */
@@ -429,7 +433,7 @@ describe("effect order with Redact (goatly's patch)", () => {
         await page.close()
       })
 
-      it("client-side navigation: unmounts and mounts like React, before onRouteUpdate", async () => {
+      it("client-side navigation: unmounts and mounts like React, around onRouteUpdate", async () => {
         const { page, errors } = await load()
         await takeLog(page, REACT.hydrate)
         // the list is [w, z, y], the Activity is visible

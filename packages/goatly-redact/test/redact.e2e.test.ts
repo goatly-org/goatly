@@ -336,15 +336,19 @@ describe("e2e: Redact", () => {
       })
       // (the first page's onRouteUpdate, then the navigation's)
       expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 2, noReload: true })
-      // Gatsby's browser APIs run after the effects of the page
-      expect(await page.evaluate(() => (window as any).__order)).toEqual([
-        "home effect",
-        "after page effect",
-        "onRouteUpdate",
-        "onInitialClientRender",
-        "about effect",
-        "onRouteUpdate",
-      ])
+      // like Gatsby: onRouteUpdate in the commit of the new page, before its effects;
+      // onInitialClientRender, and the focus after a navigation, after them
+      await expect
+        .poll(() => page.evaluate(() => (window as any).__order))
+        .toEqual([
+          "onRouteUpdate",
+          "home effect",
+          "after page effect",
+          "onInitialClientRender",
+          "onRouteUpdate",
+          "about effect",
+          "focus",
+        ])
       await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
       // back: the previous Head again, the about attributes are gone
       await page.goBack()
