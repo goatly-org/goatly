@@ -646,16 +646,15 @@ export async function develop(options: DevelopOptions) {
       data: { version: ++dataVersion },
     })
 
-  /** @param sourcesChanged after a change of source files (not of the site's data) */
-  async function refreshQueries(sourcesChanged = false) {
+  async function refreshQueries() {
     extraction = (async () => {
       clearDocumentCache()
       const compiled = await extractAndCompileQueries()
-      devErrors?.setSiteProblems("queries", compiled.problems, sourcesChanged)
+      devErrors?.setSiteProblems("queries", compiled.problems)
     })()
     await extraction
     const changed = await runStaticQueries()
-    devErrors?.setSiteProblems("staticQueries", staticQueryProblems, sourcesChanged)
+    devErrors?.setSiteProblems("staticQueries", staticQueryProblems)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
     pageDataCache.clear()
@@ -869,7 +868,7 @@ export async function develop(options: DevelopOptions) {
           const before = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),
           )
-          await refreshQueries(true)
+          await refreshQueries()
           const after = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),
           )

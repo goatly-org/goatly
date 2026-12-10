@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { chromium, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
@@ -145,6 +145,12 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       })
       await waitForOutput(child, "/___graphql", "dev server")
       if (chromium) browser = await chromium.launch()
+    })
+    // (a test that failed with a broken query must not fail the ones after it)
+    afterEach(() => {
+      const query = file("src/pages/query.tsx")
+      if (fs.readFileSync(query, "utf8") !== queryPage("title"))
+        fs.writeFileSync(query, queryPage("title"))
     })
     afterAll(async () => {
       await browser?.close()

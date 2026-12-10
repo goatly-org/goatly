@@ -119,7 +119,13 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
     if (errorShown && !container.hasChildNodes()) window.location.reload()
     errorShown = false
   }
-  hot.on("vite:afterUpdate", restartIfCrashed)
+  const askForErrors = () => hot.send(DEV_ERRORS_EVENT, { path: window.location.pathname })
+  // (Vite's client closed the overlay for the update: an error of the dev server that is still
+  // there is shown again, whichever of the update and the error's message came first)
+  hot.on("vite:afterUpdate", () => {
+    restartIfCrashed()
+    askForErrors()
+  })
   hot.on(DEV_ERRORS_FIXED_EVENT, () => {
     // (not an overlay with an error of Vite's own, e.g. of a transform)
     if (shownKind) closeOverlay()
@@ -130,7 +136,6 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
     if (shownKind === "graphql" || shownKind === "ssr") closeOverlay()
   })
 
-  const askForErrors = () => hot.send(DEV_ERRORS_EVENT, { path: window.location.pathname })
   askForErrors()
   return {
     /** an uncaught error that reached a root option (`onUncaughtError`), not `window` */

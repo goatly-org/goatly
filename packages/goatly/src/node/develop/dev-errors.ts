@@ -241,23 +241,17 @@ export function createDevErrors(
     )
   }
 
-  function setSiteError(
-    kind: "queries" | "staticQueries",
-    error: OverlayError | undefined,
-    showAgain: boolean,
-  ) {
+  function setSiteError(kind: "queries" | "staticQueries", error: OverlayError | undefined) {
     const before = siteErrors.get(kind)
-    const changed = before?.message !== error?.message || before?.loc?.line !== error?.loc?.line
+    if (before?.message === error?.message && before?.loc?.line === error?.loc?.line) return
     if (error) siteErrors.set(kind, error)
     else siteErrors.delete(kind)
+    // The site's error now: the new one, or the one that is left. Without one, the overlay of
+    // the fixed error closes, and a page that crashed on it starts again. (An error that is
+    // still there after Vite's client closed its overlay for an update: the page asks.)
     const current = siteError()
-    // The site's error now: the new one, or the one that is left. With `showAgain`, also one
-    // that is still there.
-    if (current && (changed || (showAgain && current === error)))
-      hot.send({ type: "error", err: current })
-    // Without one, the overlay of the fixed error closes, and a page that crashed on it starts
-    // again.
-    else if (!current && changed) hot.send(DEV_ERRORS_FIXED_EVENT, {})
+    if (current) hot.send({ type: "error", err: current })
+    else hot.send(DEV_ERRORS_FIXED_EVENT, {})
   }
 
   /** a position in a module the browser loaded → the position in its source file */
@@ -402,16 +396,10 @@ export function createDevErrors(
   return {
     /**
      * The errors of the site's queries: of their last extraction ("queries"), and of running the
-     * static queries ("staticQueries"). `showAgain`: an error that is still there is shown again –
-     * after a change of a source file, when Vite's client closed the overlay to update the module
-     * (not after a change of the site's data, which would open a closed overlay again each time).
+     * static queries ("staticQueries").
      */
-    setSiteProblems(
-      kind: "queries" | "staticQueries",
-      problems: QueryProblem[],
-      showAgain = false,
-    ) {
-      setSiteError(kind, queryError(problems), showAgain)
+    setSiteProblems(kind: "queries" | "staticQueries", problems: QueryProblem[]) {
+      setSiteError(kind, queryError(problems))
     },
     /**
      * A source file changed, which may fix a page that failed to render on the server: the page
