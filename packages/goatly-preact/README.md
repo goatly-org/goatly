@@ -27,6 +27,7 @@ installed).
 - [Configuration](#configuration)
 - [How it works](#how-it-works)
 - [Differences to React](#differences-to-react)
+- [Benchmarks](#benchmarks)
 
 ## Installation
 
@@ -162,3 +163,142 @@ the build with a list of the valid ones.
   behave as with react-dom; code of the site that relies on React's order of effects across a
   context change may see a different order.
 - **`React.version`** is the React version `preact/compat` implements (`19.0.0` with Preact 11).
+
+## Benchmarks
+
+goatly (commit `8649fc1`) with React 19 (react-dom 19.3.1), with TanStack Redact 0.3.1 through
+[`@goatly/redact`](../goatly-redact) and with Preact 11.3.0 (preact-render-to-string 6.8.3) through
+this package, with the same site files and content, on one 4-core / 15 GB Linux VM: Node 22.23,
+Bun 1.4.4 and Chromium (Playwright). The site is [`examples/benchmark`](../../examples/benchmark):
+Markdown posts (`gatsby-source-filesystem`, `gatsby-transformer-remark`) with a page query, `Head`
+and a layout with `useStaticQuery` on every page; 1,000 posts for the JavaScript, browser and server
+rendering numbers, 20,000 for the builds. The [Redact README](../goatly-redact/README.md#benchmarks)
+has numbers from another run: compare the columns of one table, not numbers across the two READMEs.
+
+**In short:** Preact ships 74% less JavaScript than React (Redact: 52% less), and pages hydrate about
+a fifth faster with less than a third of React's script time, about as fast as with Redact. On
+Node, the server renders a page about a fifth faster than with React. Whole builds take about as
+long with all three renderers: they are dominated by the Markdown queries and file I/O.
+
+### JavaScript
+
+What a page loads on its first visit (its module script and modulepreloads), and all JavaScript of
+the site:
+
+|                                        | React 19 |  Redact |  Preact | Preact vs React |
+| -------------------------------------- | -------: | ------: | ------: | --------------: |
+| First load of `/` (list page), raw     | 248.1 kB | 98.2 kB | 50.2 kB |            −80% |
+| First load of `/`, gzip                |  78.1 kB | 36.0 kB | 19.2 kB |            −75% |
+| First load of `/`, brotli              |  67.7 kB | 32.6 kB | 17.5 kB |        **−74%** |
+| First load of `/posts/post-1/`, brotli |  67.7 kB | 32.5 kB | 17.5 kB |        **−74%** |
+| All JavaScript of the site, brotli     |  68.5 kB | 33.3 kB | 18.2 kB |        **−73%** |
+
+Most of it is the framework: the site's own code and goatly's runtime are the same with all three.
+
+### Browser
+
+First load with an empty cache from `gatsby serve` on the same machine, Chromium with the CPU
+throttled 4× (Lighthouse's mobile setting), median of 15 loads per page, median of three runs per
+renderer that alternated. "Hydrated" is the time from the start of the navigation to
+`onInitialClientRender`. Script and task times are Chromium's main-thread totals (`ScriptDuration`,
+`TaskDuration`), read once the page is hydrated.
+
+|                                                | React 19 |   Redact |   Preact | Preact vs React |
+| ---------------------------------------------- | -------: | -------: | -------: | --------------: |
+| `/`: hydrated                                  | 177.2 ms | 147.9 ms | 145.0 ms |        **−18%** |
+| `/`: main-thread script time                   |  56.9 ms |  15.0 ms |  17.8 ms |        **−69%** |
+| `/`: main-thread tasks                         | 172.7 ms | 150.7 ms | 143.2 ms |            −17% |
+| `/posts/post-1/`: hydrated                     | 165.1 ms | 125.0 ms | 133.6 ms |        **−19%** |
+| `/posts/post-1/`: main-thread script time      |  53.2 ms |  14.8 ms |  16.9 ms |        **−68%** |
+| `/posts/post-1/`: main-thread tasks            | 160.2 ms | 138.6 ms | 131.0 ms |            −18% |
+| Client-side navigation `/` → post (prefetched) |  82.5 ms |  70.1 ms |  78.6 ms |             −5% |
+
+The navigation is timed from the click to `onRouteUpdate`, which goatly runs with the effects of the
+new page, so it includes when each renderer runs effects (Preact: after the next frame).
+
+### Server rendering
+
+goatly's `renderPage` (page body, `Head` export and `html.js` document) from the built SSR bundle,
+in one thread, without queries or file writes, with `NODE_ENV=production` like a build: 300 pages
+(270 posts, 15 list and 15 tag pages), median of 25 rounds, median of five alternating runs per
+renderer.
+
+|                        | React 19 | Redact | Preact | Preact vs React |
+| ---------------------- | -------: | -----: | -----: | --------------: |
+| Node: ms per page      |    0.124 |  0.094 |  0.097 |            −22% |
+| Node: pages per second |    8,065 | 10,638 | 10,309 |           1.28× |
+| Bun: ms per page       |    0.101 |  0.102 | 0.129¹ |            +28% |
+| Bun: pages per second  |    9,901 |  9,804 | 7,752¹ |           0.78× |
+
+¹ Preact's runs on Bun fell into two groups, 0.091–0.097 and 0.129–0.143 ms per page, and the
+median of five into the slower one; React's took 0.090–0.110 ms and Redact's 0.079–0.106 ms. Within
+the noise of this machine, Bun renders these pages about as fast with all three.
+
+The renderers alone (`renderer-bench.mjs`: a table of N elements, rendered with react-dom's and
+Redact's `renderToPipeableStream` and with preact-render-to-string's `renderToStringAsync`, as
+goatly renders pages; median of three runs, ms):
+
+| elements | Node: React 19 | Node: Redact | Node: Preact | Bun: React 19 | Bun: Redact | Bun: Preact |
+| -------: | -------------: | -----------: | -----------: | ------------: | ----------: | ----------: |
+|       44 |          0.055 |        0.038 |        0.020 |         0.161 |       0.023 |       0.019 |
+|      404 |          0.537 |        0.373 |        0.220 |         1.502 |       0.289 |       0.193 |
+|    4,004 |           6.08 |         5.44 |         4.84 |          16.3 |        2.60 |        2.60 |
+|   12,004 |           22.5 |         19.0 |         21.0 |          45.9 |        9.58 |        7.09 |
+|   40,004 |           76.8 |         67.3 |         68.1 |             – |           – |           – |
+
+On Node, Preact renders small pages two to three times faster than React, and large ones within
+about 20% of React and Redact. On Bun, where React's server renderer is two to three times slower
+than on Node, Preact and Redact are five to eight times faster than React. (The 40,004-element table
+is left out on Bun, which ran out of memory on this VM.)
+
+### Builds (21,022 pages)
+
+20,000 posts (21,022 pages with the list and tag pages). Median wall time of three runs (cold
+builds: one run) and peak memory (PSS) of the whole process tree; each step alternated between the
+renderers. "Post template edited" changes the template's output (an attribute value), so every post
+is rendered again from its existing page-data.
+
+On Node:
+
+|                                    | React 19 | Redact | Preact | Preact vs React | React PSS | Redact PSS | Preact PSS |
+| ---------------------------------- | -------: | -----: | -----: | --------------: | --------: | ---------: | ---------: |
+| Cold build (no `.cache`, `public`) |   37.1 s | 35.9 s | 35.3 s |             −5% |  1,537 MB |   1,549 MB |   1,611 MB |
+| Warm build, nothing changed        |    3.5 s |  3.7 s |  3.5 s |             +1% |    551 MB |     617 MB |     556 MB |
+| Warm build, one post edited        |    6.9 s |  6.9 s |  6.5 s |             −5% |    912 MB |     952 MB |     857 MB |
+| Warm build, post template edited   |    5.5 s |  5.1 s |  5.2 s |             −5% |    787 MB |     776 MB |     780 MB |
+
+On Bun (`bun --bun gatsby build`):
+
+|                                    | React 19 | Redact | Preact | Preact vs React | React PSS | Redact PSS | Preact PSS |
+| ---------------------------------- | -------: | -----: | -----: | --------------: | --------: | ---------: | ---------: |
+| Cold build (no `.cache`, `public`) |   36.4 s | 35.6 s | 33.8 s |             −7% |  1,418 MB |   1,427 MB |   1,432 MB |
+| Warm build, post template edited   |   5.6 s² |  4.8 s | 4.4 s² |            −21% |    541 MB |     638 MB |     550 MB |
+
+² Noisy: Preact's runs took 4.36, 4.38 and 5.84 s, React's 5.13, 5.55 and 6.65 s.
+
+The differences are mostly within the noise: a build spends its time running the page queries
+(mostly `gatsby-transformer-remark` parsing Markdown) and reading and writing files, and rendering
+is a small part of it. Peak memory is within −6% and +5% of React's.
+
+### Reproduce
+
+The scripts are in [`examples/benchmark`](../../examples/benchmark). Its gatsby-config renders
+with react-dom, with this package when `RENDERER=preact` is set, and with `@goatly/redact` for
+`RENDERER=redact`. In `examples/benchmark`, once per renderer (each build writes `public/`, so
+restart `gatsby serve` in between):
+
+```bash
+node generate.mjs 1000 && FAST_HASH=1 RENDERER=preact npx gatsby build
+node bundle-size.mjs public / /posts/post-1/            # JavaScript per page, raw/gzip/brotli
+node ssr-bench.mjs --rounds 25 --pages 300 .             # renderPage of the SSR bundle (also: bun ssr-bench.mjs …)
+npx gatsby serve -p 9401 &                               # browser timings: needs playwright and
+node browser-bench.mjs --runs 15 --cpu 4 http://localhost:9401 / /posts/post-1/   # its Chromium
+
+node generate.mjs 20000                                  # builds, with peak memory (Linux)
+FAST_HASH=1 RENDERER=preact node measure.mjs -- node ../../packages/goatly/bin/goatly.js build
+```
+
+The renderer table: `NODE_ENV=production node renderer-bench.mjs` renders the same elements with
+all three renderers, resolved from the site (with Bun: `ROWS=10,100,1000,3000 bun
+renderer-bench.mjs`). For Playwright, see the Redact README's
+[Reproduce](../goatly-redact/README.md#reproduce) section.
