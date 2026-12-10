@@ -5,19 +5,23 @@ name: Version
 # (Run workflow), it runs `changeset version` (scripts/version.mjs) and puts the result (the new
 # versions, changelogs and version strings) on the branch changeset-release/develop, as one commit on
 # top of the default branch's head, and opens or updates the pull request "chore(release): <version>"
-# from it. It doesn't run on pushes, so merging a pull request doesn't make a release pull request:
-# the changes since the last release wait for the next run. Merging that pull request starts the
-# Publish workflow (publish.yml), which stages the new versions on npm.
+# from it. A push to the default branch only updates a release pull request that is open, so that
+# the one that gets merged has every changeset: it never opens one, so merging a pull request
+# doesn't make a release pull request, and the changes since the last release wait for the next
+# weekly run. Merging that pull request starts the Publish workflow (publish.yml), which stages the
+# new versions on npm.
 #
-#   version        installs the root's devDependencies (changesets, oxfmt) and runs
-#                  scripts/version.mjs, with read permissions only. Its changes leave the job as a
-#                  patch, the only thing the other jobs take from it
+#   version        for a push, first looks for the open release pull request: without one, the run
+#                  ends there. Then it installs the root's devDependencies (changesets, oxfmt) and
+#                  runs scripts/version.mjs, with read permissions only. Its changes leave the job
+#                  as a patch, the only thing the other jobs take from it
 #   pull-request   checks the patch and applies it (scripts/release-pr.mjs: only the changes a
 #                  release makes, or it fails), then pushes the branch and opens or updates the pull
-#                  request, with a title and description made from the checked changes. It installs
-#                  and runs nothing from the repository's dependencies, so none of their code runs
-#                  with write permissions, and their code in the version job can't get anything but
-#                  a release's changes onto the branch
+#                  request, with a title and description made from the checked changes. For a push
+#                  it only updates: if the pull request was merged or closed meanwhile, it pushes
+#                  nothing. It installs and runs nothing from the repository's dependencies, so none
+#                  of their code runs with write permissions, and their code in the version job
+#                  can't get anything but a release's changes onto the branch
 #   ci             starts CI on the branch: GitHub starts no workflows for pushes and pull requests
 #                  of the workflow token, but a workflow_dispatch it allows. Its checks show on the
 #                  pull request. CI runs with read permissions only (ci.yml)
@@ -25,22 +29,28 @@ name: Version
 # Opening pull requests needs "Allow GitHub Actions to create and approve pull requests" (the
 # repository's Settings, Actions, General).
 #
-# The branch is rewritten on every run: change the changelog through the changesets on develop (or
-# edit the pull request's branch right before merging it), and run the workflow again to bring the
-# pull request up to date with develop.
+# The branch is rewritten on every run, so by every push to develop while the pull request is open:
+# change the changelog through the changesets on develop (or edit the pull request's branch right
+# before merging it).
 
 on:
   # Sundays at 06:17 UTC (off the hour: scheduled runs at :00 are often delayed)
   schedule:
     - cron: "17 6 * * 0"
   workflow_dispatch:
+  # only updates a release pull request that is open (the version job looks for it)
+  push:
+    branches: [develop]
 
 permissions: {}
 
-# a newer run replaces a run in progress: the pull request follows the newest commit
+# One run at a time. A scheduled run, or one started by hand, replaces a run in progress: the pull
+# request follows the newest commit. A push waits for the run in progress instead (and replaces a
+# push that is waiting): if it stopped the run that is about to open the pull request, it would
+# find none to update, and nothing would open it.
 concurrency:
   group: version
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   BRANCH: changeset-release/develop
@@ -58,13 +68,34 @@ jobs:
     outputs:
       changed: ${{ steps.version.outputs.changed }}
     steps:
-      - uses: actions/checkout@v7
+      # A push only updates the release pull request: without an open one the run ends here, and
+      # the changesets wait for the next weekly run (or one started by hand), which opens it.
+      - id: wanted
+        name: Check that a push has a release pull request to update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            echo "wanted=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            echo "Release pull request: #$number" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "wanted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release pull request is open: nothing to update" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.wanted.outputs.wanted
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           # the changelog links each changeset to the commit that added it (git log)
           fetch-depth: 0
       # (no install and no pull request without changesets: the push of a release, docs)
       - id: pending
+        if: steps.wanted.outputs.wanted
         name: Look for changesets
         run: |
           if find .changeset -name '*.md' ! -path .changeset/README.md | grep -q .; then
@@ -112,6 +143,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
     steps:
       # (the pushed commit, which the patch was made on)
       - uses: actions/checkout@v7
@@ -127,7 +160,24 @@ jobs:
       - id: check
         name: Check and apply the patch
         run: node scripts/release-pr.mjs "$RUNNER_TEMP/release-pr/release.patch" --pr-body "$RUNNER_TEMP/pr-body.md"
-      - name: Commit and push
+      # A push only updates the pull request: if it was merged or closed since the version job
+      # looked, nothing is pushed and none is opened.
+      - id: pr
+        name: Look for the open release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [ -z "$number" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "The release pull request is no longer open: nothing to update" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "wanted=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: push
+        if: steps.pr.outputs.wanted
+        name: Commit and push
         env:
           TITLE: ${{ steps.check.outputs.title }}
         run: |
@@ -135,12 +185,15 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git commit -m "$TITLE"
           git push --force origin "HEAD:refs/heads/$BRANCH"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
       # (inputs through the environment, never into the script's text)
-      - name: Open or update the pull request
+      - if: steps.pr.outputs.wanted
+        name: Open or update the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE: ${{ steps.check.outputs.title }}
           BASE: ${{ github.ref_name }}
+          NUMBER: ${{ steps.pr.outputs.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           body="$RUNNER_TEMP/pr-body.md"
@@ -148,11 +201,10 @@ jobs:
             echo
             echo "---"
             echo
-            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, weekly and by hand, from \`$BASE\` when it has changesets: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
+            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, weekly and by hand, from \`$BASE\` when it has changesets, and on every push to \`$BASE\` while this pull request is open: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
           } >> "$body"
-          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
-          if [ -n "$number" ]; then
-            url=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$TITLE" -F body=@"$body" --jq .html_url)
+          if [ -n "$NUMBER" ]; then
+            url=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" -f title="$TITLE" -F body=@"$body" --jq .html_url)
           elif ! url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$TITLE" -f head="$BRANCH" -f base="$BASE" -F body=@"$body" --jq .html_url); then
             echo "::error::Couldn't open the pull request. Check \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General"
             exit 1
@@ -162,6 +214,7 @@ jobs:
   ci:
     name: Start CI on the release branch
     needs: pull-request
+    if: needs.pull-request.outputs.pushed == 'true'
     runs-on: starsling-ubuntu-26.04
     permissions:
       # workflow_dispatch, and nothing else: this job checks out and runs nothing

@@ -577,6 +577,49 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (goatly serve)", ()
     expect(errors).toEqual([])
     await page.close()
   })
+
+  it("handles links to a fragment of the page like Gatsby (route updates, scroll, focus)", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.setViewportSize({ width: 800, height: 600 })
+    const scrollY = () => page.evaluate(() => Math.round(window.scrollY))
+    const routeUpdates = () =>
+      page.evaluate(() =>
+        ((window as any).__ksRouteUpdates ?? [])
+          .filter((r: any) => r.api === "onRouteUpdate")
+          .map((r: any) => `${r.from} -> ${r.to}`),
+      )
+    const focused = () => page.evaluate(() => document.activeElement?.id ?? "")
+    await page.goto(url("/about"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    await page.evaluate(() => ((window as any).__noReload = true))
+    await page.evaluate(() => window.scrollTo(0, 500))
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("@@scroll|/prefix/about|initial")))
+      .toBe("[0,500]")
+    // the browser creates the entry (without state: its key is "initial" too) and scrolls
+    await page.evaluate(() => document.getElementById("to-bottom")!.click())
+    await page.waitForURL(url("/about#about-bottom"))
+    await expect
+      .poll(routeUpdates)
+      .toEqual(["null -> /prefix/about", "/prefix/about -> /prefix/about"])
+    await expect.poll(scrollY).toBeGreaterThan(3000)
+    // (the focus stays where the browser put it: no skip link breaks)
+    expect(await focused()).not.toBe("gatsby-focus-wrapper")
+    // back: the position on the first entry, not the fragment's
+    await page.evaluate(() => history.back())
+    await page.waitForURL(url("/about"))
+    await expect.poll(routeUpdates).toHaveLength(3)
+    await expect.poll(scrollY).toBe(500)
+    // forward: the fragment's position again
+    await page.evaluate(() => history.forward())
+    await page.waitForURL(url("/about#about-bottom"))
+    await expect.poll(routeUpdates).toHaveLength(4)
+    await expect.poll(scrollY).toBeGreaterThan(3000)
+    expect(await focused()).not.toBe("gatsby-focus-wrapper")
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
 })
 
 describe("e2e: kitchen sink in develop", () => {

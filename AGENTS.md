@@ -66,7 +66,7 @@ package also needs a changeset (see "Versions and releases").
 
 - Never bump versions, write changelogs or publish by hand. Every Sunday, and when started by hand,
   the Version workflow (`scripts/version.mjs`, `changeset version`) opens or updates the release
-  pull request,
+  pull request (and every push to `develop` updates one that is open),
   which also updates `GOATLY_VERSION` (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
   (`packages/goatly/src/node/build/index.ts`) and the READMEs' install instructions; merging it
   starts the Publish workflow. See CONTRIBUTING.md.
