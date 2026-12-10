@@ -64,8 +64,9 @@ package also needs a changeset (see "Versions and releases").
   fails without one (tests, benchmarks and Markdown files in a package don't count). While the
   packages are at 0.x, a breaking change is a `minor`.
 
-- Never bump versions, write changelogs or publish by hand. On each push to `develop` the Version
-  workflow (`scripts/version.mjs`, `changeset version`) opens or updates the release pull request,
+- Never bump versions, write changelogs or publish by hand. Every Sunday, and when started by hand,
+  the Version workflow (`scripts/version.mjs`, `changeset version`) opens or updates the release
+  pull request,
   which also updates `GOATLY_VERSION` (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
   (`packages/goatly/src/node/build/index.ts`) and the READMEs' install instructions; merging it
   starts the Publish workflow. See CONTRIBUTING.md.

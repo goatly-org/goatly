@@ -14,6 +14,11 @@ export const wrapPageElement: GatsbyBrowser["wrapPageElement"] = ({ element, pro
 
 export const onClientEntry: GatsbyBrowser["onClientEntry"] = () => {
   ;(window as any).__clientEntry = true
+  // the focus moves to the new page after a client-side navigation
+  document.addEventListener("focusin", (event) => {
+    if ((event.target as Element).id === "gatsby-focus-wrapper")
+      ((window as any).__order ??= []).push("focus")
+  })
 }
 
 export const onInitialClientRender: GatsbyBrowser["onInitialClientRender"] = () => {
