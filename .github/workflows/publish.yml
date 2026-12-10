@@ -11,7 +11,10 @@ name: Publish
 # (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer then approves the staged
 # versions on npmjs.com with 2FA, which publishes them:
 #   plan     lists the versions that aren't on npm, installing nothing: without any, the run ends
-#   pack     builds the packages and packs them, without the OIDC permission
+#   addon    builds @goatly/image's prebuilt addons (Rust, libvips), one runner per platform,
+#            without the OIDC permission, and checks that each loads and resizes an image
+#   pack     builds the packages and packs them, with the addons in @goatly/image, without the
+#            OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
 #   tag      a git tag <name>@<version> on this commit for each version it staged, and a draft
@@ -63,9 +66,62 @@ jobs:
       - id: plan
         run: node scripts/npm-publish.mjs plan
 
+  # the addons @goatly/image is published with (prebuilt in packages/goatly-image/scripts/platform.mjs),
+  # on the runners CI tests them on (the image-prebuilt job in ci.yml). The Linux ones are built on
+  # Ubuntu 24.04: its glibc and libvips 8.15 are the oldest they support.
+  addon:
+    name: Build the image addon (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.pending != ''
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: linux-x64-gnu
+            os: ubuntu-24.04
+          - target: linux-arm64-gnu
+            os: ubuntu-24.04-arm
+          - target: darwin-arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # (no caches in a release build)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install libvips
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install vips pkg-config
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libvips-dev
+          fi
+      - name: Install Rust
+        run: |
+          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # (a plain Node script: nothing is installed from npm)
+      - run: node packages/goatly-image/scripts/build-native.mjs -- --locked
+      - name: Check the addon
+        env:
+          ADDON: goatly-image.${{ matrix.target }}.node
+        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          if-no-files-found: error
+          retention-days: 30
+
   pack:
     name: Build and pack
-    needs: plan
+    needs: [plan, addon]
     if: needs.plan.outputs.pending != ''
     runs-on: starsling-ubuntu-26.04
     permissions:
@@ -82,6 +138,14 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # into the package, which publishes native/*.node; fails unless each prebuilt addon is there,
+      # built for its platform
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: addon-*
+          merge-multiple: true
+          path: packages/goatly-image/native
+      - run: node packages/goatly-image/scripts/prebuilt.mjs verify
       - run: node scripts/npm-publish.mjs pack release
       - uses: actions/upload-artifact@v7
         with:

@@ -26,7 +26,8 @@
     "native/Cargo.lock",
     "native/build.rs",
     "native/src",
-    "scripts"
+    "scripts/build-native.mjs",
+    "scripts/platform.mjs"
   ],
   "type": "module",
   "sideEffects": false,

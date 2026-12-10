@@ -4,7 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { binaryName, hasNative, loadNative, type NativeBinding } from "../src/node/native"
+import { binaryName, hasNative, loadNative, PREBUILT, type NativeBinding } from "../src/node/native"
+import { prebuilt } from "../scripts/platform.mjs"
 
 /** The Rust addon (libvips): skipped where it isn't built (pnpm --filter @goatly/image build:native) */
 const photos = path.resolve(import.meta.dirname, "../../../examples/gallery-libvips/content/photos")
@@ -59,6 +60,10 @@ function withOrientation(file: string, orientation: number): Buffer {
     jpeg.subarray(2),
   ])
 }
+
+it("names the same prebuilt addons as scripts/platform.mjs", () => {
+  expect(PREBUILT).toEqual(prebuilt)
+})
 
 describe.skipIf(!hasNative())("native addon (libvips)", () => {
   let native: NativeBinding

@@ -104,6 +104,13 @@ export function binaryName(platform = process.platform, arch = process.arch): st
   return `goatly-image.${platform}-${arch}${abi}.node`
 }
 
+/** the addons the package is published with (a copy of `prebuilt` in scripts/platform.mjs) */
+export const PREBUILT = [
+  "goatly-image.linux-x64-gnu.node",
+  "goatly-image.linux-arm64-gnu.node",
+  "goatly-image.darwin-arm64.node",
+]
+
 /** the package's native/ directory (from dist/node/ or src/node/) */
 const NATIVE_DIR = fileURLToPath(new URL("../../native", import.meta.url))
 
@@ -125,13 +132,15 @@ export function loadNative(): NativeBinding {
     return binding
   } catch (e) {
     const missing = !fs.existsSync(file)
+    const platforms = PREBUILT.map((name) => name.slice("goatly-image.".length, -".node".length))
     loadError = new Error(
       missing
-        ? `@goatly/image: the image processing addon for ${process.platform}-${process.arch} is missing (${file}). ` +
+        ? `@goatly/image: the image processing addon for ${process.platform}-${process.arch} is missing (${file}): ` +
+            `the package comes with one for ${platforms.join(", ")} only. ` +
             `Build it with "node ${path.join(NATIVE_DIR, "..", "scripts", "build-native.mjs")}" (needs Rust and libvips 8.15 or later with its development files), ` +
             `or set GOATLY_IMAGE_NATIVE to the path of a built addon.`
         : `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
-            `It links libvips (8.15 or later) dynamically: install libvips (e.g. "apt install libvips42", "brew install vips").`,
+            `It links libvips (8.15 or later) dynamically: install libvips (e.g. "apt install libvips42t64", or "apt install libvips42" before Ubuntu 24.04 and Debian 13; "brew install vips").`,
       { cause: e },
     )
     throw loadError

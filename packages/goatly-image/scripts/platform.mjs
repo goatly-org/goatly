@@ -19,3 +19,13 @@ export function binaryName(platform = process.platform, arch = process.arch) {
   const abi = platform === "linux" ? `-${linuxLibc()}` : platform === "win32" ? "-msvc" : ""
   return `goatly-image.${platform}-${arch}${abi}.node`
 }
+
+/**
+ * The addons the package is published with: the Publish workflow builds them (and CI tests them)
+ * on these platforms; src/node/native.ts has a copy of the list, for its error message
+ */
+export const prebuilt = [
+  "goatly-image.linux-x64-gnu.node",
+  "goatly-image.linux-arm64-gnu.node",
+  "goatly-image.darwin-arm64.node",
+]

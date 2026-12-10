@@ -229,6 +229,62 @@ jobs:
             test -s "public$url" || { echo "missing: $url"; exit 1; }
           done
 
+  # @goatly/image's prebuilt addons (scripts/platform.mjs): built and tested on the runners the
+  # Publish workflow builds them on. ubuntu-24.04 also has the oldest libvips the package supports
+  # (8.15) and the oldest glibc the Linux addons need.
+  image-prebuilt:
+    name: Image addon (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64-gnu
+            os: ubuntu-24.04
+          - target: linux-arm64-gnu
+            os: ubuntu-24.04-arm
+          - target: darwin-arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install libvips
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install vips pkg-config
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libvips-dev libheif-plugin-aomenc
+          fi
+      - name: Install Rust
+        run: |
+          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cache the Rust build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/goatly-image/native/target
+          key: cargo-${{ matrix.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @goatly/image build:native -- --locked
+      - name: Check the addon
+        env:
+          ADDON: goatly-image.${{ matrix.target }}.node
+        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+      - name: Image tests
+        run: pnpm vitest run packages/goatly-image $CHANGED
+
   bun:
     name: Bun (${{ matrix.name }})
     runs-on: ${{ matrix.os }}

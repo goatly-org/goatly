@@ -53,6 +53,8 @@
       // (in examples/gallery)
       "ignoreDependencies": ["gatsby", "sharp"],
       "ignoreUnresolved": ["./plugin-options.js", "./gatsby-worker.js"],
+      // the types of scripts/platform.mjs, which test/native.test.ts imports
+      "ignore": ["scripts/platform.d.mts"],
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},

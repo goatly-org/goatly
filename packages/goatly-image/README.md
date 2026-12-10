@@ -44,9 +44,9 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental, and there are no prebuilt addons yet: after installing it, you build the addon
-from source (see [Installation](#installation)). [`examples/gallery-libvips`](../../examples/gallery-libvips)
-is a site that uses it.
+It is experimental. It comes with the addon prebuilt for Linux (glibc, x64 and arm64) and macOS
+(arm64), and uses the system's libvips (see [Installation](#installation)).
+[`examples/gallery-libvips`](../../examples/gallery-libvips) is a site that uses it.
 
 - [Installation](#installation)
 - [Usage](#usage)
@@ -57,17 +57,8 @@ is a site that uses it.
 
 ## Installation
 
-Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and to build
-the addon, [Rust](https://rustup.rs) and libvips 8.15 or later with its development files:
-
-| System        | libvips                                                                                                                                               |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian/Ubuntu | `apt install libvips-dev libheif-plugin-aomenc` (the second: AVIF output on Ubuntu 24.04+)                                                            |
-| Alpine        | `apk add vips-dev vips-heif`                                                                                                                          |
-| macOS         | `brew install vips pkg-config`                                                                                                                        |
-| Windows       | a [libvips build](https://github.com/libvips/build-win64-mxe/releases) (`-dev` archive); set `LIB` to its `lib` directory and put its `bin` on `PATH` |
-
-Add it next to goatly:
+Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and libvips
+8.15 or later on the machine that builds the site. Add it next to goatly:
 
 ```json
 {
@@ -78,26 +69,48 @@ Add it next to goatly:
 }
 ```
 
-Then build the addon in the installed package (it has no install script, so the package managers
-don't need to allow one); do it again after a reinstall replaces the package, or after an update:
+The package comes with the addon prebuilt for these platforms (Node-API: one addon for every
+Node.js version and Bun). It links libvips dynamically, so install libvips, not its development
+files:
+
+| Platform                                                                | libvips                                                                                        |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Linux, glibc 2.34 or later, x64 or arm64 (Ubuntu 24.04+, Debian 13+, …) | `apt install libvips42t64 libheif-plugin-aomenc` (the second: AVIF output), `dnf install vips` |
+| macOS, arm64                                                            | `brew install vips` (the addon finds Homebrew's libvips in `/opt/homebrew`)                    |
+
+The package has no install script, so the package managers don't need to allow one.
+
+### Building the addon
+
+Elsewhere (Alpine and other musl systems, Intel Macs, Windows, a libvips outside Homebrew on
+macOS), build the addon from source in the installed package, and again after a reinstall or an
+update replaces the package. It needs [Rust](https://rustup.rs) and libvips 8.15 or later with its
+development files:
+
+| System        | libvips                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian/Ubuntu | `apt install libvips-dev libheif-plugin-aomenc` (the second: AVIF output on Ubuntu 24.04+)                                                            |
+| Alpine        | `apk add vips-dev vips-heif`                                                                                                                          |
+| macOS         | `brew install vips pkg-config`                                                                                                                        |
+| Windows       | a [libvips build](https://github.com/libvips/build-win64-mxe/releases) (`-dev` archive); set `LIB` to its `lib` directory and put its `bin` on `PATH` |
 
 ```bash
 node node_modules/@goatly/image/scripts/build-native.mjs           # release build: native/goatly-image.<platform>.node
 node node_modules/@goatly/image/scripts/build-native.mjs --debug   # faster to compile, slower images
 ```
 
-In this repository:
+In this repository, where no addon is checked in:
 
 ```bash
 pnpm --filter @goatly/image build:native
 ```
 
-At runtime the addon links libvips dynamically: the machine that builds the site needs libvips
-(not its development files). `GOATLY_IMAGE_NATIVE=/path/to/addon.node` loads an addon from
-elsewhere. Without an addon, the first image fails with a message that says how to build one.
+`GOATLY_IMAGE_NATIVE=/path/to/addon.node` loads an addon from elsewhere. Without an addon for the
+platform, the first image fails with a message that says how to build one; without libvips, with
+one that says how to install it.
 
-Only Linux (glibc, x64) is built and tested in CI. macOS and Windows builds use the same code, but
-CI doesn't build them yet.
+CI builds and tests the addon on the platforms it is prebuilt for. Windows builds use the same
+code, but CI doesn't build them yet.
 
 ## Usage
 
