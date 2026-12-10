@@ -8,8 +8,9 @@
 //   node scripts/npm-publish.mjs bootstrap [--dry-run]       a new package, on a maintainer's machine
 //
 // `plan` lists the packages whose version (package.json) isn't on npm yet, without building
-// anything: in GitHub Actions it writes them to the step's outputs as `pending` (name@version ...,
-// empty when every version is on npm). `pack` packs each of them into <dir>, with
+// anything (not a new package still at 0.0.0, which has had no release): in GitHub Actions it
+// writes them to the step's outputs as `pending` (name@version ..., empty when every version is on
+// npm). `pack` packs each of them into <dir>, with
 // <dir>/release.json listing them in dependency order. `publish` checks release.json against the
 // packages' package.json files and runs npm stage publish of those tarballs (npm 11.15.0 or
 // later), in a job that installs, builds and runs nothing else: nothing but npm runs where the
@@ -119,6 +120,18 @@ function checkManifest(manifest) {
 
 const isPrerelease = (version) => version.includes("-")
 
+// the version of a package that has had no release: a new package keeps it until the release pull
+// request gives it the version of the others (CONTRIBUTING.md, "Setting up a new package"), so
+// merging the pull request that makes it public stages nothing
+const unreleasedVersion = "0.0.0"
+const unreleased = ({ name, version }) => {
+  if (version !== unreleasedVersion) return false
+  console.log(
+    `${name}@${version}: no release yet (it gets its version from a release pull request)`,
+  )
+  return true
+}
+
 // fails when a package isn't on npm at all: npm only adds a trusted publisher to a package that
 // exists
 function exitIfMissing(missing) {
@@ -136,6 +149,7 @@ async function plan() {
   for (const manifest of inDependencyOrder(packages())) {
     const { name, version } = manifest
     checkManifest(manifest)
+    if (unreleased(manifest)) continue
     const versions = await publishedVersions(name)
     if (!versions) missing.push(name)
     else if (versions.includes(version)) console.log(`${name}@${version}: already on npm`)
@@ -160,6 +174,7 @@ async function pack() {
   for (const manifest of inDependencyOrder(packages())) {
     const { name, version } = manifest
     checkManifest(manifest)
+    if (unreleased(manifest)) continue
     const versions = await publishedVersions(name)
     if (!versions) {
       missing.push(name)
@@ -208,6 +223,7 @@ function checkRelease(release) {
     const problems = [
       !manifest && "not a public package in packages/*",
       manifest && manifest.version !== version && `its package.json has ${manifest.version}`,
+      version === unreleasedVersion && "not released yet",
       tag !== (isPrerelease(String(version)) ? prereleaseTag : "latest") && `dist-tag ${tag}`,
       tarball !== expectedTarball && `tarball ${tarball}, not ${expectedTarball}`,
     ].filter(Boolean)

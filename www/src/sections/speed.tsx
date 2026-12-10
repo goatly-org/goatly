@@ -19,30 +19,32 @@ export function SpeedSection() {
     <section className="band py-24 md:py-40">
       <div className={container}>
         <SectionHead
+          index={2}
+          eyebrow="Build speed"
           title={
             <>
               Up to <span className="text-hat">2.8×</span> faster builds.
             </>
           }
         />
-        <div data-reveal="" className="rise mx-auto max-w-3xl">
+        <div data-reveal="" className="rise">
           <Race />
         </div>
 
         <ul className="mt-24 grid gap-x-10 gap-y-14 md:mt-32 md:grid-cols-3">
-          <li data-reveal="" className="rise">
+          <li data-reveal="" className="stat rise">
             <CountUp to={75} suffix="%" className="stat-number text-hat" />
             <span className="stat-label text-cream">less peak memory</span>
             <Meter share={1057 / 4245} />
             <span className="stat-note">Cold build on Node: 1,057 MB. Gatsby: 4,245 MB</span>
           </li>
-          <li data-reveal="" className="rise" style={nth(1)}>
+          <li data-reveal="" className="stat rise" style={nth(1)}>
             <CountUp to={20} suffix="×" className="stat-number text-hat" />
             <span className="stat-label text-cream">faster bundling</span>
             <Meter share={0.8 / 16.3} />
             <span className="stat-note">One phase of the cold build: 0.8 s. Gatsby: 16.3 s</span>
           </li>
-          <li data-reveal="" className="rise" style={nth(2)}>
+          <li data-reveal="" className="stat rise" style={nth(2)}>
             <CountUp to={2.7} decimals={1} suffix="×" className="stat-number text-hat" />
             <span className="stat-label text-cream">faster sourcing</span>
             <Meter share={7.2 / 19.1} />
