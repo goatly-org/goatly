@@ -41,8 +41,11 @@ interface Reporter {
   setErrorMap?(map: Record<string, unknown>): void
 }
 
-/** the cache entry with the MD5 digests of the last sourcing: path -> [mtimeMs, ino, size, md5] */
-const DIGESTS_KEY = `digests`
+/**
+ * The cache entry with the MD5 digests of the last sourcing of a directory: path -> [mtimeMs, ino,
+ * size, md5]. One per directory, as all instances of the plugin share its cache.
+ */
+const digestsKey = (root: string) => `digests:${root}`
 type Digest = [mtimeMs: number, ino: number, size: number, md5: string]
 type Digests = Array<[path: string, digest: Digest]>
 
@@ -88,7 +91,9 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
       : undefined
 
   const previous = new Map<string, Digest>(
-    pluginOptions.fastHash ? [] : (((await cache.get(DIGESTS_KEY)) as Digests | undefined) ?? []),
+    pluginOptions.fastHash
+      ? []
+      : (((await cache.get(digestsKey(root))) as Digests | undefined) ?? []),
   )
   const digests: Digests = []
   /** whether a small file was hashed (or deleted while sourcing) */
@@ -150,7 +155,7 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
   )
   // (written only when they changed: a file hashed, deleted or added)
   const changed = hashed || large.length > 0 || digests.length !== previous.size
-  if (!pluginOptions.fastHash && changed) await cache.set(DIGESTS_KEY, digests)
+  if (!pluginOptions.fastHash && changed) await cache.set(digestsKey(root), digests)
   await watching
 }
 

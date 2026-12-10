@@ -119,9 +119,10 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
   are hashed as they are read; larger ones are streamed, 16 at a time. gatsby-source-filesystem
   scans with chokidar 3, queues each file through an xstate machine until chokidar is ready, and
   then creates all the nodes at once, each with its own `stat`, read and cache entry.
-- **The MD5 digests** of the last sourcing are kept in one cache entry, by path, with the file's
-  modification time, inode and size: a warm build reads no unchanged file and one cache entry.
-  gatsby-source-filesystem reads a cache entry per file.
+- **The MD5 digests** of the last sourcing are kept in one cache entry per sourced directory, by
+  path, with the file's modification time, inode and size: a warm build reads no unchanged file and
+  one cache entry per directory, and writes none if nothing changed. gatsby-source-filesystem reads
+  a cache entry per file.
 - **In develop**, a chokidar 5 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
   `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It
   starts before the directory is sourced, so a change made while it is sourced is not missed.

@@ -43,11 +43,14 @@ describe("walk", () => {
 })
 
 describe("sourceNodes", () => {
-  /** the digests of the File nodes that a sourcing with this cache creates */
-  async function digests(cache: {
-    get(key: string): Promise<any>
-    set(key: string, value: unknown): Promise<unknown>
-  }) {
+  /** the digests of the File nodes that a sourcing of `dir` with this cache creates */
+  async function digests(
+    cache: {
+      get(key: string): Promise<any>
+      set(key: string, value: unknown): Promise<unknown>
+    },
+    dir = root,
+  ) {
     const nodes: any[] = []
     await sourceNodes(
       {
@@ -57,7 +60,7 @@ describe("sourceNodes", () => {
         cache,
         reporter,
       },
-      { name: "test", path: root },
+      { name: "test", path: dir },
     )
     return Object.fromEntries(
       nodes
@@ -85,7 +88,7 @@ describe("sourceNodes", () => {
     fs.utimesSync(same, time, time)
     const first = await digests(cache)
     // (one cache entry for all files)
-    expect([...values.keys()]).toEqual(["digests"])
+    expect(values.size).toBe(1)
     // other content, the same size and modification time: the digest in the cache is kept
     fs.writeFileSync(same, "bbbb")
     fs.utimesSync(same, time, time)
@@ -100,6 +103,28 @@ describe("sourceNodes", () => {
     // without the cache, every file is hashed
     const fresh = await digests({ get: async () => undefined, set: async () => undefined })
     expect(fresh["same.txt"]).not.toBe(first["same.txt"])
+  })
+
+  it("keeps the digests of each directory, in the cache that the plugin's instances share", async () => {
+    let writes = 0
+    const values = new Map<string, unknown>()
+    const cache = {
+      get: async (key: string) => values.get(key),
+      set: async (key: string, value: unknown) => {
+        writes++
+        values.set(key, value)
+      },
+    }
+    const dirs = ["a", "b"].map((name) => path.join(root, name))
+    for (const dir of dirs) {
+      fs.mkdirSync(dir)
+      fs.writeFileSync(path.join(dir, "file.txt"), dir)
+    }
+    for (const dir of dirs) await digests(cache, dir)
+    const written = writes
+    // the next build: nothing changed, so nothing is hashed or written again
+    for (const dir of dirs) await digests(cache, dir)
+    expect(writes).toBe(written)
   })
 
   it("stops with the original's message when the path does not exist", async () => {
