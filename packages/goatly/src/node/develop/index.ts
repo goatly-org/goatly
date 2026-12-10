@@ -646,15 +646,16 @@ export async function develop(options: DevelopOptions) {
       data: { version: ++dataVersion },
     })
 
-  async function refreshQueries() {
+  /** @param sourcesChanged after a change of source files (not of the site's data) */
+  async function refreshQueries(sourcesChanged = false) {
     extraction = (async () => {
       clearDocumentCache()
       const compiled = await extractAndCompileQueries()
-      devErrors?.setSiteProblems("queries", compiled.problems)
+      devErrors?.setSiteProblems("queries", compiled.problems, sourcesChanged)
     })()
     await extraction
     const changed = await runStaticQueries()
-    devErrors?.setSiteProblems("staticQueries", staticQueryProblems)
+    devErrors?.setSiteProblems("staticQueries", staticQueryProblems, sourcesChanged)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
     pageDataCache.clear()
@@ -837,6 +838,7 @@ export async function develop(options: DevelopOptions) {
     if (!pageFile && !/\.(m|c)?[jt]sx?$/.test(f)) return
     if (pageFile) pageFilesChanged = true
     pendingFiles.add(f)
+    devErrors?.sourceChanged()
     if (!settleFiles) filesSettled = new Promise((resolve) => (settleFiles = resolve))
     clearTimeout(fileTimer)
     fileTimer = setTimeout(async () => {
@@ -867,7 +869,7 @@ export async function develop(options: DevelopOptions) {
           const before = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),
           )
-          await refreshQueries()
+          await refreshQueries(true)
           const after = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),
           )

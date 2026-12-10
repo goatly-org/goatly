@@ -2,7 +2,7 @@ import fs from "node:fs"
 import { SourceMap } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { normalizePath, type ErrorPayload, type ViteDevServer } from "vite"
+import type { ErrorPayload, ViteDevServer } from "vite"
 import type { QueryProblem } from "../query/compile"
 import {
   DEV_ERRORS_EVENT,
@@ -117,7 +117,8 @@ function withoutDependencyFrames(stack: string): string {
     skipped = 0
   }
   for (const line of stack.split("\n")) {
-    const m = FRAME_POSITION_RE.exec(line)
+    // (a frame, not a line of the message that names a file)
+    const m = framePosition(line)
     if (m && isDependency(m[1]!.replace(/^https?:\/\/[^/]+/, ""))) skipped++
     else {
       flush()
@@ -146,9 +147,11 @@ function stackError(
 function queryError(problems: QueryProblem[]): OverlayError | undefined {
   const [problem] = problems
   if (!problem) return undefined
+  // (an error in a fragment is one of each query that uses the fragment: counted once)
+  const count = new Set(problems.map((p) => `${p.file}:${p.line}:${p.column}:${p.message}`)).size
   const more =
-    problems.length > 1
-      ? `\n\n…and ${problems.length - 1} more error${problems.length === 2 ? "" : "s"} in the site's queries (see the terminal).`
+    count > 1
+      ? `\n\n…and ${count - 1} more error${count === 2 ? "" : "s"} in the site's queries (see the terminal).`
       : ""
   return {
     plugin: "goatly:graphql",
@@ -183,8 +186,12 @@ export function createDevErrors(
   const answered = new WeakMap<object, number>()
 
   const siteError = () => siteErrors.get("queries") ?? siteErrors.get("staticQueries")
+  /** `pathname` is a browser's text: any string */
   const errorFor = (pathname: string) => {
-    const pagePath = pagePathOf(pathname)
+    let pagePath: string | undefined
+    try {
+      if (pathname.startsWith("/")) pagePath = pagePathOf(pathname)
+    } catch {}
     return (
       siteError() ??
       (pagePath === undefined
@@ -193,23 +200,20 @@ export function createDevErrors(
     )
   }
 
-  // a changed file may fix a page that failed to render on the server: the page says so when it
-  // is rendered again (an update in the browser does not ask for its document)
-  // (only a file of the server's modules: the dev server itself writes files while it runs)
-  vite.watcher.on("all", (_event, file) => {
-    if (vite.environments.ssr.moduleGraph.getModulesByFile(normalizePath(file))?.size)
-      pageErrors.ssr.clear()
-  })
-
-  function setSiteError(kind: "queries" | "staticQueries", error: OverlayError | undefined) {
+  function setSiteError(
+    kind: "queries" | "staticQueries",
+    error: OverlayError | undefined,
+    showAgain: boolean,
+  ) {
     const before = siteErrors.get(kind)
     const changed = before?.message !== error?.message || before?.loc?.line !== error?.loc?.line
     if (error) siteErrors.set(kind, error)
     else siteErrors.delete(kind)
     const current = siteError()
-    // The site's error now: the new one, or the one that is left. One that is still there is
-    // shown again: Vite's client closed its overlay when it updated the changed module.
-    if (current && (changed || current === error)) hot.send({ type: "error", err: current })
+    // The site's error now: the new one, or the one that is left. With `showAgain`, also one
+    // that is still there.
+    if (current && (changed || (showAgain && current === error)))
+      hot.send({ type: "error", err: current })
     // Without one, the overlay of the fixed error closes, and a page that crashed on it starts
     // again.
     else if (!current && changed) hot.send(DEV_ERRORS_FIXED_EVENT, {})
@@ -293,6 +297,13 @@ export function createDevErrors(
 
   hot.on(RUNTIME_ERROR_EVENT, async (data: any, client) => {
     if (typeof data?.path !== "string" || typeof data.message !== "string") return
+    try {
+      await answerRuntimeError(data, client)
+    } catch {
+      // (a report that cannot be answered: the error is in the browser's console all the same)
+    }
+  })
+  async function answerRuntimeError(data: any, client: { send(payload: ErrorPayload): void }) {
     // An error of the dev server that the page just got explains the page's error better (e.g.
     // the query that failed): the page crashed on it before the answer was there. Later errors
     // of the page are its own – the page does not report one while an overlay is open.
@@ -309,15 +320,28 @@ export function createDevErrors(
       type: "error",
       err: stackError("goatly:browser", `Uncaught ${name}: ${message}`, stack, own),
     })
-  })
+  }
 
   return {
     /**
      * The errors of the site's queries: of their last extraction ("queries"), and of running the
-     * static queries ("staticQueries").
+     * static queries ("staticQueries"). `showAgain`: an error that is still there is shown again –
+     * after a change of a source file, when Vite's client closed the overlay to update the module
+     * (not after a change of the site's data, which would open a closed overlay again each time).
      */
-    setSiteProblems(kind: "queries" | "staticQueries", problems: QueryProblem[]) {
-      setSiteError(kind, queryError(problems))
+    setSiteProblems(
+      kind: "queries" | "staticQueries",
+      problems: QueryProblem[],
+      showAgain = false,
+    ) {
+      setSiteError(kind, queryError(problems), showAgain)
+    },
+    /**
+     * A source file changed, which may fix a page that failed to render on the server: the page
+     * says so when it is rendered again (an update in the browser does not ask for its document).
+     */
+    sourceChanged() {
+      pageErrors.ssr.clear()
     },
     pageQueryFailed(pagePath: string, componentPath: string, messages: string[]) {
       pageErrors.query.set(pagePath, {

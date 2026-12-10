@@ -310,7 +310,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         await report(`onClick@${moduleUrl}:5:1\ncallCallback@${url("/node_modules/x.js")}:1:1\n`)
         let overlay = await overlayOf(page)
         expect(overlay.message).toBe("Uncaught Error: reported")
-        expect(overlay.file).toMatch(/src\/pages\/click\.tsx:\d+:\d+$/)
+        expect(overlay.file).toMatch(/src[\\/]pages[\\/]click\.tsx:\d+:\d+$/)
         expect(overlay.frame).not.toBe("")
         await page.keyboard.press("Escape")
         await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
