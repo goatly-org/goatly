@@ -60,6 +60,8 @@
       "ignoreUnresolved": ["./plugin-options.js", "./gatsby-worker.js"],
       // the types of scripts/platform.mjs, which test/native.test.ts imports
       "ignore": ["scripts/platform.d.mts"],
+      // scripts/build-native.mjs asks Homebrew where its libvips' dependencies are, on macOS
+      "ignoreBinaries": ["brew"],
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
