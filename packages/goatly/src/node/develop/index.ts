@@ -282,7 +282,7 @@ export async function develop(options: DevelopOptions) {
             )
           } else devErrors?.pageSucceeded("query", page.path)
           data = res.data
-        }
+        } else devErrors?.pageSucceeded("query", page.path)
         return {
           componentChunkName: page.componentChunkName,
           path: page.path,
@@ -341,7 +341,10 @@ export async function develop(options: DevelopOptions) {
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
-  devErrors = createDevErrors(vite)
+  devErrors = createDevErrors(
+    vite,
+    (pathname) => (findPageForPath(pathname) ?? notFoundPage(pathname))?.path,
+  )
   devErrors.setSiteProblems("queries", queries.problems)
   devErrors.setSiteProblems("staticQueries", staticQueryProblems)
   vite.environments.client.hot.on(

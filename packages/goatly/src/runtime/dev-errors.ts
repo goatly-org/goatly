@@ -62,8 +62,19 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
     reporting = setTimeout(() => (reporting = undefined), 2000)
     hot.send(RUNTIME_ERROR_EVENT, data)
   }
-  // (without an error object: a script of another origin, whose error the browser hides)
-  window.addEventListener("error", (event) => event.error != null && report(event.error))
+  window.addEventListener("error", (event) => {
+    // (without an error object: a script of another origin, whose error the browser hides)
+    if (event.error == null) return
+    // React 18 in development runs components and event handlers in a guarded call, whose errors
+    // reach `window` also when an error boundary handles them. The ones nothing handles follow:
+    // React throws them again (outside the guarded call), or the root is unmounted.
+    if (/\binvokeGuardedCallback/.test(new Error().stack ?? "")) {
+      const { error } = event
+      setTimeout(() => !container.hasChildNodes() && report(error))
+      return
+    }
+    report(event.error)
+  })
   window.addEventListener("unhandledrejection", (event) => report(event.reason))
 
   hot.on("vite:error", () => {

@@ -2,7 +2,7 @@ import fs from "node:fs"
 import { SourceMap } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import type { ErrorPayload, ViteDevServer } from "vite"
+import { normalizePath, type ErrorPayload, type ViteDevServer } from "vite"
 import type { QueryProblem } from "../query/compile"
 import {
   DEV_ERRORS_EVENT,
@@ -68,13 +68,42 @@ function located(file: string, line?: number, column?: number) {
   }
 }
 
-/** The first frame of a stack in the site's own code (a path, not a URL): where to show a frame. */
-function firstOwnFrame(stack: string) {
-  for (const line of stack.split("\n").slice(1)) {
-    const m = FRAME_POSITION_RE.exec(line)
+interface Position {
+  file: string
+  line: number
+  column: number
+}
+
+/** a file of the site's own code that exists: one to show a code frame of */
+const isOwnFile = (file: string) => !isDependency(file) && fs.existsSync(file)
+
+/**
+ * The position of a stack's line, if the line is a frame: V8's `    at f (file:1:2)`, or
+ * Firefox's and Safari's `f@file:1:2` (whose stacks start with a frame; V8's start with the
+ * error's message, which may have a position in its text).
+ */
+function framePosition(line: string) {
+  const m = FRAME_POSITION_RE.exec(line)
+  if (!m) return undefined
+  const before = line.slice(0, m.index)
+  return /^\s*at\s/.test(line) || before.endsWith("@") || !before.trim() ? m : undefined
+}
+
+/**
+ * The first frame of the dev server's own stack in the site's code (a path, not a URL): where to
+ * show a code frame. Only for stacks of this process: it names a file to read.
+ */
+function firstOwnFrame(stack: string): Position | undefined {
+  for (const line of stack.split("\n")) {
+    const m = framePosition(line)
     if (!m || /^https?:/.test(m[1]!)) continue
-    const file = m[1]!.startsWith("file:") ? fileURLToPath(m[1]!) : m[1]!
-    if (!isDependency(file) && fs.existsSync(file)) return { file, line: +m[2]!, column: +m[3]! }
+    let file = m[1]!
+    try {
+      if (file.startsWith("file:")) file = fileURLToPath(file)
+    } catch {
+      continue
+    }
+    if (isOwnFile(file)) return { file, line: +m[2]!, column: +m[3]! }
   }
   return undefined
 }
@@ -99,9 +128,13 @@ function withoutDependencyFrames(stack: string): string {
   return out.join("\n")
 }
 
-/** An error with a stack whose positions are in the source files: shown at its first own frame. */
-function stackError(plugin: string, message: string, stack: string): OverlayError {
-  const own = firstOwnFrame(stack)
+/** An error with a stack whose positions are in the source files, shown at `own` (a frame of it). */
+function stackError(
+  plugin: string,
+  message: string,
+  stack: string,
+  own: Position | undefined,
+): OverlayError {
   return {
     plugin,
     message,
@@ -125,7 +158,17 @@ function queryError(problems: QueryProblem[]): OverlayError | undefined {
   }
 }
 
-export function createDevErrors(vite: ViteDevServer) {
+/** how long after the dev server's answer a page's own error still counts as following from it */
+const ANSWERED_RECENTLY_MS = 2000
+
+/**
+ * @param pagePathOf the path of the page that a URL's pathname shows (a client-only route, a
+ *   URL without its trailing slash, the 404 page of an unknown URL), if any
+ */
+export function createDevErrors(
+  vite: ViteDevServer,
+  pagePathOf: (pathname: string) => string | undefined,
+) {
   const environment = vite.environments.client
   const hot = environment.hot
   /** errors of the whole site, by kind (they break `gatsby build`) */
@@ -136,23 +179,40 @@ export function createDevErrors(vite: ViteDevServer) {
     ssr: new Map<string, OverlayError>(),
   }
   const sourceMaps = new WeakMap<object, SourceMap>()
+  /** when a browser last got an error as the answer to its question (DEV_ERRORS_EVENT) */
+  const answered = new WeakMap<object, number>()
 
-  const errorFor = (pagePath: string) =>
-    siteErrors.get("queries") ??
-    siteErrors.get("staticQueries") ??
-    pageErrors.query.get(pagePath) ??
-    pageErrors.ssr.get(pagePath)
+  const siteError = () => siteErrors.get("queries") ?? siteErrors.get("staticQueries")
+  const errorFor = (pathname: string) => {
+    const pagePath = pagePathOf(pathname)
+    return (
+      siteError() ??
+      (pagePath === undefined
+        ? undefined
+        : (pageErrors.query.get(pagePath) ?? pageErrors.ssr.get(pagePath)))
+    )
+  }
+
+  // a changed file may fix a page that failed to render on the server: the page says so when it
+  // is rendered again (an update in the browser does not ask for its document)
+  // (only a file of the server's modules: the dev server itself writes files while it runs)
+  vite.watcher.on("all", (_event, file) => {
+    if (vite.environments.ssr.moduleGraph.getModulesByFile(normalizePath(file))?.size)
+      pageErrors.ssr.clear()
+  })
 
   function setSiteError(kind: "queries" | "staticQueries", error: OverlayError | undefined) {
     const before = siteErrors.get(kind)
-    if (before?.message === error?.message && before?.loc?.line === error?.loc?.line) return
+    const changed = before?.message !== error?.message || before?.loc?.line !== error?.loc?.line
     if (error) siteErrors.set(kind, error)
     else siteErrors.delete(kind)
-    // the site's error now: the new one, or the one that is left. Without one, the overlay of
-    // the fixed error closes, and a page that crashed on it starts again.
-    const current = siteErrors.get("queries") ?? siteErrors.get("staticQueries")
-    if (current) hot.send({ type: "error", err: current })
-    else hot.send(DEV_ERRORS_FIXED_EVENT, {})
+    const current = siteError()
+    // The site's error now: the new one, or the one that is left. One that is still there is
+    // shown again: Vite's client closed its overlay when it updated the changed module.
+    if (current && (changed || current === error)) hot.send({ type: "error", err: current })
+    // Without one, the overlay of the fixed error closes, and a page that crashed on it starts
+    // again.
+    else if (!current && changed) hot.send(DEV_ERRORS_FIXED_EVENT, {})
   }
 
   /** a position in a module the browser loaded → the position in its source file */
@@ -193,45 +253,61 @@ export function createDevErrors(vite: ViteDevServer) {
     return { file: source, line: entry.originalLine + 1, column: (entry.originalColumn ?? 0) + 1 }
   }
 
-  /** A browser's stack with the positions in the source files (absolute paths: Vite links them). */
-  async function mapStack(stack: string): Promise<string> {
-    const lines = await Promise.all(
+  /**
+   * A browser's stack with the positions in the source files (absolute paths: Vite links them),
+   * and the first of them in the site's own code. Only positions in modules that Vite served
+   * count: the stack is the browser's text, and must not name the file that is read for the
+   * code frame.
+   */
+  async function mapStack(stack: string): Promise<{ stack: string; own?: Position }> {
+    const frames = await Promise.all(
       stack.split("\n").map(async (line) => {
-        const m = FRAME_POSITION_RE.exec(line)
+        const m = framePosition(line)
         // (not the frames of dependencies: withoutDependencyFrames leaves them out anyway, and
         // the source map of a pre-bundled package like react-dom is large)
-        if (!m || !/^https?:/.test(m[1]!) || isDependency(m[1]!)) return line
+        if (!m || !/^https?:/.test(m[1]!) || isDependency(m[1]!)) return { line }
         const position = await originalPosition(m[1]!, +m[2]!, +m[3]!)
-        if (!position) return line
-        return (
-          line.slice(0, m.index) +
-          `${position.file}:${position.line}:${position.column}` +
-          line.slice(m.index + m[0].length)
-        )
+        if (!position) return { line }
+        return {
+          line:
+            line.slice(0, m.index) +
+            `${position.file}:${position.line}:${position.column}` +
+            line.slice(m.index + m[0].length),
+          position,
+        }
       }),
     )
-    return lines.join("\n")
+    return {
+      stack: frames.map((f) => f.line).join("\n"),
+      own: frames.find((f) => f.position && isOwnFile(f.position.file))?.position,
+    }
   }
 
   hot.on(DEV_ERRORS_EVENT, (data: any, client) => {
     if (typeof data?.path !== "string") return
     const error = errorFor(data.path)
-    if (error) client.send({ type: "error", err: error })
+    if (!error) return
+    answered.set(client, Date.now())
+    client.send({ type: "error", err: error })
   })
 
   hot.on(RUNTIME_ERROR_EVENT, async (data: any, client) => {
     if (typeof data?.path !== "string" || typeof data.message !== "string") return
-    // an error of the dev server explains the page's error better (e.g. the query that failed)
-    if (errorFor(data.path)) return
+    // An error of the dev server that the page just got explains the page's error better (e.g.
+    // the query that failed): the page crashed on it before the answer was there. Later errors
+    // of the page are its own – the page does not report one while an overlay is open.
+    if (errorFor(data.path) && Date.now() - (answered.get(client) ?? 0) < ANSWERED_RECENTLY_MS)
+      return
     const name = typeof data.name === "string" ? data.name : "Error"
     const message = data.message.slice(0, MAX_MESSAGE_LENGTH)
     let stack = typeof data.stack === "string" ? data.stack.slice(0, MAX_STACK_LENGTH) : ""
+    let own: Position | undefined
     try {
-      stack = await mapStack(stack)
+      ;({ stack, own } = await mapStack(stack))
     } catch {}
     client.send({
       type: "error",
-      err: stackError("goatly:browser", `Uncaught ${name}: ${message}`, stack),
+      err: stackError("goatly:browser", `Uncaught ${name}: ${message}`, stack, own),
     })
   })
 
@@ -259,6 +335,7 @@ export function createDevErrors(vite: ViteDevServer) {
           "goatly:ssr",
           `Server-side rendering of "${pagePath}" failed: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
           e.stack ?? "",
+          firstOwnFrame(e.stack ?? ""),
         ),
       )
     },

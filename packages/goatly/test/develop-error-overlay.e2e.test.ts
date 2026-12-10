@@ -13,11 +13,10 @@ import { chromium, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9531
 
-const queryPage = (field: string) => `import { graphql } from "gatsby"
+const queryPage = (field: string, mark = "") => `import { graphql } from "gatsby"
 export default function Query({ data }: any) {
-  return <h1>{data.site.siteMetadata.title}</h1>
+  return <h1 data-mark="${mark}">{data.site.siteMetadata.title}</h1>
 }
 export const query = graphql\`
   query QueryPage {
@@ -56,136 +55,279 @@ const files: Record<string, string> = {
 }
 `,
   "src/pages/query.tsx": queryPage("title"),
+  // a client-only route (its URLs are not the page's path), which only the server cannot render
+  "src/pages/app/[...].tsx": `export default function App() {
+  if (typeof window === "undefined") throw new Error("thrown on the server")
+  return (
+    <button
+      onClick={() => {
+        throw new Error("thrown later")
+      }}
+    >
+      app
+    </button>
+  )
+}
+`,
+  "src/pages/boundary.tsx": `import * as React from "react"
+class Boundary extends React.Component<any, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <h1>fallback</h1> : this.props.children
+  }
+}
+function Widget(): React.ReactNode {
+  if (typeof window !== "undefined") throw new Error("handled by the boundary")
+  return null
+}
+export default function Page() {
+  return (
+    <Boundary>
+      <Widget />
+    </Boundary>
+  )
+}
+`,
 }
 
-describe("e2e: develop's error overlay", () => {
-  let dir: string
-  let child: ChildProcess | undefined
-  let browser: any
-  const url = (pathname: string) => `http://localhost:${PORT}${pathname}`
-  const file = (name: string) => path.join(dir, name)
+/** The tests, with the React of a fixture's node_modules. */
+function overlayTests(react: string, fixture: string, PORT: number) {
+  describe(`e2e: develop's error overlay (${react})`, () => {
+    let dir: string
+    let child: ChildProcess | undefined
+    let browser: any
+    const url = (pathname: string) => `http://localhost:${PORT}${pathname}`
+    const file = (name: string) => path.join(dir, name)
 
-  /** what the overlay shows (null: none), and the text of the page */
-  async function shown(page: any) {
-    return page.evaluate(() => {
-      const overlay = document.querySelector("vite-error-overlay")
-      const text = (selector: string) =>
-        overlay?.shadowRoot?.querySelector(selector)?.textContent?.trim() ?? ""
-      return {
-        overlay: overlay
-          ? {
-              plugin: text(".plugin"),
-              message: text(".message-body"),
-              file: text(".file"),
-              frame: text(".frame"),
-              stack: text(".stack"),
-            }
-          : null,
-        page: document.getElementById("___gatsby")?.textContent ?? "",
-      }
-    })
-  }
-  const overlayOf = async (page: any) => {
-    await page.waitForSelector("vite-error-overlay", { state: "attached" })
-    return (await shown(page)).overlay!
-  }
-
-  beforeAll(async () => {
-    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-overlay-")))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [name, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(file(name)), { recursive: true })
-      fs.writeFileSync(file(name), content)
+    /** what the overlay shows (null: none), and the text of the page */
+    async function shown(page: any) {
+      return page.evaluate(() => {
+        const overlay = document.querySelector("vite-error-overlay")
+        const text = (selector: string) =>
+          overlay?.shadowRoot?.querySelector(selector)?.textContent?.trim() ?? ""
+        return {
+          overlay: overlay
+            ? {
+                plugin: text(".plugin"),
+                message: text(".message-body"),
+                file: text(".file"),
+                frame: text(".frame"),
+                stack: text(".stack"),
+              }
+            : null,
+          page: document.getElementById("___gatsby")?.textContent ?? "",
+        }
+      })
     }
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    const overlayOf = async (page: any) => {
+      await page.waitForSelector("vite-error-overlay", { state: "attached" })
+      return (await shown(page)).overlay!
+    }
+
+    beforeAll(async () => {
+      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-overlay-")))
+      fs.symlinkSync(
+        fs.realpathSync(path.join(import.meta.dirname, fixture, "node_modules")),
+        path.join(dir, "node_modules"),
+        "dir",
+      )
+      for (const [name, content] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(file(name)), { recursive: true })
+        fs.writeFileSync(file(name), content)
+      }
+      child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
+        cwd: dir,
+        stdio: "pipe",
+      })
+      await waitForOutput(child, "/___graphql", "dev server")
+      if (chromium) browser = await chromium.launch()
     })
-    await waitForOutput(child, "/___graphql", "dev server")
-    if (chromium) browser = await chromium.launch()
-  })
-  afterAll(async () => {
-    await browser?.close()
-    await stopProcess(child)
-    removeSite(dir)
-  })
+    afterAll(async () => {
+      await browser?.close()
+      await stopProcess(child)
+      removeSite(dir)
+    })
 
-  it.skipIf(!chromium)("shows a page that failed to render on the server", async () => {
-    const page = await browser.newPage()
-    await page.goto(url("/render/"))
-    const overlay = await overlayOf(page)
-    expect(overlay.plugin).toBe("[plugin:goatly:ssr]")
-    expect(overlay.message).toContain(
-      'Server-side rendering of "/render/" failed: thrown while rendering',
+    it.skipIf(!chromium)("shows a page that failed to render on the server", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/render/"))
+      const overlay = await overlayOf(page)
+      expect(overlay.plugin).toBe("[plugin:goatly:ssr]")
+      expect(overlay.message).toContain(
+        'Server-side rendering of "/render/" failed: thrown while rendering',
+      )
+      // the place in the source file (not mapped twice: Node maps the module runner's stacks)
+      expect(overlay.file).toBe(`${file("src/pages/render.tsx")}:2:9`)
+      expect(overlay.frame).toMatch(/^2 +\|   throw new Error\("thrown while rendering"\)/m)
+      expect(overlay.stack).toMatch(/frames? in node_modules/)
+      await page.close()
+    })
+
+    it.skipIf(!chromium)("shows an error thrown while rendering in the browser", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/browser/"))
+      const overlay = await overlayOf(page)
+      expect(overlay.plugin).toBe("[plugin:goatly:browser]")
+      expect(overlay.message).toBe("Uncaught Error: thrown in the browser")
+      // mapped from the module the browser ran to the source file
+      expect(overlay.file).toBe(`${file("src/pages/browser.tsx")}:2:44`)
+      expect(overlay.frame).toMatch(/^2 +\|   if \(typeof window/m)
+      expect(overlay.stack).toContain(`at Browser (${file("src/pages/browser.tsx")}:2:44)`)
+      await page.close()
+    })
+
+    it.skipIf(!chromium)("shows an error thrown in an event handler", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/click/"))
+      await page.click("button")
+      const overlay = await overlayOf(page)
+      expect(overlay.message).toBe("Uncaught Error: thrown on click")
+      expect(overlay.file).toBe(`${file("src/pages/click.tsx")}:5:15`)
+      // the page itself still works
+      expect((await shown(page)).page).toBe("click")
+      await page.close()
+    })
+
+    it.skipIf(!chromium)("shows the site's query errors until they are fixed", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/query/"))
+      await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
+      expect((await shown(page)).overlay).toBeNull()
+
+      // an open page shows the error once the query is extracted again
+      fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch"))
+      let overlay = await overlayOf(page)
+      expect(overlay.plugin).toBe("[plugin:goatly:graphql]")
+      expect(overlay.message).toBe('Cannot query field "nosuch" on type "SiteSiteMetadata".')
+      expect(overlay.file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect(overlay.frame).toMatch(/^9 +\| {9}nosuch\n +\| {9}\^$/m)
+      // the page keeps the data of its last good query, as in Gatsby
+      expect((await shown(page)).page).toBe("Overlay")
+
+      // and every page opened while it is there (`gatsby build` fails on it): also the query's own,
+      // rendered with its last good query
+      const other = await browser.newPage()
+      await other.goto(url("/"))
+      expect((await overlayOf(other)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect((await shown(other)).page).toBe("index")
+      const reopened = await browser.newPage()
+      await reopened.goto(url("/query/"))
+      expect((await overlayOf(reopened)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect((await shown(reopened)).page).toBe("Overlay")
+
+      // fixed: the overlays close, and the page uses the new query
+      fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
+      for (const p of [page, other, reopened])
+        await p.waitForFunction(() => !document.querySelector("vite-error-overlay"))
+      expect((await shown(page)).page).toBe("Overlay")
+      for (const p of [page, other, reopened]) await p.close()
+    })
+
+    it.skipIf(!chromium)("shows an error that is still there after each update", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/query/"))
+      await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
+      // (Vite's client closes the overlay when it updates the module, or loads the page again)
+      for (const mark of ["1", "2", "3"]) {
+        fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch", mark))
+        await page.waitForFunction(
+          (m: string) =>
+            document.querySelector("h1")?.getAttribute("data-mark") === m &&
+            !!document.querySelector("vite-error-overlay"),
+          mark,
+        )
+        expect((await overlayOf(page)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      }
+      fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
+      await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
+      await page.close()
+    })
+
+    it.skipIf(!chromium)(
+      "shows the errors of a page at each of its URLs, and the page's later errors",
+      async () => {
+        const page = await browser.newPage()
+        await page.goto(url("/app/some/route"))
+        let overlay = await overlayOf(page)
+        expect(overlay.message).toContain(
+          'Server-side rendering of "/app/[...]/" failed: thrown on the server',
+        )
+        // closed: an error of the page itself is shown, not dropped for the server's
+        await page.keyboard.press("Escape")
+        await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
+        await page.waitForTimeout(2100)
+        await page.click("button")
+        overlay = await overlayOf(page)
+        expect(overlay.message).toBe("Uncaught Error: thrown later")
+        await page.keyboard.press("Escape")
+
+        // fixed with an update in the browser (no new document): the server's error is gone
+        fs.writeFileSync(
+          file("src/pages/app/[...].tsx"),
+          "export default function App() {\n  return <h1>fixed</h1>\n}\n",
+        )
+        await page.waitForFunction(() => document.querySelector("h1")?.textContent === "fixed")
+        await page.evaluate(() => (window as any).___navigate("/"))
+        await page.waitForFunction(() => document.querySelector("h1")?.textContent === "index")
+        await page.evaluate(() => (window as any).___navigate("/app/other"))
+        await page.waitForFunction(() => document.querySelector("h1")?.textContent === "fixed")
+        await page.waitForTimeout(500)
+        expect((await shown(page)).overlay).toBeNull()
+        await page.close()
+      },
     )
-    // the place in the source file (not mapped twice: Node maps the module runner's stacks)
-    expect(overlay.file).toBe(`${file("src/pages/render.tsx")}:2:9`)
-    expect(overlay.frame).toMatch(/^2 +\|   throw new Error\("thrown while rendering"\)/m)
-    expect(overlay.stack).toMatch(/frames? in node_modules/)
-    await page.close()
+
+    it.skipIf(!chromium)("does not show an error that an error boundary handles", async () => {
+      const page = await browser.newPage()
+      await page.goto(url("/boundary/"))
+      await page.waitForFunction(() => document.querySelector("h1")?.textContent === "fallback")
+      await page.waitForTimeout(500)
+      expect((await shown(page)).overlay).toBeNull()
+      await page.close()
+    })
+
+    it.skipIf(!chromium)(
+      "finds the first frame of a stack without a message line, and reads no file a stack names",
+      async () => {
+        const page = await browser.newPage()
+        await page.goto(url("/click/"))
+        await page.waitForSelector("button")
+        const report = (stack: string) =>
+          page.evaluate((stack: string) => {
+            const error = Object.assign(new Error("reported"), { stack })
+            window.dispatchEvent(new ErrorEvent("error", { error }))
+          }, stack)
+        // Firefox's and Safari's form: the first line is the frame that threw
+        const moduleUrl: string = await page.evaluate(() =>
+          performance
+            .getEntriesByType("resource")
+            .map((e) => e.name)
+            .find((name) => name.includes("src/pages/click.tsx"))!,
+        )
+        await report(`onClick@${moduleUrl}:5:1\ncallCallback@${url("/node_modules/x.js")}:1:1\n`)
+        let overlay = await overlayOf(page)
+        expect(overlay.message).toBe("Uncaught Error: reported")
+        expect(overlay.file).toMatch(/src\/pages\/click\.tsx:\d+:\d+$/)
+        expect(overlay.frame).not.toBe("")
+        await page.keyboard.press("Escape")
+        await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
+        await page.waitForTimeout(2100)
+
+        // a path in the browser's text is not a file to read
+        const secret = file("gatsby-config.js")
+        await report(`Error: reported\n    at f (${secret}:1:1)\n`)
+        overlay = await overlayOf(page)
+        expect(overlay.message).toBe("Uncaught Error: reported")
+        expect(overlay.file).toBe("")
+        expect(overlay.frame).toBe("")
+        await page.close()
+      },
+    )
   })
+}
 
-  it.skipIf(!chromium)("shows an error thrown while rendering in the browser", async () => {
-    const page = await browser.newPage()
-    await page.goto(url("/browser/"))
-    const overlay = await overlayOf(page)
-    expect(overlay.plugin).toBe("[plugin:goatly:browser]")
-    expect(overlay.message).toBe("Uncaught Error: thrown in the browser")
-    // mapped from the module the browser ran to the source file
-    expect(overlay.file).toBe(`${file("src/pages/browser.tsx")}:2:44`)
-    expect(overlay.frame).toMatch(/^2 +\|   if \(typeof window/m)
-    expect(overlay.stack).toContain(`at Browser (${file("src/pages/browser.tsx")}:2:44)`)
-    await page.close()
-  })
-
-  it.skipIf(!chromium)("shows an error thrown in an event handler", async () => {
-    const page = await browser.newPage()
-    await page.goto(url("/click/"))
-    await page.click("button")
-    const overlay = await overlayOf(page)
-    expect(overlay.message).toBe("Uncaught Error: thrown on click")
-    expect(overlay.file).toBe(`${file("src/pages/click.tsx")}:5:15`)
-    // the page itself still works
-    expect((await shown(page)).page).toBe("click")
-    await page.close()
-  })
-
-  it.skipIf(!chromium)("shows the site's query errors until they are fixed", async () => {
-    const page = await browser.newPage()
-    await page.goto(url("/query/"))
-    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
-    expect((await shown(page)).overlay).toBeNull()
-
-    // an open page shows the error once the query is extracted again
-    fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch"))
-    let overlay = await overlayOf(page)
-    expect(overlay.plugin).toBe("[plugin:goatly:graphql]")
-    expect(overlay.message).toBe('Cannot query field "nosuch" on type "SiteSiteMetadata".')
-    expect(overlay.file).toBe(`${file("src/pages/query.tsx")}:9:9`)
-    expect(overlay.frame).toMatch(/^9 +\| {9}nosuch\n +\| {9}\^$/m)
-    // the page keeps the data of its last good query, as in Gatsby
-    expect((await shown(page)).page).toBe("Overlay")
-
-    // and every page opened while it is there (`gatsby build` fails on it): also the query's own,
-    // rendered with its last good query
-    const other = await browser.newPage()
-    await other.goto(url("/"))
-    expect((await overlayOf(other)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
-    expect((await shown(other)).page).toBe("index")
-    const reopened = await browser.newPage()
-    await reopened.goto(url("/query/"))
-    expect((await overlayOf(reopened)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
-    expect((await shown(reopened)).page).toBe("Overlay")
-
-    // fixed: the overlays close, and the page uses the new query
-    fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
-    for (const p of [page, other, reopened])
-      await p.waitForFunction(() => !document.querySelector("vite-error-overlay"))
-    expect((await shown(page)).page).toBe("Overlay")
-    for (const p of [page, other, reopened]) await p.close()
-  })
-})
+overlayTests("React 19", "fixtures/kitchen-sink", 9531)
+overlayTests("React 18", "fixtures/react18", 9532)

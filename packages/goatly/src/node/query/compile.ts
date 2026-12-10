@@ -17,6 +17,7 @@ import {
   type GraphQLError,
   type GraphQLNamedType,
   type GraphQLSchema,
+  type Source,
   type ValidationContext,
   type ValidationRule,
 } from "../gql"
@@ -114,6 +115,8 @@ export interface QueryProblem {
   message: string
   line?: number
   column?: number
+  /** the file of the query that the error breaks, if it is another (the error is in a fragment) */
+  queryFile?: string
 }
 
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
@@ -163,9 +166,14 @@ interface ParsedTag extends ExtractedTag {
  */
 function filePosition(tag: ParsedTag, location: { line: number; column: number } | undefined) {
   // where the text starts: after the tag's backtick or the call's quote. (The text is the cooked
-  // string: one with escapes is not in the code as is – then the tag's start.)
-  const at = tag.code.indexOf(tag.text, tag.start)
-  const start = lineColumn(tag.code, at >= 0 && at < tag.end ? at : tag.start)
+  // string: one with escapes, or of a file with CRLF line ends, is not in the code as is – then
+  // after the first quote.)
+  let at = tag.code.indexOf(tag.text, tag.start)
+  if (at < 0 || at >= tag.end) {
+    const quote = tag.code.slice(tag.start, tag.end).search(/[`'"]/)
+    at = quote < 0 ? tag.start : tag.start + quote + 1
+  }
+  const start = lineColumn(tag.code, at)
   if (!location) return start
   return {
     line: start.line + location.line - 1,
@@ -271,6 +279,8 @@ export async function compileFiles(
     result.problems.push(problem)
   }
   const parsed: ParsedTag[] = []
+  /** the tag of a parsed text (GraphQL's `Source`): where an error of validation is */
+  const tagOfSource = new Map<Source, ParsedTag>()
   const components = new Set(componentPaths.map(slash))
 
   const sources = await Promise.all(
@@ -309,6 +319,7 @@ export async function compileFiles(
       const entry: ParsedTag = { ...tag, file, code }
       try {
         entry.document = parse(tag.text)
+        if (entry.document.loc) tagOfSource.set(entry.document.loc.source, entry)
       } catch (e) {
         fail(
           {
@@ -397,12 +408,16 @@ export async function compileFiles(
       const sourceMessage = `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`
       reporter.panicOnBuild({ id: "85923", context: { sourceMessage } })
       result.errors++
-      for (const e of errors)
+      for (const e of errors) {
+        // (an error in a fragment of another tag: its position is in that tag's text)
+        const at = (e.source && tagOfSource.get(e.source)) ?? tag
         result.problems.push({
-          file: tag.file,
+          file: at.file,
           message: e.message,
-          ...filePosition(tag, e.locations?.[0]),
+          ...filePosition(at, e.locations?.[0]),
+          ...(at.file === tag.file ? {} : { queryFile: tag.file }),
         })
+      }
       return undefined
     }
     // (the nodes exist before the query runs, also in query workers)
@@ -454,7 +469,7 @@ export async function compileFiles(
   // whose query has an error keeps its last good query: its pages show their last data (under
   // the error overlay) instead of none until the query is fixed. (A build fails on the error.)
   const state = store.getState()
-  const failedFiles = new Set(result.problems.map((p) => slash(p.file)))
+  const failedFiles = new Set(result.problems.map((p) => slash(p.queryFile ?? p.file)))
   for (const [componentPath, component] of state.components) {
     const base = componentPath.split("?")[0]!
     const query =

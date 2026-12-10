@@ -98,6 +98,48 @@ export const q = graphql\`
     ])
   })
 
+  it("are where the error is: in a fragment's file, and in a file with CRLF line ends", async () => {
+    await actionsFor("src").createNode({
+      id: "a",
+      parent: null,
+      children: [],
+      internal: { type: "Post", contentDigest: "a" },
+    })
+    await buildSchema()
+    const fragmentFile = (field: string) =>
+      `import { graphql } from "gatsby"\n\n\nexport const f = graphql\`\n  fragment PostParts on Post {\n    ${field}\n  }\n\`\n`
+    const fragment = write("fragment.js", fragmentFile("id"))
+    const page = write(
+      "page.js",
+      `import { graphql } from "gatsby"\nexport default () => null\nexport const query = graphql\`{ post { id ...PostParts } }\`\n`,
+    )
+    const crlf = write(
+      "crlf.js",
+      `import { graphql } from "gatsby"\r\nexport const q = graphql\`query Crlf { other\r\n  post { id } }\`\r\n`,
+    )
+    actionsFor("site", "createPages").createPage({ path: "/page/", component: page })
+    await compileFiles([fragment, page], [page])
+    const good = store.getState().components.get(slash(page))!.query
+    expect(good).toContain("post")
+
+    fs.writeFileSync(fragment, fragmentFile("nosuch"))
+    const result = await compileFiles([fragment, page, crlf], [page, crlf])
+    expect(result.problems).toEqual([
+      // (not at the page's query, which the fragment breaks)
+      {
+        file: fragment,
+        message: 'Cannot query field "nosuch" on type "Post".',
+        line: 6,
+        column: 5,
+        queryFile: page,
+      },
+      // (the text of the query has LF line ends: it is not in the file as is)
+      { file: crlf, message: 'Cannot query field "other" on type "Query".', line: 2, column: 39 },
+    ])
+    // the page keeps its last good query: the error is in what it uses
+    expect(store.getState().components.get(slash(page))!.query).toBe(good)
+  })
+
   it("keep the last good page query of a component with an error", async () => {
     await actionsFor("src").createNode({
       id: "a",
