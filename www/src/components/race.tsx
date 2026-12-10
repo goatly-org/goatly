@@ -9,14 +9,16 @@ const LANES = [
   { name: "goatly on Bun", time: 44.4, faster: "2.8×" },
 ]
 const SLOWEST = Math.max(...LANES.map((lane) => lane.time))
+/** the seconds the axis below the lanes names (it has a tick every 10 s) */
+const AXIS = [0, 30, 60, 90, 120]
 
 /** how long the slowest lane (Gatsby) takes to cross the track, in ms */
 const RACE_MS = 3200
 
 /**
  * The cold build as a race. Every bar grows at the same speed and stops at its build time, so the
- * finished race is a bar chart of the build times. A goat trots on each goatly bar and jumps when
- * its build is done.
+ * finished race is a bar chart of the build times, over an axis of seconds. A goat trots ahead of
+ * each goatly bar, which is its trail, and jumps when its build is done.
  *
  * The markup is the finished race. While the race runs, the bars (`--fill`), the times and
  * `data-state` of the lanes are set here, not through React.
@@ -59,36 +61,41 @@ export function Race() {
   }, [])
 
   return (
-    <ul ref={root} className="race flex flex-col gap-7">
-      {LANES.map((lane, i) => (
-        <li
-          key={lane.name}
-          data-lane={i === 0 ? "gatsby" : "goatly"}
-          // the finished race; `--fill` overrides it while the race runs
-          style={{ "--final": lane.time / SLOWEST } as CSSProperties}
-        >
-          <p className="flex items-baseline justify-between gap-4">
-            <span className={i === 0 ? "text-cream/60" : "font-bold"}>{lane.name}</span>
-            {lane.faster && (
-              <span className="race-badge">
-                <b className="font-display text-xl font-extrabold text-hat">{lane.faster}</b> faster
-              </span>
-            )}
-          </p>
-          <div className="race-track">
-            <div className="race-bar">
-              {i > 0 && (
-                <svg viewBox="20 30 162 140" className="race-goat" aria-hidden="true">
-                  <GoatScene variant="static" shadow={false} />
-                </svg>
-              )}
+    <div className="race" style={{ "--tick": 10 / SLOWEST } as CSSProperties}>
+      <ul ref={root} className="race-lanes">
+        {LANES.map((lane, i) => (
+          <li
+            key={lane.name}
+            data-lane={i === 0 ? "gatsby" : "goatly"}
+            // the finished race; `--fill` overrides it while the race runs
+            style={{ "--final": lane.time / SLOWEST } as CSSProperties}
+          >
+            <p className="race-name">{lane.name}</p>
+            <div className="race-track">
+              <div className="race-bar">
+                {i > 0 && (
+                  <svg viewBox="20 30 162 140" className="race-goat" aria-hidden="true">
+                    <GoatScene variant="static" shadow={false} />
+                  </svg>
+                )}
+              </div>
+              <p className="race-result">
+                <span data-time className="race-time">
+                  {`${lane.time.toFixed(1)} s`}
+                </span>
+                {lane.faster && <span className="race-badge">{lane.faster} faster</span>}
+              </p>
             </div>
-            <span data-time className="race-time">
-              {`${lane.time.toFixed(1)} s`}
-            </span>
-          </div>
-        </li>
-      ))}
-    </ul>
+          </li>
+        ))}
+      </ul>
+      <p className="race-axis" aria-hidden="true">
+        {AXIS.map((seconds, i) => (
+          <span key={seconds} style={{ "--at": seconds / SLOWEST } as CSSProperties}>
+            {i === AXIS.length - 1 ? `${seconds} s` : seconds}
+          </span>
+        ))}
+      </p>
+    </div>
   )
 }

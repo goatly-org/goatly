@@ -115,7 +115,18 @@ const buildSite = (site: string, run: string, env: Record<string, string> = {}) 
  * other processes never read them)
  */
 const uncommittedValues = async (site: string, name: string, key: string) => {
-  const { DatabaseSync } = await import("node:sqlite")
+  // (without the ExperimentalWarning of Node 22, as goatly loads it: it would end up in the output)
+  const emitWarning = process.emitWarning
+  process.emitWarning = ((warning: unknown, ...args: unknown[]) => {
+    if (String((warning as Error)?.message ?? warning).includes("SQLite")) return
+    return (emitWarning as (...a: unknown[]) => void).call(process, warning, ...args)
+  }) as typeof process.emitWarning
+  let DatabaseSync: typeof import("node:sqlite").DatabaseSync
+  try {
+    ;({ DatabaseSync } = await import("node:sqlite"))
+  } finally {
+    process.emitWarning = emitWarning
+  }
   const lsm = path.join(site, ".cache/caches-lsm")
   const meta = new DatabaseSync(path.join(lsm, "meta.sqlite"), { readOnly: true })
   const files = meta.prepare("SELECT file FROM files WHERE committed = 0").all()

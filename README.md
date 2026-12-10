@@ -19,6 +19,8 @@ through Vite and hydrated.
 Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
 them instead, opt-in and experimental, with
 [`@goatly/redact`](packages/goatly-redact): smaller browser bundles and faster hydration.
+[Preact](https://preactjs.com) can render them too, opt-in, with
+[`@goatly/preact`](packages/goatly-preact): smaller browser bundles.
 
 ```bash
 # in an existing Gatsby site: install goatly under the name "gatsby"
@@ -103,7 +105,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.1",
+    "gatsby": "npm:goatly@^0.3.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -116,7 +118,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.3.1) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.3.2) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -143,7 +145,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.3.1`.
+`yarn add gatsby@npm:goatly@^0.3.2`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](examples/blog).)
 
@@ -242,7 +244,8 @@ with all of the site's CSS, which every page links (or inlines, with `inlineCss`
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
-[`@goatly/redact`](packages/goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
+[`@goatly/redact`](packages/goatly-redact) or `preact()` from
+[`@goatly/preact`](packages/goatly-preact). The renderer interface (`Renderer`, `RendererServer`,
 `RendererClient`, … in `goatly/node`) is experimental and may change between versions.
 
 ### Link prefetching
@@ -910,6 +913,7 @@ again. More in [`docs/`](docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows

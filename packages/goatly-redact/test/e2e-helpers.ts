@@ -10,6 +10,7 @@ export {
   waitForOutput,
   removeSite,
 } from "../../goatly/test/e2e-helpers"
+export { execFile } from "../../goatly/test/exec"
 
 /** this package */
 export const pkgDir = path.resolve(import.meta.dirname, "..")

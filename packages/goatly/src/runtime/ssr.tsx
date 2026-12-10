@@ -28,6 +28,8 @@ export interface RenderPageInput {
   headHtml?: string
   pageDataUrl?: string
   inlinePageData?: boolean
+  /** develop: the version of the site's data that `pageData` is of (inlined with it) */
+  dataVersion?: number
   buildHash?: string
   /** content of `<meta name="generator">` (default: "goatly"); `false` leaves the tag out */
   generator?: string | false
@@ -297,7 +299,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
 
   const windowData = `/*<![CDATA[*/window.pagePath=${inlineJson(pagePath)};window.___renderedPath=${inlineJson(url)};window.___buildHash=${inlineJson(input.buildHash ?? "")};${
     input.inlinePageData ? `window.___pageData=${inlineJson(pageData)};` : ""
-  }/*]]>*/`
+  }${input.dataVersion === undefined ? "" : `window.___dataVersion=${input.dataVersion};`}/*]]>*/`
   postBodyComponents.push(
     createElement("script", {
       key: "script-loader",
