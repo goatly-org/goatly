@@ -5,8 +5,8 @@ instead of react-dom. Preact implements React's API (hooks, context, Suspense, `
 portals, class components, error boundaries, the JSX runtime, …) in a much smaller runtime, so the
 browser bundle of every page is smaller.
 
-It is opt-in and experimental, and not published to npm yet: goatly renders with react-dom 18 or 19
-unless gatsby-config names this renderer. Sites keep their React code. With the renderer on, every
+It is opt-in and experimental: goatly renders with react-dom 18 or 19 unless gatsby-config names
+this renderer. Sites keep their React code. With the renderer on, every
 `react`, `react-dom`, `react-dom/client`, `react-dom/server`, `react/jsx-runtime` and `scheduler`
 import in the site, its Gatsby plugins and their npm dependencies resolves to `preact/compat`: in the
 browser bundle, in the server-side rendering of `gatsby build`, and in `gatsby develop`. React is not
@@ -31,23 +31,34 @@ installed).
 
 ## Installation
 
-Requirements: goatly with the `renderer` option, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or
-Bun 1.4, `preact` 11 and `preact-render-to-string` 6.7 or newer (6.8.4 or newer recommended: it
-fixes the ids of `useId` in a subtree that is rendered again after it suspended).
+Requirements: goatly of the same release (goatly and the `@goatly/*` packages are released
+together, at one version), Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, `preact` 11
+and `preact-render-to-string` 6.7 or newer (6.8.4 or newer recommended: it fixes the ids of `useId`
+in a subtree that is rendered again after it suspended).
 
-The package is not on npm yet. In this repository, a site uses it as a workspace dependency (see
-[`test/fixtures/preact`](test/fixtures/preact)):
+```bash
+npm install gatsby@npm:goatly @goatly/preact preact preact-render-to-string
+npm install --save-dev @types/react @types/react-dom   # TypeScript only
+```
 
 ```json
 {
   "dependencies": {
-    "gatsby": "workspace:goatly@*",
-    "@goatly/preact": "workspace:*",
+    "gatsby": "npm:goatly@^0.3.2",
+    "@goatly/preact": "^0.3.2",
     "preact": "^11.3.0",
     "preact-render-to-string": "^6.8.4"
+  },
+  "overrides": {
+    "gatsby": "$gatsby"
   }
 }
 ```
+
+`overrides` is for npm, as in [goatly's setup](../../README.md#drop-in-recommended) (official Gatsby
+plugins declare a peer dependency on `gatsby@^5`; pnpm 11 and later also need `allowBuilds`, see
+there). npm also installs `react` and `react-dom`, goatly's peer dependencies: they stay unused,
+every `react` import resolves to Preact. `--legacy-peer-deps` instead of `overrides` leaves them out.
 
 Install `preact` and `preact-render-to-string` as direct dependencies of the site: the renderer
 resolves them from the site, for the browser bundle, the SSR bundle and `gatsby develop`, so all of
@@ -64,6 +75,18 @@ npx gatsby serve
 ```
 
 Bun: `bun --bun gatsby build` and `bun --bun gatsby develop` work like on Node.
+
+### Moving a React site to Preact
+
+1. `npm install @goatly/preact preact preact-render-to-string`
+2. Add `renderer: preact()` to gatsby-config.
+3. `npm uninstall react react-dom` (optional: with the renderer on, `react` resolves to Preact even
+   when React is installed).
+4. Keep `@types/react`/`@types/react-dom` for TypeScript.
+
+No code changes: `import React, { useState } from "react"`, `import { createPortal } from "react-dom"`
+and the automatic JSX runtime keep working. Check [Differences to React](#differences-to-react) for
+the React 19 APIs Preact does not have.
 
 ## Configuration
 
@@ -130,6 +153,10 @@ the build with a list of the valid ones.
   renders it again, which creates a new promise. The render is aborted after 30 s
   (`GOATLY_RENDER_TIMEOUT=<seconds>`, `0` turns it off) and the page fails with an explanation.
   Create the promise at module level or in a component above the boundary.
+- **Effects run after the next frame.** Preact runs `useEffect` callbacks once the browser has
+  painted the next frame (up to a frame later than React), and goatly's `onRouteUpdate` with them.
+  A navigation that starts before the previous one's `onRouteUpdate` ran replaces its history entry,
+  as a redirect from a page's effect does.
 - **Context updates render in a later pass.** Preact re-renders the consumers of a context that
   changed after the component that provides it, not in the same pass. goatly's runtime waits for
   the new page before it restores the scroll position and calls `onRouteUpdate`, so navigations

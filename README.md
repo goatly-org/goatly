@@ -19,7 +19,7 @@ through Vite and hydrated.
 Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
 them instead, opt-in and experimental, with
 [`@goatly/redact`](packages/goatly-redact): smaller browser bundles and faster hydration. So can
-[Preact](https://preactjs.com), with [`@goatly/preact`](packages/goatly-preact) (not on npm yet).
+[Preact](https://preactjs.com), with [`@goatly/preact`](packages/goatly-preact).
 
 ```bash
 # in an existing Gatsby site: install goatly under the name "gatsby"

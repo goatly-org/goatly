@@ -71,6 +71,14 @@ function expectCleanHead(state: Awaited<ReturnType<typeof headState>>) {
   expect(state.fromSsr).toBe(1)
 }
 
+/**
+ * How many times onRouteUpdate ran. A navigation is complete once it ran: Preact runs effects after
+ * the next frame, and a navigation that starts before replaces the history entry (like a redirect
+ * from a page's effect), so a test waits for it before it navigates again.
+ */
+const routeUpdates = (page: any): Promise<number> =>
+  page.evaluate(() => (window as any).__routeUpdates)
+
 /** the server-rendered DOM survived hydration */
 const hydrated = (page: any) =>
   page.evaluate(() => {
@@ -294,12 +302,13 @@ describe("e2e: Preact", () => {
       expect(state.canonical).toBe(0)
       expect(state.lang).toBe("fr")
       expect(state.bodyClass).toContain("about-body")
+      // (the first page's onRouteUpdate, then the navigation's)
+      await expect.poll(() => routeUpdates(page)).toBe(2)
       const w = await page.evaluate(() => {
         const w = window as any
-        return { title: w.__titleAtRouteUpdate, updates: w.__routeUpdates, noReload: w.__noReload }
+        return { title: w.__titleAtRouteUpdate, noReload: w.__noReload }
       })
-      // (the first page's onRouteUpdate, then the navigation's)
-      expect(w).toEqual({ title: `About | ${SITE_TITLE}`, updates: 2, noReload: true })
+      expect(w).toEqual({ title: `About | ${SITE_TITLE}`, noReload: true })
       // Gatsby's browser APIs run after the effects of the page, as with React
       expect(await page.evaluate(() => (window as any).__order)).toEqual([
         "home effect",
@@ -339,6 +348,7 @@ describe("e2e: Preact", () => {
       await page.setViewportSize({ width: 800, height: 600 })
       await page.click("#to-long-hash")
       await page.waitForURL(url("/long/#target"))
+      await expect.poll(() => routeUpdates(page)).toBe(2)
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -350,10 +360,12 @@ describe("e2e: Preact", () => {
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(4000)
       // (a navigation without scrolling the link into view)
       await page.evaluate(() => (window as any).___navigate("/"))
-      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+      await expect.poll(() => routeUpdates(page)).toBe(3)
+      expect(await page.evaluate(() => window.scrollY)).toBe(0)
       await page.goBack()
       await page.waitForURL(url("/long/#target"))
-      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(4000)
+      await expect.poll(() => routeUpdates(page)).toBe(4)
+      expect(await page.evaluate(() => window.scrollY)).toBe(4000)
       expect(errors).toEqual([])
       await page.close()
     })
