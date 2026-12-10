@@ -12,7 +12,7 @@ import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
-const PORT = 9371
+const PORT = 9451
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "typed-graphql-site", private: true, type: "module" }),
