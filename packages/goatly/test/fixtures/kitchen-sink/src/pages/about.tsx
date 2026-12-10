@@ -26,6 +26,10 @@ export default function About() {
       <Link to="/products/product-3" id="to-never" prefetch={false}>
         Product 3
       </Link>
+      {/* a plain link to a fragment of the page: the browser creates the history entry */}
+      <a href="#about-bottom" id="to-bottom">
+        Bottom
+      </a>
       {/* tall enough to scroll (scroll restoration tests) */}
       <div style={{ height: 3000 }} />
       <p id="about-bottom">Bottom</p>

@@ -99,9 +99,23 @@ let initialRenderDone = false
 let lastCommittedLocation = ""
 let lastScrolledLocation = ""
 
+/**
+ * The key a location's scroll position is saved under. An entry the browser created for a link to
+ * a fragment of the page has no state, so its key is "initial" like the first entry's: the hash
+ * tells them apart, and each keeps its own position for back and forward.
+ */
+function scrollKey(location: { key?: string; hash?: string }) {
+  return !location.key || location.key === "initial"
+    ? `initial${location.hash ?? ""}`
+    : location.key
+}
+
 function saveScroll(location: HistoryLocation | undefined) {
   if (location)
-    sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
+    sessionStorageScroll.save(location.pathname, scrollKey(location), [
+      window.scrollX,
+      window.scrollY,
+    ])
 }
 
 function findHashTarget(hash: string): HTMLElement | undefined {
@@ -129,7 +143,7 @@ function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation 
     routerProps: { location },
     pathname: location.pathname,
     getSavedScrollPosition: (loc: HistoryLocation, key?: string) =>
-      sessionStorageScroll.read(loc.pathname, key ?? loc.key),
+      sessionStorageScroll.read(loc.pathname, key ?? scrollKey(loc)),
   })
   const decision = results.length ? results[results.length - 1] : true
   if (decision === false) return false
@@ -158,7 +172,7 @@ function initialScroll(location: HistoryLocation, restoredByBrowser: boolean) {
   const target = findHashTarget(location.hash)
   const saved = location.hash
     ? undefined
-    : sessionStorageScroll.read(location.pathname, location.key)
+    : sessionStorageScroll.read(location.pathname, scrollKey(location))
   if (!target && !Array.isArray(saved)) return
   if (!askShouldUpdateScroll(location, null)) return
   if (target) target.scrollIntoView()
@@ -172,7 +186,7 @@ function updateScroll(location: HistoryLocation) {
   lastScrolledLocation = id
   if (!askShouldUpdateScroll(location, prevLocation)) return
   if (pendingAction === "POP") {
-    const saved = sessionStorageScroll.read(location.pathname, location.key)
+    const saved = sessionStorageScroll.read(location.pathname, scrollKey(location))
     if (Array.isArray(saved)) {
       window.scrollTo(saved[0], saved[1])
       return
@@ -496,6 +510,9 @@ export async function startClient() {
         return
       }
       runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
+      // like Gatsby's router: the focus moves to a new page, not on the same page (a link to a
+      // fragment of it, such as a skip link, leaves it to the browser)
+      if (prevLocation?.pathname === loc.pathname) return
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },

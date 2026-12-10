@@ -363,10 +363,10 @@ export function AppRoot(props: AppRootProps) {
   // body has rendered the route, see RouteGate)
   useIsoLayoutEffect(() => {
     gate.run("layout", route, () => onBeforePaint?.(location))
-  }, [location.key, location.pathname, pageResources])
+  }, [location.key, location.pathname, location.search, location.hash, pageResources])
   useEffect(() => {
     gate.run("passive", route, () => onCommit?.(location, pageResources))
-  }, [location.key, location.pathname, pageResources])
+  }, [location.key, location.pathname, location.search, location.hash, pageResources])
   return element
 }
 
