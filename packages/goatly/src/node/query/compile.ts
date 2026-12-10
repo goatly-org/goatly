@@ -26,7 +26,7 @@ import { getSchema } from "../schema"
 import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
-import { extractFromSource, findQueryFiles, type ExtractedTag } from "./extract"
+import { extractFromSource, findQueryFiles, lineColumn, type ExtractedTag } from "./extract"
 import { readSitePageNodes } from "../site-page-nodes"
 import { updateGraphQLEnv } from "./graphql-env"
 
@@ -152,28 +152,24 @@ function sitePageSelections(
 
 interface ParsedTag extends ExtractedTag {
   file: string
+  /** the file's source (for the place of an error, see filePosition) */
+  code: string
   document?: DocumentNode
-  /** where the query text starts in the file (1-based) */
-  textLine: number
-  textColumn: number
 }
 
-/** Where the query text of a tag starts: after the tag's backtick or the call's quote. */
-function textPosition(code: string, tag: ExtractedTag) {
-  // (the text is the cooked string: one with escapes is not in the code as is – then the tag's
-  // start)
-  const at = code.indexOf(tag.text, tag.start)
-  const offset = at >= 0 && at < tag.end ? at : tag.start
-  const before = code.slice(0, offset)
-  return { line: before.split("\n").length, column: offset - before.lastIndexOf("\n") }
-}
-
-/** A position in a query's text (GraphQL's `locations`) as one in its file. */
+/**
+ * A position in a query's text (GraphQL's `locations`) as one in its file; without one, where the
+ * text starts. Only for errors: it reads the file's source up to the tag.
+ */
 function filePosition(tag: ParsedTag, location: { line: number; column: number } | undefined) {
-  if (!location) return { line: tag.textLine, column: tag.textColumn }
+  // where the text starts: after the tag's backtick or the call's quote. (The text is the cooked
+  // string: one with escapes is not in the code as is – then the tag's start.)
+  const at = tag.code.indexOf(tag.text, tag.start)
+  const start = lineColumn(tag.code, at >= 0 && at < tag.end ? at : tag.start)
+  if (!location) return start
   return {
-    line: tag.textLine + location.line - 1,
-    column: location.line === 1 ? tag.textColumn + location.column - 1 : location.column,
+    line: start.line + location.line - 1,
+    column: location.line === 1 ? start.column + location.column - 1 : location.column,
   }
 }
 
@@ -269,13 +265,10 @@ export async function compileFiles(
     errors: 0,
     problems: [],
   }
-  /** files with an error: their page components keep their last good query (see below) */
-  const failedFiles = new Set<string>()
   const fail = (meta: object, problem: QueryProblem) => {
     reporter.panicOnBuild(meta)
     result.errors++
     result.problems.push(problem)
-    failedFiles.add(slash(problem.file))
   }
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
@@ -308,23 +301,12 @@ export async function compileFiles(
     }
     // gatsby's graphql() with a query that can't be extracted: an error in any file (unlike
     // Gatsby's tags, whose extraction errors only count in page components)
-    for (const message of extraction.callErrors ?? []) {
-      const at = /^.*?:(\d+):(\d+): /.exec(message)
-      fail(
-        { id: "85911", context: { sourceMessage: message } },
-        { file, message, ...(at ? { line: Number(at[1]), column: Number(at[2]) } : {}) },
-      )
-    }
+    for (const { message, line, column } of extraction.callErrors ?? [])
+      fail({ id: "85911", context: { sourceMessage: message } }, { file, message, line, column })
     if (extraction.usesRegistry) result.usesGraphqlTypes = true
     for (const tag of extraction.tags) {
       if (tag.call) result.usesGraphqlTypes = true
-      const position = textPosition(code, tag)
-      const entry: ParsedTag = {
-        ...tag,
-        file,
-        textLine: position.line,
-        textColumn: position.column,
-      }
+      const entry: ParsedTag = { ...tag, file, code }
       try {
         entry.document = parse(tag.text)
       } catch (e) {
@@ -415,7 +397,6 @@ export async function compileFiles(
       const sourceMessage = `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`
       reporter.panicOnBuild({ id: "85923", context: { sourceMessage } })
       result.errors++
-      failedFiles.add(slash(tag.file))
       for (const e of errors)
         result.problems.push({
           file: tag.file,
@@ -473,6 +454,7 @@ export async function compileFiles(
   // whose query has an error keeps its last good query: its pages show their last data (under
   // the error overlay) instead of none until the query is fixed. (A build fails on the error.)
   const state = store.getState()
+  const failedFiles = new Set(result.problems.map((p) => slash(p.file)))
   for (const [componentPath, component] of state.components) {
     const base = componentPath.split("?")[0]!
     const query =

@@ -79,7 +79,14 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   }
   hot.on("vite:afterUpdate", restartIfCrashed)
   hot.on(DEV_ERRORS_FIXED_EVENT, () => {
-    for (const overlay of document.querySelectorAll("vite-error-overlay")) (overlay as any).close()
+    // (not an overlay with an error of Vite's own, e.g. of a transform)
+    for (const overlay of document.querySelectorAll("vite-error-overlay"))
+      if (
+        overlay.shadowRoot
+          ?.querySelector(".plugin")
+          ?.textContent?.match(/goatly:(graphql|ssr|browser)/)
+      )
+        (overlay as any).close()
     restartIfCrashed()
   })
 

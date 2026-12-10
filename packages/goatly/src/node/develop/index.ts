@@ -6,7 +6,7 @@ import { createServer as createViteServer, isCSSRequest, type ViteDevServer } fr
 import { bootstrap, persistState } from "../bootstrap"
 import { finishCaches } from "../cache"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
-import { extractAndCompileQueries } from "../query/compile"
+import { extractAndCompileQueries, type QueryProblem } from "../query/compile"
 import { graphqlEnvFile } from "../query/graphql-env"
 import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
@@ -36,7 +36,7 @@ import { createDevErrors, type DevErrors } from "./dev-errors"
 import { graphiqlHtml } from "./graphiql"
 import { transformAroundMarkup } from "./page-markup"
 import { localUrl } from "./local-url"
-import { isBun, runtimeName } from "../utils/runtime"
+import { runtimeName } from "../utils/runtime"
 import { compatEnv } from "../utils/env"
 import type { Page } from "../types"
 import {
@@ -224,7 +224,7 @@ export async function develop(options: DevelopOptions) {
 
   /** the errors shown in the browser (set once Vite runs) */
   let devErrors: DevErrors | undefined
-  let staticQueryErrors: { componentPath: string; message: string }[] = []
+  let staticQueryProblems: QueryProblem[] = []
 
   // ---- static queries --------------------------------------------------------------------
   const staticResults = new Map<string, unknown>()
@@ -238,7 +238,7 @@ export async function develop(options: DevelopOptions) {
   let settleFiles: (() => void) | undefined
   async function runStaticQueries(): Promise<string[]> {
     const changed: string[] = []
-    staticQueryErrors = []
+    staticQueryProblems = []
     await Promise.all(
       [...store.getState().staticQueryComponents.values()].map(async (sq) => {
         const res = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
@@ -247,7 +247,7 @@ export async function develop(options: DevelopOptions) {
             `Error in static query (${sq.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`,
           )
           for (const e of res.errors)
-            staticQueryErrors.push({ componentPath: sq.componentPath, message: e.message })
+            staticQueryProblems.push({ file: sq.componentPath, message: e.message })
         }
         const prev = staticResults.get(sq.hash)
         if (JSON.stringify(prev) !== JSON.stringify(res.data)) changed.push(sq.hash)
@@ -342,8 +342,8 @@ export async function develop(options: DevelopOptions) {
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
   devErrors = createDevErrors(vite)
-  devErrors.setQueryProblems(queries.problems)
-  devErrors.setStaticQueryErrors(staticQueryErrors)
+  devErrors.setSiteProblems("queries", queries.problems)
+  devErrors.setSiteProblems("staticQueries", staticQueryProblems)
   vite.environments.client.hot.on(
     HYDRATION_EVENT,
     createHydrationReportListener((text) => reporter.warn(text)),
@@ -461,15 +461,8 @@ export async function develop(options: DevelopOptions) {
         markup = rendered.markup
         devErrors?.pageSucceeded("ssr", page.path)
       } catch (e) {
-        // Node maps the stacks of the module runner's code itself (Vite turns its source maps on
-        // with process.setSourceMapsEnabled): mapped again, its positions would be wrong. Bun does
-        // not.
-        if (isBun && e instanceof Error) {
-          // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
-          try {
-            vite.ssrFixStacktrace(e)
-          } catch {}
-        }
+        // (the module runner maps the stack to the source files, see createDevSsrRunner: mapped
+        // again with vite.ssrFixStacktrace, its positions would be wrong)
         reporter.error({
           context: {
             sourceMessage: `There was an error server-rendering "${page.path}" – falling back to client-side rendering`,
@@ -654,11 +647,11 @@ export async function develop(options: DevelopOptions) {
     extraction = (async () => {
       clearDocumentCache()
       const compiled = await extractAndCompileQueries()
-      devErrors?.setQueryProblems(compiled.problems)
+      devErrors?.setSiteProblems("queries", compiled.problems)
     })()
     await extraction
     const changed = await runStaticQueries()
-    devErrors?.setStaticQueryErrors(staticQueryErrors)
+    devErrors?.setSiteProblems("staticQueries", staticQueryProblems)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
     pageDataCache.clear()

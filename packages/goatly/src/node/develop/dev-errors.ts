@@ -99,6 +99,17 @@ function withoutDependencyFrames(stack: string): string {
   return out.join("\n")
 }
 
+/** An error with a stack whose positions are in the source files: shown at its first own frame. */
+function stackError(plugin: string, message: string, stack: string): OverlayError {
+  const own = firstOwnFrame(stack)
+  return {
+    plugin,
+    message,
+    stack: withoutDependencyFrames(stack),
+    ...(own ? located(own.file, own.line, own.column) : {}),
+  }
+}
+
 function queryError(problems: QueryProblem[]): OverlayError | undefined {
   const [problem] = problems
   if (!problem) return undefined
@@ -135,14 +146,13 @@ export function createDevErrors(vite: ViteDevServer) {
   function setSiteError(kind: "queries" | "staticQueries", error: OverlayError | undefined) {
     const before = siteErrors.get(kind)
     if (before?.message === error?.message && before?.loc?.line === error?.loc?.line) return
-    if (error) {
-      siteErrors.set(kind, error)
-      hot.send({ type: "error", err: error })
-    } else {
-      siteErrors.delete(kind)
-      // (the overlay of the error closes, and a page that crashed on it starts again)
-      if (siteErrors.size === 0) hot.send(DEV_ERRORS_FIXED_EVENT, {})
-    }
+    if (error) siteErrors.set(kind, error)
+    else siteErrors.delete(kind)
+    // the site's error now: the new one, or the one that is left. Without one, the overlay of
+    // the fixed error closes, and a page that crashed on it starts again.
+    const current = siteErrors.get("queries") ?? siteErrors.get("staticQueries")
+    if (current) hot.send({ type: "error", err: current })
+    else hot.send(DEV_ERRORS_FIXED_EVENT, {})
   }
 
   /** a position in a module the browser loaded → the position in its source file */
@@ -188,7 +198,9 @@ export function createDevErrors(vite: ViteDevServer) {
     const lines = await Promise.all(
       stack.split("\n").map(async (line) => {
         const m = FRAME_POSITION_RE.exec(line)
-        if (!m || !/^https?:/.test(m[1]!)) return line
+        // (not the frames of dependencies: withoutDependencyFrames leaves them out anyway, and
+        // the source map of a pre-bundled package like react-dom is large)
+        if (!m || !/^https?:/.test(m[1]!) || isDependency(m[1]!)) return line
         const position = await originalPosition(m[1]!, +m[2]!, +m[3]!)
         if (!position) return line
         return (
@@ -217,29 +229,19 @@ export function createDevErrors(vite: ViteDevServer) {
     try {
       stack = await mapStack(stack)
     } catch {}
-    const own = firstOwnFrame(stack)
     client.send({
       type: "error",
-      err: {
-        plugin: "goatly:browser",
-        message: `Uncaught ${name}: ${message}`,
-        stack: withoutDependencyFrames(stack),
-        ...(own ? located(own.file, own.line, own.column) : {}),
-      },
+      err: stackError("goatly:browser", `Uncaught ${name}: ${message}`, stack),
     })
   })
 
   return {
-    /** the errors of the last extraction of the site's queries */
-    setQueryProblems(problems: QueryProblem[]) {
-      setSiteError("queries", queryError(problems))
-    },
-    /** the errors of running the static queries (GraphQL's), by component */
-    setStaticQueryErrors(errors: { componentPath: string; message: string }[]) {
-      setSiteError(
-        "staticQueries",
-        queryError(errors.map((e) => ({ file: e.componentPath, message: e.message }))),
-      )
+    /**
+     * The errors of the site's queries: of their last extraction ("queries"), and of running the
+     * static queries ("staticQueries").
+     */
+    setSiteProblems(kind: "queries" | "staticQueries", problems: QueryProblem[]) {
+      setSiteError(kind, queryError(problems))
     },
     pageQueryFailed(pagePath: string, componentPath: string, messages: string[]) {
       pageErrors.query.set(pagePath, {
@@ -251,14 +253,14 @@ export function createDevErrors(vite: ViteDevServer) {
     },
     serverRenderFailed(pagePath: string, error: unknown) {
       const e = error instanceof Error ? error : new Error(String(error))
-      const stack = e.stack ?? ""
-      const own = firstOwnFrame(stack)
-      pageErrors.ssr.set(pagePath, {
-        plugin: "goatly:ssr",
-        message: `Server-side rendering of "${pagePath}" failed: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
-        stack: withoutDependencyFrames(stack),
-        ...(own ? located(own.file, own.line, own.column) : {}),
-      })
+      pageErrors.ssr.set(
+        pagePath,
+        stackError(
+          "goatly:ssr",
+          `Server-side rendering of "${pagePath}" failed: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
+          e.stack ?? "",
+        ),
+      )
     },
     /** the page's query ran, or the page rendered on the server, without an error */
     pageSucceeded(kind: "query" | "ssr", pagePath: string) {

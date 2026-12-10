@@ -30,7 +30,7 @@ export interface FileExtractionResult {
   /** the file could not be extracted */
   error?: Error
   /** `graphql()` calls that could not be extracted (the other documents of the file are) */
-  callErrors?: string[]
+  callErrors?: { message: string; line: number; column: number }[]
   /** the file imports the types of the name-keyed registry (`QueryResult<"Name">`, …) */
   usesRegistry?: boolean
 }
@@ -362,7 +362,7 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   }
 
   const tags: ExtractedTag[] = []
-  const callErrors: string[] = []
+  const callErrors: NonNullable<FileExtractionResult["callErrors"]> = []
   let error: Error | undefined
   walk(program, (node) => {
     let text: string
@@ -382,9 +382,11 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
         text = arg.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
       else {
         const { line, column } = lineColumn(code, node.start)
-        callErrors.push(
-          `${file}:${line}:${column}: the first argument of graphql() must be a string literal or a template literal without interpolations ("\${...}"), so that the query can be extracted at build time. Use GraphQL fragments to share query parts.`,
-        )
+        callErrors.push({
+          message: `${file}:${line}:${column}: the first argument of graphql() must be a string literal or a template literal without interpolations ("\${...}"), so that the query can be extracted at build time. Use GraphQL fragments to share query parts.`,
+          line,
+          column,
+        })
         return
       }
     } else return
@@ -416,7 +418,8 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
   }
 }
 
-function lineColumn(code: string, offset: number) {
+/** The line and column (1-based) of an offset in a source. */
+export function lineColumn(code: string, offset: number) {
   const before = code.slice(0, offset)
   const line = before.split("\n").length
   return { line, column: offset - before.lastIndexOf("\n") }
