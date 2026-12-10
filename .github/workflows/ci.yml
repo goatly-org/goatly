@@ -29,6 +29,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  # Pull requests run the tests that their changes affect: `vitest --changed`, which here also
+  # finds the tests that use a changed file without importing it, like the e2e tests that run a
+  # package's build (scripts/affected-tests.mjs). A change of the lockfile, of this workflow or of
+  # a file that the script doesn't know runs all of them. So do pushes to develop and manual
+  # runs: github.base_ref is only set for pull requests.
+  CHANGED: ${{ github.base_ref && format('--changed origin/{0}', github.base_ref) || '' }}
+
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
   lint:
@@ -82,6 +90,9 @@ jobs:
             browser: true
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -90,6 +101,20 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Vitest starts the test files that took longest in the last run first, by their durations
+      # in node_modules/.vite/vitest. Without them it starts the largest files first, and a slow
+      # file that is not among the largest (worker-oom.e2e takes as long as all the other files on
+      # the other 3 workers) starts late, and the run waits for it. Restored from the last
+      # successful run of this Node version (after the install, which creates node_modules),
+      # saved with what this run measured. Only the order of the test files depends on it.
+      - name: Cache the durations of the test files
+        uses: actions/cache@v5
+        with:
+          path: node_modules/.vite/vitest
+          key: vitest-results-${{ runner.os }}-${{ matrix.node }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            vitest-results-${{ runner.os }}-${{ matrix.node }}-
+            vitest-results-${{ runner.os }}-
       # browser tests (scripts, client navigation) are skipped when Playwright is not installed.
       # The browser download is cached per Playwright version (it can take minutes when the
       # download host is slow); the system packages it needs still come from apt every time.
@@ -110,7 +135,12 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: pnpm build
       - run: pnpm typecheck
-      - run: pnpm test
+      # Without --changed: the selection of the tests below is not what decides whether its own
+      # test runs. It checks that Vitest calls scripts/affected-tests.mjs, and what that selects.
+      - name: Test the selection of the affected tests
+        if: env.CHANGED != ''
+        run: pnpm vitest run scripts/test
+      - run: pnpm test $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths. Each only
@@ -147,6 +177,9 @@ jobs:
       PLAYWRIGHT_VERSION: 1.63.0
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -185,7 +218,7 @@ jobs:
       - run: pnpm build
       - run: pnpm --filter @goatly/image build:native
       - name: Image tests
-        run: pnpm vitest run packages/goatly-image
+        run: pnpm vitest run packages/goatly-image $CHANGED
       - name: Build the libvips gallery example with Bun
         working-directory: examples/gallery-libvips
         run: |
@@ -211,6 +244,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the commits that --changed compares with the base branch (see CHANGED)
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -262,10 +298,10 @@ jobs:
           grep -q "query workers: 2, heap budget 16 MB (GOATLY_WORKER_HEAP_MB)" build.log
           grep -q "dropped its caches" build.log
       - name: info with Bun
-        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun
+        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun $CHANGED
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
       - name: Renderer test with Bun
-        run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts
+        run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts $CHANGED
       - name: Build the Redact fixture with Bun
         working-directory: packages/goatly-redact/test/fixtures/redact
         run: bun --bun ../../../../goatly/bin/goatly.js build
@@ -276,7 +312,13 @@ jobs:
           packages/goatly-redact/test/redact-patches.test.ts
           packages/goatly-redact/test/redact-class-components.e2e.test.ts
           packages/goatly-redact/test/redact-document-metadata.e2e.test.ts
-          -t Bun
+          -t Bun $CHANGED
+      - name: Build the Preact fixture with Bun
+        working-directory: packages/goatly-preact/test/fixtures/preact
+        run: bun --bun ../../../../goatly/bin/goatly.js build
+      # the Bun case of the Preact renderer's module hooks (Bun's loader)
+      - name: Preact tests with Bun
+        run: pnpm vitest run packages/goatly-preact/test/specifiers.test.ts -t Bun $CHANGED
       # the Bun cases of the devtools: the panel in develop, the CLI and serve (on a site directory)
       - name: DevTools tests with Bun
         run: >-
@@ -284,7 +326,7 @@ jobs:
           packages/goatly-devtools/test/panel.e2e.test.ts
           packages/goatly-devtools/test/offline-cli.test.ts
           packages/goatly-devtools/test/offline-serve.e2e.test.ts
-          -t Bun
+          -t Bun $CHANGED
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)
       - name: gatsby-core-utils tests with Bun
-        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun"
+        run: pnpm vitest run packages/goatly/test/core-utils-lmdb.test.ts -t "on bun" $CHANGED

@@ -11,7 +11,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
+    "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter preact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter www typecheck"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^2.0.1",

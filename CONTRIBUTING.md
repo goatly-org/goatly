@@ -18,6 +18,17 @@ pnpm knip           # unused files, exports and dependencies (knip.jsonc; run it
 
 Browser tests (scripts, client navigation) are skipped when Playwright is not installed.
 
+The output of a test is shown only when the test fails: its console, what goatly's reporter
+prints in tests that use `test/helpers.ts`, and the stderr of the processes it runs with
+`execFile` from `test/exec.ts`. `pnpm test --silent=false` shows all of it, and is what shows the
+output of a test that never ended (its worker crashed, or the run was stopped while it hung).
+Run processes with `execFile` rather than `execFileSync`: without `stdio`, `execFileSync` copies
+the process's stderr into the output of every run, and with it, the stderr is lost when the
+process succeeds and the test then fails on its output.
+
+Test files run at the same time, so a server that a test starts needs a port that no other test
+file uses: a test that finds another file's server on its port fails on what that server answers.
+
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a
 published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test` on Windows
@@ -25,6 +36,40 @@ published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test
 `gh workflow run ci.yml --ref <branch>`): code that touches files should not assume Linux semantics
 (paths, line endings, deleting or renaming files another handle holds open – see
 `src/node/utils/fs-retry.ts` in `packages/goatly`).
+
+### Affected tests
+
+On a pull request, CI runs the tests that its changes affect instead of all of them:
+`pnpm test --changed origin/develop` (`pnpm test --changed` for the changes that are not committed
+yet). Pushes to `develop` and runs of the CI workflow started by hand run every test.
+
+`vitest --changed` finds the tests that import a changed file. Most of the test time is in tests
+that use files they don't import (they run a package's build on a fixture or on an example), so
+`scripts/affected-tests.mjs` adds those:
+
+| Change                                                               | Tests that run                               |
+| -------------------------------------------------------------------- | -------------------------------------------- |
+| A package (not its tests, benchmarks and Markdown)                   | All tests of the packages whose tests use it |
+| A fixture, an example                                                | All tests of the packages whose tests use it |
+| A test, or a module that tests import                                | The tests that import it                     |
+| Another file in a package's `test` directory                         | All tests of the package                     |
+| The lockfile, a `package.json`, `patches`, the CI workflow           | All tests                                    |
+| A file that the script doesn't know                                  | All tests                                    |
+| Documentation, `www`, release scripts and workflows, linter settings | None                                         |
+
+The tests in `scripts/test` run for any change: the script knows what the tests of a package use,
+and nothing about a test anywhere else. A command whose filters match no test file fails
+(`vitest --changed` alone would pass).
+
+The tests of a package use the package and its fixtures, the examples, fixtures and packages that
+a module in its `test` directory names by a path (`"../../../examples/blog"`,
+`"../../goatly/bin/goatly.js"`), and the `workspace:` dependencies of all of these. A module in
+the `test` directory of another package that they name (`"../../goatly/test/e2e-helpers"`) is
+read like one of their own. So write such a path as one string: a test that builds it from parts
+(`path.join(root, "examples", name)`) is not found when the example changes.
+
+The script reads only the paths to packages, fixtures and examples. A test of a package that reads
+another file of the repository (a script, a workflow, a page of `docs`) needs a rule there.
 
 ## Changesets
 
@@ -140,13 +185,17 @@ Still read the release pull request before merging it: its diff is the changelog
 
 ### Setting up a new package
 
-A new `@goatly/*` package joins the fixed group when it stops being `private`: its first release
-gets the version of the others. npm only adds a trusted publisher to a package that is already on
-npm, so a new package's first version comes from a maintainer's machine, shortly before its first
-release (before merging the pull request that makes it public: until then, the Publish workflow
-fails and asks for it). With npm 11.15.0 or
-later, logged in (`npm login`) to an npm account with two-factor authentication that can publish in
-the npm organization goatly:
+A new `@goatly/*` package starts as `"private": true` at version `0.0.0`. It joins the fixed group
+when it stops being `private`: the pull request that does that keeps its version at `0.0.0` and adds
+a changeset that names it. The Publish workflow skips a package at `0.0.0` (it has had no release),
+so merging that pull request stages nothing; the next release pull request gives the package the
+version of the others, and merging it releases the package with them.
+
+npm only adds a trusted publisher to a package that is already on npm, so a new package's first
+version comes from a maintainer's machine, shortly before its first release (before merging the
+release pull request that releases it: until then, the Publish workflow fails and asks for it). With
+npm 11.15.0 or later, logged in (`npm login`) to an npm account with two-factor authentication that
+can publish in the npm organization goatly:
 
 ```bash
 node scripts/npm-publish.mjs bootstrap --dry-run  # what it would do
@@ -155,8 +204,8 @@ node scripts/npm-publish.mjs bootstrap
 
 For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
 makes the package trust `publish.yml` for `npm stage publish` only (`npm trust github`, which asks for 2FA: npm offers to skip it
-for 5 minutes). Then release it **within 2 days**, with a changeset that names it (npm expires a trusted
-publisher that hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
+for 5 minutes). Then merge the release pull request **within 2 days** (npm expires a trusted publisher that
+hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
 authentication and disallow tokens".
 
 ## Commit messages and pull request titles

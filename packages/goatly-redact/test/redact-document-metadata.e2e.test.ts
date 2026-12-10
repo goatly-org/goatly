@@ -997,6 +997,8 @@ describe("e2e: document metadata with Redact", () => {
 describe("e2e: react-helmet-async 3 with Redact", () => {
   let dir: string
   let installed = false
+  /** why the tests are skipped when react-helmet-async could not be installed */
+  let notInstalled: string | undefined
   let server: ChildProcess | undefined
   let browser: any
 
@@ -1069,8 +1071,17 @@ export default { renderer: redact() }
     if (install.status !== 0) {
       const output = `${install.stdout}${install.stderr}${install.error ?? ""}`
       // only without the network (npm's cache did not have the packages either)
-      if (/ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED/.test(output)) {
-        console.warn(`react-helmet-async could not be installed, skipped:\n${output}`)
+      const offline = /ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED/
+      if (offline.test(output)) {
+        const reason = output
+          .split("\n")
+          .find((line) => offline.test(line))!
+          .trim()
+        notInstalled = `react-helmet-async could not be installed: ${reason}`
+        // in every run, CI's included: the default reporter lists a skipped test and its note only
+        // for a single file in a terminal, and silent: "passed-only" holds back the console output
+        // of a passing suite
+        process.stderr.write(`${notInstalled} (its tests are skipped)\n`)
         return
       }
       throw new Error(`npm install failed:\n${output}`)
@@ -1101,7 +1112,7 @@ export default { renderer: redact() }
   })
 
   it("puts Helmet's tags into <head> in the static HTML", (ctx) => {
-    if (!installed) return ctx.skip()
+    if (!installed) return ctx.skip(notInstalled)
     const { head, body } = split(fs.readFileSync(path.join(dir, "public/index.html"), "utf8"))
     expect(head).toContain("<title>Helmet home</title>")
     expect(head).toContain('<meta name="description" content="Helmet home description"/>')
@@ -1110,7 +1121,7 @@ export default { renderer: redact() }
   })
 
   it("hydrates Helmet's tags and updates them on client navigation", async (ctx) => {
-    if (!installed || !chromium) return ctx.skip()
+    if (!installed || !chromium) return ctx.skip(notInstalled ?? "Playwright is not installed")
     const { page, errors } = await newPage(browser, { warnings: true })
     await page.goto(`http://127.0.0.1:${HELMET}/`)
     await page.waitForFunction(() => (window as any).__initialClientRender === true)
