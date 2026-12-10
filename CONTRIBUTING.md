@@ -115,8 +115,8 @@ published package says how (patch, minor or major) and what to put in the change
 version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking change is a
 `minor`, not a `major` (which would release 1.0.0).
 
-1. On every push to `develop` that has changesets, the
-   [Version workflow](.github/workflows/version.yml) runs `changeset version`
+1. Every Sunday (06:17 UTC), and when started by hand (Actions > Version > Run workflow), the
+   [Version workflow](.github/workflows/version.yml), if `develop` has changesets, runs `changeset version`
    (`scripts/version.mjs`) and opens or updates the release pull request
    `chore(release): <version>`, from the branch `changeset-release/develop`. It sets the new
    `version` in each package's `package.json`, adds the changesets to each package's `CHANGELOG.md`
@@ -129,15 +129,18 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    GitHub starts no
    workflows for a pull request the workflow opened, so the workflow starts CI on the branch
    (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). The
-   branch is rewritten on every push to `develop`: fix a changelog line in its changeset on
-   `develop`, or edit the branch right before merging. To see what the next release would be:
+   workflow doesn't run on pushes, so merged pull requests wait for the next run: start it by hand
+   to release sooner, or to bring the release pull request up to date with `develop` before merging
+   it. The branch is rewritten on every run: fix a changelog line in its changeset on `develop`, or
+   edit the branch right before merging. To see what the next release would be:
 
    ```bash
    pnpm changeset status --verbose
    ```
 
 2. Merge the release pull request when you want to release. The push of the new versions starts the
-   [Publish workflow](.github/workflows/publish.yml): it builds the packages, stages every package
+   [Publish workflow](.github/workflows/publish.yml), which releases only from the merge of the
+   release pull request (a pull request that adds a package changes a `package.json` too): it builds the packages, stages every package
    whose version isn't on npm yet ([staged publishing](https://docs.npmjs.com/staged-publishing):
    not public yet), tags each one `<name>@<version>` (e.g. `@goatly/redact@0.1.1`) and drafts a
    GitHub release with the changelog entries (one for the packages that share a version, named
@@ -191,13 +194,17 @@ Still read the release pull request before merging it: its diff is the changelog
 
 ### Setting up a new package
 
-A new `@goatly/*` package joins the fixed group when it stops being `private`: its first release
-gets the version of the others. npm only adds a trusted publisher to a package that is already on
-npm, so a new package's first version comes from a maintainer's machine, shortly before its first
-release (before merging the pull request that makes it public: until then, the Publish workflow
-fails and asks for it). With npm 11.15.0 or
-later, logged in (`npm login`) to an npm account with two-factor authentication that can publish in
-the npm organization goatly:
+A new `@goatly/*` package starts as `"private": true` at version `0.0.0`. It joins the fixed group
+when it stops being `private`: the pull request that does that keeps its version at `0.0.0` and adds
+a changeset that names it. The Publish workflow skips a package at `0.0.0` (it has had no release),
+so merging that pull request stages nothing; the next release pull request gives the package the
+version of the others, and merging it releases the package with them.
+
+npm only adds a trusted publisher to a package that is already on npm, so a new package's first
+version comes from a maintainer's machine, shortly before its first release (before merging the
+release pull request that releases it: until then, the Publish workflow fails and asks for it). With
+npm 11.15.0 or later, logged in (`npm login`) to an npm account with two-factor authentication that
+can publish in the npm organization goatly:
 
 ```bash
 node scripts/npm-publish.mjs bootstrap --dry-run  # what it would do
@@ -206,8 +213,8 @@ node scripts/npm-publish.mjs bootstrap
 
 For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
 makes the package trust `publish.yml` for `npm stage publish` only (`npm trust github`, which asks for 2FA: npm offers to skip it
-for 5 minutes). Then release it **within 2 days**, with a changeset that names it (npm expires a trusted
-publisher that hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
+for 5 minutes). Then merge the release pull request **within 2 days** (npm expires a trusted publisher that
+hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
 authentication and disallow tokens".
 
 ## Commit messages and pull request titles

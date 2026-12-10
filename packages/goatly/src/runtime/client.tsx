@@ -96,6 +96,7 @@ let setRootState: ((s: RootState) => void) | undefined
 let prevLocation: HistoryLocation | null = null
 let pendingAction = "PUSH"
 let initialRenderDone = false
+let lastRenderedLocation = ""
 let lastCommittedLocation = ""
 let lastScrolledLocation = ""
 
@@ -218,13 +219,20 @@ async function resolveResources(location: HistoryLocation): Promise<PageResource
   return loader.loadPageSync(path) ?? (await loader.loadPage(path))
 }
 
+/** counts location changes: only the latest one renders (see `onLocationChange`) */
+let locationChanges = 0
+
 async function onLocationChange(location: HistoryLocation, action: string) {
-  pendingAction = action
+  const change = ++locationChanges
   const resources = await resolveResources(location)
+  // the location changed again while this one's page loaded (e.g. back, then forward to a page
+  // already loaded): the later change renders, not this one
+  if (change !== locationChanges) return
   if (!resources) {
     window.location.reload()
     return
   }
+  pendingAction = action
   prevLocation = currentState?.location ?? null
   currentState = { location, pageResources: resources }
   setRootState?.(currentState)
@@ -472,7 +480,24 @@ export async function startClient() {
         setRootState = undefined
       }
     },
-    onBeforePaint: (loc) => updateScroll(loc),
+    // in the commit of the new page, before its effects: like Gatsby, which scrolls (ScrollHandler)
+    // and then calls onRouteUpdate (RouteUpdates) in componentDidUpdate, inside wrapRootElement
+    onRouteRendered(loc) {
+      if (hydratingWithRenderedPath) return // (the real location follows)
+      const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`
+      if (id === lastRenderedLocation) return // data refresh, not a navigation
+      // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
+      // a previous location, before its effects and onInitialClientRender
+      const first = !lastRenderedLocation
+      lastRenderedLocation = id
+      updateScroll(loc)
+      runner.apiRunner("onRouteUpdate", {
+        location: loc,
+        prevLocation: first ? null : prevLocation,
+      })
+    },
+    // after the effects of the new page, like Gatsby's onInitialClientRender (in an effect of its
+    // root) and the focus and the end of the transition (effects of @gatsbyjs/reach-router)
     onCommit(loc) {
       globalHistory._onTransitionComplete()
       if (hydratingWithRenderedPath) {
@@ -488,14 +513,10 @@ export async function startClient() {
       if (!initialRenderDone) {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
-        // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
-        // a previous location, before onInitialClientRender
-        runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
         initialScroll(loc, restoredByBrowser)
         return
       }
-      runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },

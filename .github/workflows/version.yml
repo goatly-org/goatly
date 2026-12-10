@@ -1,10 +1,12 @@
 name: Version
 
 # Keeps the release pull request up to date with the changesets on the default branch, the first
-# step of a release ("Releases" in CONTRIBUTING.md). On every push there it runs `changeset version`
-# (scripts/version.mjs) and puts the result (the new versions, changelogs and version strings) on the
-# branch changeset-release/develop, as one commit on top of the pushed commit, and opens or updates
-# the pull request "chore(release): <version>" from it. Merging that pull request starts the
+# step of a release ("Releases" in CONTRIBUTING.md). Every Sunday, and by hand from the Actions tab
+# (Run workflow), it runs `changeset version` (scripts/version.mjs) and puts the result (the new
+# versions, changelogs and version strings) on the branch changeset-release/develop, as one commit on
+# top of the default branch's head, and opens or updates the pull request "chore(release): <version>"
+# from it. It doesn't run on pushes, so merging a pull request doesn't make a release pull request:
+# the changes since the last release wait for the next run. Merging that pull request starts the
 # Publish workflow (publish.yml), which stages the new versions on npm.
 #
 #   version        installs the root's devDependencies (changesets, oxfmt) and runs
@@ -23,17 +25,19 @@ name: Version
 # Opening pull requests needs "Allow GitHub Actions to create and approve pull requests" (the
 # repository's Settings, Actions, General).
 #
-# The branch is rewritten on every push to develop: change the changelog through the changesets on
-# develop (or edit the pull request's branch right before merging it).
+# The branch is rewritten on every run: change the changelog through the changesets on develop (or
+# edit the pull request's branch right before merging it), and run the workflow again to bring the
+# pull request up to date with develop.
 
 on:
-  push:
-    branches: [develop]
+  # Sundays at 06:17 UTC (off the hour: scheduled runs at :00 are often delayed)
+  schedule:
+    - cron: "17 6 * * 0"
   workflow_dispatch:
 
 permissions: {}
 
-# a newer push to develop replaces a run in progress: the pull request follows the newest commit
+# a newer run replaces a run in progress: the pull request follows the newest commit
 concurrency:
   group: version
   cancel-in-progress: true
@@ -44,8 +48,8 @@ env:
 jobs:
   version:
     name: Version the packages
-    # only from the default branch
-    if: github.ref_name == github.event.repository.default_branch
+    # only from the default branch (a scheduled run always is, and its event has no repository)
+    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
     runs-on: starsling-ubuntu-26.04
     permissions:
       contents: read
@@ -144,7 +148,7 @@ jobs:
             echo
             echo "---"
             echo
-            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, on every push to \`$BASE\` that has changesets: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
+            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, weekly and by hand, from \`$BASE\` when it has changesets: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
           } >> "$body"
           number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
           if [ -n "$number" ]; then
