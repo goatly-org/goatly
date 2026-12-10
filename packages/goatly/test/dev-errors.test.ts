@@ -7,7 +7,7 @@ import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
 import { buildSchema } from "../src/node/schema"
 import { compileFiles } from "../src/node/query/compile"
-import { codeFrame, sourceFrame } from "../src/node/develop/dev-errors"
+import { codeFrame } from "../src/node/develop/dev-errors"
 import { slash } from "../src/node/utils/paths"
 
 /** Vite's overlay shows a frame only when it matches this (vite/dist/client/client.mjs) */
@@ -35,47 +35,6 @@ describe("codeFrame", () => {
 
   it("is empty for a line the source does not have", () => {
     expect(codeFrame(source, 7, 1)).toBe("")
-  })
-})
-
-describe("sourceFrame", () => {
-  const source = ["one", "two", "\tthree.four()", "five", "six", "seven"].join("\r\n")
-
-  it("shows the place, the lines around the error and its token underlined, like oxc", () => {
-    expect(sourceFrame(source, 3, 2, "src/a.ts:3:2")).toBe(
-      [
-        "   ╭─[src/a.ts:3:2]",
-        " 1 │ one",
-        " 2 │ two",
-        " 3 │ \tthree.four()",
-        "   · \t─────",
-        " 4 │ five",
-        " 5 │ six",
-        "   ╰────",
-        "",
-      ].join("\n"),
-    )
-  })
-
-  it("underlines one character that is not of a name, and aligns wider line numbers", () => {
-    const long = Array.from({ length: 12 }, (_, i) => `line(${i + 1})`).join("\n")
-    expect(sourceFrame(long, 10, 5, "a.ts:10:5")).toBe(
-      [
-        "    ╭─[a.ts:10:5]",
-        "  8 │ line(8)",
-        "  9 │ line(9)",
-        " 10 │ line(10)",
-        "    ·     ─",
-        " 11 │ line(11)",
-        " 12 │ line(12)",
-        "    ╰────",
-        "",
-      ].join("\n"),
-    )
-  })
-
-  it("is empty for a line the source does not have", () => {
-    expect(sourceFrame(source, 9, 1, "a.ts:9:1")).toBe("")
   })
 })
 

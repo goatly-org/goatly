@@ -99,13 +99,8 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
     // and config file, which a site here does not have; and the links to the site's files show
     // their paths in the site (a click still opens the file).
     const root: unknown = payload?.err?.root
-    const sourceFrame: unknown = payload?.err?.sourceFrame
     setTimeout(() => {
       const shadow = overlay()?.shadowRoot
-      // the code frame in the style of oxc's diagnostics (Vite's overlay only shows a frame in
-      // its own form, which the payload has too: that one stays if this does nothing)
-      const frame = shadow?.querySelector(".frame")
-      if (frame && typeof sourceFrame === "string" && sourceFrame) frame.textContent = sourceFrame
       const tip = shadow?.querySelector(".tip")
       if (tip)
         tip.textContent =

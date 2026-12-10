@@ -66,56 +66,13 @@ function readSource(file: string): string | undefined {
   }
 }
 
-/**
- * A code frame in the style of oxc's diagnostics: the place in the header, the lines around the
- * error's line, and its token underlined. `line` and `column` 1-based.
- *
- *        ╭─[src/pages/index.tsx:4:21]
- *      3 │   const items = undefined
- *      4 │   return <ul>{items.map(String)}</ul>
- *        ·                     ───
- *      5 │ }
- *        ╰────
- */
-export function sourceFrame(source: string, line: number, column: number, place: string): string {
-  const lines = source.split(/\r?\n/)
-  if (line < 1 || line > lines.length) return ""
-  const first = Math.max(1, line - FRAME_CONTEXT)
-  const last = Math.min(lines.length, line + FRAME_CONTEXT)
-  const width = String(last).length
-  const gutter = " ".repeat(width + 2)
-  let frame = `${gutter}╭─[${place}]\n`
-  for (let n = first; n <= last; n++) {
-    const text = lines[n - 1]!
-    frame += ` ${String(n).padStart(width)} │ ${text}\n`
-    if (n === line) {
-      const at = Math.max(0, column - 1)
-      // (tabs kept, so that the line is below the column)
-      const indent = text.slice(0, at).replace(/[^\t]/g, " ")
-      // the name or keyword at the column, or one character
-      const length = /^[\w$]+/.exec(text.slice(at))?.[0].length ?? 1
-      frame += `${gutter}· ${indent}${"─".repeat(length)}\n`
-    }
-  }
-  return `${frame}${gutter}╰────\n`
-}
-
-/**
- * The place in the source of an error: its file, line and column, and a code frame – in the form
- * Vite's overlay shows (`frame`), and the one the page puts in its place (`sourceFrame`, see
- * runtime/dev-errors.ts). `name`: the file as the frame's header names it.
- */
-function located(file: string, line?: number, column?: number, name = file) {
+/** The place in the source of an error: its file, line and column, and a code frame. */
+function located(file: string, line?: number, column?: number) {
   const source = line ? readSource(file) : undefined
   return {
     id: file,
     ...(line ? { loc: { file, line, column: column ?? 1 } } : {}),
-    ...(source && line
-      ? {
-          frame: codeFrame(source, line, column ?? 1),
-          sourceFrame: sourceFrame(source, line, column ?? 1, `${name}:${line}:${column ?? 1}`),
-        }
-      : {}),
+    ...(source && line ? { frame: codeFrame(source, line, column ?? 1) } : {}),
   }
 }
 
@@ -227,8 +184,6 @@ export function createDevErrors(
         ? ` in ${own.fn} (${short(own.file)}:${own.line})`
         : ` in ${short(own.file)}:${own.line}`
 
-  const placed = (own: Position) => located(own.file, own.line, own.column, short(own.file))
-
   /** The first of the site's query errors, shown at its place; the others are listed below it. */
   function queryError(problems: QueryProblem[]): OverlayError | undefined {
     // (an error in a fragment is one of each query that uses the fragment: listed once)
@@ -248,7 +203,7 @@ export function createDevErrors(
       stack: others.length
         ? `${others.length} more error${others.length === 1 ? "" : "s"} in the site's queries:\n\n${list.join("\n")}`
         : "",
-      ...located(problem.file, problem.line, problem.column, short(problem.file)),
+      ...located(problem.file, problem.line, problem.column),
     }
   }
 
@@ -433,7 +388,7 @@ export function createDevErrors(
           (others.length
             ? `\n\n${others.length} more error${others.length === 1 ? "" : "s"} after this one:\n\n${others.join("\n")}`
             : ""),
-        ...(main.own ? placed(main.own) : {}),
+        ...(main.own ? located(main.own.file, main.own.line, main.own.column) : {}),
       },
     })
   }
@@ -470,7 +425,7 @@ export function createDevErrors(
         root,
         message: `Server rendering of "${pagePath}" failed${place(own)}\n\n${e.name}: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
         stack: withoutDependencyFrames(e.stack ?? ""),
-        ...(own ? placed(own) : {}),
+        ...(own ? located(own.file, own.line, own.column) : {}),
       })
     },
     /** the page's query ran, or the page rendered on the server, without an error */
