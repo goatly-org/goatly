@@ -167,19 +167,25 @@ describe("e2e: develop's error overlay", () => {
     expect(overlay.message).toBe('Cannot query field "nosuch" on type "SiteSiteMetadata".')
     expect(overlay.file).toBe(`${file("src/pages/query.tsx")}:9:9`)
     expect(overlay.frame).toMatch(/^9 +\| {9}nosuch\n +\| {9}\^$/m)
+    // the page keeps the data of its last good query, as in Gatsby
+    expect((await shown(page)).page).toBe("Overlay")
 
-    // and every page opened while it is there (`gatsby build` fails on it)
+    // and every page opened while it is there (`gatsby build` fails on it): also the query's own,
+    // rendered with its last good query
     const other = await browser.newPage()
     await other.goto(url("/"))
     expect((await overlayOf(other)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
     expect((await shown(other)).page).toBe("index")
+    const reopened = await browser.newPage()
+    await reopened.goto(url("/query/"))
+    expect((await overlayOf(reopened)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+    expect((await shown(reopened)).page).toBe("Overlay")
 
-    // fixed: the overlays close, and the page that crashed on the missing data starts again
+    // fixed: the overlays close, and the page uses the new query
     fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
-    for (const p of [page, other])
+    for (const p of [page, other, reopened])
       await p.waitForFunction(() => !document.querySelector("vite-error-overlay"))
-    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
-    await page.close()
-    await other.close()
+    expect((await shown(page)).page).toBe("Overlay")
+    for (const p of [page, other, reopened]) await p.close()
   })
 })

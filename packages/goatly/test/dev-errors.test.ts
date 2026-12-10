@@ -8,6 +8,7 @@ import { reporter } from "../src/node/reporter"
 import { buildSchema } from "../src/node/schema"
 import { compileFiles } from "../src/node/query/compile"
 import { codeFrame } from "../src/node/develop/dev-errors"
+import { slash } from "../src/node/utils/paths"
 
 /** Vite's overlay shows a frame only when it matches this (vite/dist/client/client.mjs) */
 const VITE_CODEFRAME_RE = /^(?:>?\s*\d+\s+\|.*|\s+\|\s*\^.*)\r?\n/gm
@@ -95,5 +96,44 @@ export const q = graphql\`
       },
       { file: call, message: 'Cannot query field "other" on type "Post".', line: 2, column: 50 },
     ])
+  })
+
+  it("keep the last good page query of a component with an error", async () => {
+    await actionsFor("src").createNode({
+      id: "a",
+      parent: null,
+      children: [],
+      internal: { type: "Post", contentDigest: "a" },
+    })
+    await buildSchema()
+    const template = (fields: string) =>
+      `import { graphql } from "gatsby"\nexport default () => null\nexport const query = graphql\`query Tpl { allPost { ${fields} } }\`\n`
+    const tpl = write("tpl.js", template("totalCount"))
+    const other = write("other.js", template("totalCount").replace("Tpl", "Other"))
+    actionsFor("site", "createPages").createPage({ path: "/tpl/", component: tpl })
+    actionsFor("site", "createPages").createPage({ path: "/other/", component: other })
+    const queryOf = (file: string) => store.getState().components.get(slash(file))!.query
+    await compileFiles([tpl, other], [tpl, other])
+    expect(queryOf(tpl)).toContain("totalCount")
+
+    // an invalid field, and then a GraphQL syntax error: the last good query stays
+    fs.writeFileSync(tpl, template("totalCount nosuch"))
+    // (another component's query that is simply gone is gone)
+    fs.writeFileSync(other, "export default () => null\n")
+    let result = await compileFiles([tpl, other], [tpl, other])
+    expect(result.errors).toBe(1)
+    expect(queryOf(tpl)).toContain("totalCount")
+    expect(queryOf(tpl)).not.toContain("nosuch")
+    expect(queryOf(other)).toBe("")
+    fs.writeFileSync(tpl, template("totalCount {"))
+    result = await compileFiles([tpl, other], [tpl, other])
+    expect(result.errors).toBe(1)
+    expect(queryOf(tpl)).toContain("totalCount")
+
+    // fixed: the new query
+    fs.writeFileSync(tpl, template("nodes { id }"))
+    result = await compileFiles([tpl, other], [tpl, other])
+    expect(result.errors).toBe(0)
+    expect(queryOf(tpl)).toContain("nodes")
   })
 })

@@ -269,10 +269,13 @@ export async function compileFiles(
     errors: 0,
     problems: [],
   }
+  /** files with an error: their page components keep their last good query (see below) */
+  const failedFiles = new Set<string>()
   const fail = (meta: object, problem: QueryProblem) => {
     reporter.panicOnBuild(meta)
     result.errors++
     result.problems.push(problem)
+    failedFiles.add(slash(problem.file))
   }
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
@@ -412,6 +415,7 @@ export async function compileFiles(
       const sourceMessage = `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`
       reporter.panicOnBuild({ id: "85923", context: { sourceMessage } })
       result.errors++
+      failedFiles.add(slash(tag.file))
       for (const e of errors)
         result.problems.push({
           file: tag.file,
@@ -465,14 +469,15 @@ export async function compileFiles(
     }
   }
 
-  // update the store like Gatsby's query-watcher does
+  // update the store like Gatsby's query-watcher does. Like in Gatsby's develop, a page component
+  // whose query has an error keeps its last good query: its pages show their last data (under
+  // the error overlay) instead of none until the query is fixed. (A build fails on the error.)
   const state = store.getState()
-  for (const [componentPath] of state.components) {
+  for (const [componentPath, component] of state.components) {
     const base = componentPath.split("?")[0]!
-    store.dispatch({
-      type: "QUERY_EXTRACTED",
-      payload: { componentPath, query: result.pageQueries.get(base)?.query ?? "" },
-    })
+    const query =
+      result.pageQueries.get(base)?.query ?? (failedFiles.has(base) ? component.query : "") ?? ""
+    store.dispatch({ type: "QUERY_EXTRACTED", payload: { componentPath, query } })
   }
   for (const id of state.staticQueryComponents.keys())
     store.dispatch({ type: "REMOVE_STATIC_QUERY", payload: id })
