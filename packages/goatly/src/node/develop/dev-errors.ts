@@ -7,6 +7,7 @@ import type { QueryProblem } from "../query/compile"
 import {
   DEV_ERRORS_EVENT,
   DEV_ERRORS_FIXED_EVENT,
+  DEV_ERRORS_NONE_EVENT,
   RUNTIME_ERROR_EVENT,
 } from "../../runtime/dev-errors"
 
@@ -16,7 +17,14 @@ import {
  * each with the place in the source and a code frame.
  */
 
-type OverlayError = ErrorPayload["err"]
+/** `goatly`: the kind of the error, by which the page knows the overlays of these errors */
+type OverlayError = ErrorPayload["err"] & {
+  goatly: "graphql" | "ssr" | "browser"
+  /** the site's directory: the page shows the paths of its files without it */
+  root: string
+}
+/** further errors listed below the one that is shown, at most */
+const MAX_LISTED = 5
 
 /** lines of code shown around the error's line */
 const FRAME_CONTEXT = 2
@@ -72,6 +80,8 @@ interface Position {
   file: string
   line: number
   column: number
+  /** the function of the frame, if it has a name */
+  fn?: string
 }
 
 /** a file of the site's own code that exists: one to show a code frame of */
@@ -89,6 +99,15 @@ function framePosition(line: string) {
   return /^\s*at\s/.test(line) || before.endsWith("@") || !before.trim() ? m : undefined
 }
 
+/** The name of a frame's function: `Render` of `    at Render (file:1:2)` or `Render@file:1:2`. */
+function frameFunction(line: string, m: RegExpExecArray): string | undefined {
+  const before = line.slice(0, m.index)
+  return (
+    /^\s*at (?:async )?(?:new )?([^\s(]+) \($/.exec(before)?.[1] ??
+    /([^\s@/<]+)[^\s@]*@$/.exec(before)?.[1]
+  )
+}
+
 /**
  * The first frame of the dev server's own stack in the site's code (a path, not a URL): where to
  * show a code frame. Only for stacks of this process: it names a file to read.
@@ -103,7 +122,7 @@ function firstOwnFrame(stack: string): Position | undefined {
     } catch {
       continue
     }
-    if (isOwnFile(file)) return { file, line: +m[2]!, column: +m[3]! }
+    if (isOwnFile(file)) return { file, line: +m[2]!, column: +m[3]!, fn: frameFunction(line, m) }
   }
   return undefined
 }
@@ -129,36 +148,11 @@ function withoutDependencyFrames(stack: string): string {
   return out.join("\n")
 }
 
-/** An error with a stack whose positions are in the source files, shown at `own` (a frame of it). */
-function stackError(
-  plugin: string,
-  message: string,
-  stack: string,
-  own: Position | undefined,
-): OverlayError {
-  return {
-    plugin,
-    message,
-    stack: withoutDependencyFrames(stack),
-    ...(own ? located(own.file, own.line, own.column) : {}),
-  }
-}
-
-function queryError(problems: QueryProblem[]): OverlayError | undefined {
-  const [problem] = problems
-  if (!problem) return undefined
-  // (an error in a fragment is one of each query that uses the fragment: counted once)
-  const count = new Set(problems.map((p) => `${p.file}:${p.line}:${p.column}:${p.message}`)).size
-  const more =
-    count > 1
-      ? `\n\n…and ${count - 1} more error${count === 2 ? "" : "s"} in the site's queries (see the terminal).`
-      : ""
-  return {
-    plugin: "goatly:graphql",
-    message: `${problem.message}${more}`,
-    stack: "",
-    ...located(problem.file, problem.line, problem.column),
-  }
+/** A hint for an error of GraphQL that a site meets often. */
+function queryHint(message: string): string {
+  return message.startsWith('Cannot query field "')
+    ? "\n\nThe schema has no such field here: browse it in GraphiQL (/___graphql). A field that no node has yet needs a type definition (createSchemaCustomization)."
+    : ""
 }
 
 /** how long after the dev server's answer a page's own error still counts as following from it */
@@ -174,6 +168,45 @@ export function createDevErrors(
 ) {
   const environment = vite.environments.client
   const hot = environment.hot
+  const { root } = vite.config
+  /** a file of the site as the messages name it: relative to the site's directory */
+  const short = (file: string) => {
+    const relative = path.relative(root, file)
+    return relative.startsWith("..") || path.isAbsolute(relative)
+      ? file
+      : relative.replaceAll("\\", "/")
+  }
+  /** ` in Render (src/pages/index.tsx:4)`: the place of an error, for its message */
+  const place = (own: Position | undefined) =>
+    !own
+      ? ""
+      : own.fn
+        ? ` in ${own.fn} (${short(own.file)}:${own.line})`
+        : ` in ${short(own.file)}:${own.line}`
+
+  /** The first of the site's query errors, shown at its place; the others are listed below it. */
+  function queryError(problems: QueryProblem[]): OverlayError | undefined {
+    // (an error in a fragment is one of each query that uses the fragment: listed once)
+    const [problem, ...others] = [
+      ...new Map(problems.map((p) => [`${p.file}:${p.line}:${p.column}:${p.message}`, p])).values(),
+    ]
+    if (!problem) return undefined
+    const list = others
+      .slice(0, MAX_LISTED)
+      .map((p) => `${p.message.split("\n")[0]}\n    at ${p.file}:${p.line ?? 1}:${p.column ?? 1}`)
+    if (others.length > list.length)
+      list.push(`… ${others.length - list.length} more (see the terminal)`)
+    return {
+      goatly: "graphql",
+      root,
+      message: `Query error in ${short(problem.file)}${problem.line ? `:${problem.line}` : ""}\n\n${problem.message}${queryHint(problem.message)}`,
+      stack: others.length
+        ? `${others.length} more error${others.length === 1 ? "" : "s"} in the site's queries:\n\n${list.join("\n")}`
+        : "",
+      ...located(problem.file, problem.line, problem.column),
+    }
+  }
+
   /** errors of the whole site, by kind (they break `gatsby build`) */
   const siteErrors = new Map<"queries" | "staticQueries", OverlayError>()
   /** the errors of single pages, by kind and page path */
@@ -184,6 +217,14 @@ export function createDevErrors(
   const sourceMaps = new WeakMap<object, SourceMap>()
   /** when a browser last got an error as the answer to its question (DEV_ERRORS_EVENT) */
   const answered = new WeakMap<object, number>()
+  /** the errors a browser reported that its overlay shows: the first, and the ones after it */
+  const reported = new WeakMap<
+    object,
+    {
+      errors: { key: string; title: string; mapped: Promise<{ stack: string; own?: Position }> }[]
+      sent: number
+    }
+  >()
 
   const siteError = () => siteErrors.get("queries") ?? siteErrors.get("staticQueries")
   /** `pathname` is a browser's text: any string */
@@ -277,7 +318,7 @@ export function createDevErrors(
             line.slice(0, m.index) +
             `${position.file}:${position.line}:${position.column}` +
             line.slice(m.index + m[0].length),
-          position,
+          position: { ...position, fn: frameFunction(line, m) },
         }
       }),
     )
@@ -290,7 +331,8 @@ export function createDevErrors(
   hot.on(DEV_ERRORS_EVENT, (data: any, client) => {
     if (typeof data?.path !== "string") return
     const error = errorFor(data.path)
-    if (!error) return
+    // (none: an overlay with the error of another page, or of data that changed, closes)
+    if (!error) return client.send(DEV_ERRORS_NONE_EVENT, {})
     answered.set(client, Date.now())
     client.send({ type: "error", err: error })
   })
@@ -303,22 +345,57 @@ export function createDevErrors(
       // (a report that cannot be answered: the error is in the browser's console all the same)
     }
   })
-  async function answerRuntimeError(data: any, client: { send(payload: ErrorPayload): void }) {
+  async function answerRuntimeError(
+    data: any,
+    client: { send(payload: ErrorPayload): void },
+  ): Promise<void> {
+    // (`first`: no overlay is open in the page; otherwise the error follows the one it shows)
+    const first = data.first !== false
     // An error of the dev server that the page just got explains the page's error better (e.g.
     // the query that failed): the page crashed on it before the answer was there. Later errors
-    // of the page are its own – the page does not report one while an overlay is open.
-    if (errorFor(data.path) && Date.now() - (answered.get(client) ?? 0) < ANSWERED_RECENTLY_MS)
+    // of the page are its own.
+    if (
+      first &&
+      errorFor(data.path) &&
+      Date.now() - (answered.get(client) ?? 0) < ANSWERED_RECENTLY_MS
+    ) {
+      reported.delete(client)
       return
+    }
+    let state = reported.get(client)
+    if (first) reported.set(client, (state = { errors: [], sent: 0 }))
+    if (!state || state.errors.length > MAX_LISTED) return
     const name = typeof data.name === "string" ? data.name : "Error"
-    const message = data.message.slice(0, MAX_MESSAGE_LENGTH)
-    let stack = typeof data.stack === "string" ? data.stack.slice(0, MAX_STACK_LENGTH) : ""
-    let own: Position | undefined
-    try {
-      ;({ stack, own } = await mapStack(stack))
-    } catch {}
+    const title = `${name}: ${data.message.slice(0, MAX_MESSAGE_LENGTH)}`
+    const stack = typeof data.stack === "string" ? data.stack.slice(0, MAX_STACK_LENGTH) : ""
+    // (React reports some errors twice)
+    const key = `${title}\n${stack}`
+    if (state.errors.some((e) => e.key === key)) return
+    state.errors.push({ key, title, mapped: mapStack(stack).catch(() => ({ stack })) })
+    const sent = ++state.sent
+    const { errors } = state
+    const mapped = await Promise.all(errors.map((e) => e.mapped))
+    if (sent !== state.sent) return // (a later report sends them all)
+    const main = mapped[0]!
+    const others = errors.slice(1).map((e, i) => {
+      const own = mapped[i + 1]!.own
+      return own
+        ? `${e.title}\n    at ${own.fn ? `${own.fn} (${own.file}:${own.line}:${own.column})` : `${own.file}:${own.line}:${own.column}`}`
+        : e.title
+    })
     client.send({
       type: "error",
-      err: stackError("goatly:browser", `Uncaught ${name}: ${message}`, stack, own),
+      err: {
+        goatly: "browser",
+        root,
+        message: `Unhandled runtime error${place(main.own)}\n\n${errors[0]!.title}`,
+        stack:
+          withoutDependencyFrames(main.stack) +
+          (others.length
+            ? `\n\n${others.length} more error${others.length === 1 ? "" : "s"} after this one:\n\n${others.join("\n")}`
+            : ""),
+        ...(main.own ? located(main.own.file, main.own.line, main.own.column) : {}),
+      },
     })
   }
 
@@ -345,23 +422,23 @@ export function createDevErrors(
     },
     pageQueryFailed(pagePath: string, componentPath: string, messages: string[]) {
       pageErrors.query.set(pagePath, {
-        plugin: "goatly:graphql",
-        message: `The page query of "${pagePath}" failed:\n\n${messages.join("\n")}`,
+        goatly: "graphql",
+        root,
+        message: `The page query of "${pagePath}" failed (${short(componentPath)})\n\n${messages.join("\n")}`,
         stack: "",
         ...located(componentPath),
       })
     },
     serverRenderFailed(pagePath: string, error: unknown) {
       const e = error instanceof Error ? error : new Error(String(error))
-      pageErrors.ssr.set(
-        pagePath,
-        stackError(
-          "goatly:ssr",
-          `Server-side rendering of "${pagePath}" failed: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
-          e.stack ?? "",
-          firstOwnFrame(e.stack ?? ""),
-        ),
-      )
+      const own = firstOwnFrame(e.stack ?? "")
+      pageErrors.ssr.set(pagePath, {
+        goatly: "ssr",
+        root,
+        message: `Server rendering of "${pagePath}" failed${place(own)}\n\n${e.name}: ${e.message}\n\n\`gatsby build\` fails on this error. In development, the page falls back to rendering in the browser.`,
+        stack: withoutDependencyFrames(e.stack ?? ""),
+        ...(own ? located(own.file, own.line, own.column) : {}),
+      })
     },
     /** the page's query ran, or the page rendered on the server, without an error */
     pageSucceeded(kind: "query" | "ssr", pagePath: string) {

@@ -551,6 +551,7 @@ export async function startClient() {
       if (fresh && currentState?.location === loc) {
         currentState = { location: loc, pageResources: fresh }
         setRootState?.(currentState)
+        devErrors?.pageChanged()
       }
     }
     // (the page started from the data inlined in its document: also an update announced while it

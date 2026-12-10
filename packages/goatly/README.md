@@ -738,7 +738,8 @@ are ignored with a warning.
 - **The error overlay** in develop is Vite's. Besides Vite's own errors it shows uncaught errors in
   the browser (mapped to the source file), pages that failed to render on the server (which
   `gatsby build` fails on) and errors in the site's queries, each with a code frame and a link that
-  opens the file in the editor. A page that crashed starts again once the error is fixed, and a
+  opens the file in the editor. Further errors are listed below the first, each with its place. A
+  page that crashed starts again once the error is fixed, and a
   page component whose query has an error keeps its last good query meanwhile, as in Gatsby.
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not

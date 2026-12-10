@@ -112,6 +112,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
           overlay: overlay
             ? {
                 plugin: text(".plugin"),
+                tip: text(".tip"),
                 message: text(".message-body"),
                 file: text(".file"),
                 frame: text(".frame"),
@@ -155,12 +156,16 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       const page = await browser.newPage()
       await page.goto(url("/render/"))
       const overlay = await overlayOf(page)
-      expect(overlay.plugin).toBe("[plugin:goatly:ssr]")
+      // (in plain words: no plugin's name, and Vite's hint about its config file is replaced)
+      expect(overlay.plugin).toBe("")
+      expect(overlay.tip).toBe(
+        "Click a file's path to open it in your editor. Click outside, press Esc, or fix the code to dismiss.",
+      )
       expect(overlay.message).toContain(
-        'Server-side rendering of "/render/" failed: thrown while rendering',
+        'Server rendering of "/render/" failed in Render (src/pages/render.tsx:2)\n\nError: thrown while rendering',
       )
       // the place in the source file (not mapped twice: Node maps the module runner's stacks)
-      expect(overlay.file).toBe(`${file("src/pages/render.tsx")}:2:9`)
+      expect(overlay.file).toBe("src/pages/render.tsx:2:9")
       expect(overlay.frame).toMatch(/^2 +\|   throw new Error\("thrown while rendering"\)/m)
       expect(overlay.stack).toMatch(/frames? in node_modules/)
       await page.close()
@@ -170,12 +175,13 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       const page = await browser.newPage()
       await page.goto(url("/browser/"))
       const overlay = await overlayOf(page)
-      expect(overlay.plugin).toBe("[plugin:goatly:browser]")
-      expect(overlay.message).toBe("Uncaught Error: thrown in the browser")
+      expect(overlay.message).toBe(
+        "Unhandled runtime error in Browser (src/pages/browser.tsx:2)\n\nError: thrown in the browser",
+      )
       // mapped from the module the browser ran to the source file
-      expect(overlay.file).toBe(`${file("src/pages/browser.tsx")}:2:44`)
+      expect(overlay.file).toBe("src/pages/browser.tsx:2:44")
       expect(overlay.frame).toMatch(/^2 +\|   if \(typeof window/m)
-      expect(overlay.stack).toContain(`at Browser (${file("src/pages/browser.tsx")}:2:44)`)
+      expect(overlay.stack).toContain("at Browser (src/pages/browser.tsx:2:44)")
       await page.close()
     })
 
@@ -184,8 +190,10 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       await page.goto(url("/click/"))
       await page.click("button")
       const overlay = await overlayOf(page)
-      expect(overlay.message).toBe("Uncaught Error: thrown on click")
-      expect(overlay.file).toBe(`${file("src/pages/click.tsx")}:5:15`)
+      expect(overlay.message).toBe(
+        "Unhandled runtime error in onClick (src/pages/click.tsx:5)\n\nError: thrown on click",
+      )
+      expect(overlay.file).toBe("src/pages/click.tsx:5:15")
       // the page itself still works
       expect((await shown(page)).page).toBe("click")
       await page.close()
@@ -200,9 +208,11 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       // an open page shows the error once the query is extracted again
       fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch"))
       let overlay = await overlayOf(page)
-      expect(overlay.plugin).toBe("[plugin:goatly:graphql]")
-      expect(overlay.message).toBe('Cannot query field "nosuch" on type "SiteSiteMetadata".')
-      expect(overlay.file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect(overlay.message).toContain(
+        'Query error in src/pages/query.tsx:9\n\nCannot query field "nosuch" on type "SiteSiteMetadata".',
+      )
+      expect(overlay.message).toContain("GraphiQL (/___graphql)")
+      expect(overlay.file).toBe("src/pages/query.tsx:9:9")
       expect(overlay.frame).toMatch(/^9 +\| {9}nosuch\n +\| {9}\^$/m)
       // the page keeps the data of its last good query, as in Gatsby
       expect((await shown(page)).page).toBe("Overlay")
@@ -211,11 +221,11 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       // rendered with its last good query
       const other = await browser.newPage()
       await other.goto(url("/"))
-      expect((await overlayOf(other)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect((await overlayOf(other)).file).toBe("src/pages/query.tsx:9:9")
       expect((await shown(other)).page).toBe("index")
       const reopened = await browser.newPage()
       await reopened.goto(url("/query/"))
-      expect((await overlayOf(reopened)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+      expect((await overlayOf(reopened)).file).toBe("src/pages/query.tsx:9:9")
       expect((await shown(reopened)).page).toBe("Overlay")
 
       // fixed: the overlays close, and the page uses the new query
@@ -239,7 +249,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
             !!document.querySelector("vite-error-overlay"),
           mark,
         )
-        expect((await overlayOf(page)).file).toBe(`${file("src/pages/query.tsx")}:9:9`)
+        expect((await overlayOf(page)).file).toBe("src/pages/query.tsx:9:9")
       }
       fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
       await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
@@ -253,7 +263,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         await page.goto(url("/app/some/route"))
         let overlay = await overlayOf(page)
         expect(overlay.message).toContain(
-          'Server-side rendering of "/app/[...]/" failed: thrown on the server',
+          'Server rendering of "/app/[...]/" failed in App (src/pages/app/[...].tsx:2)\n\nError: thrown on the server',
         )
         // closed: an error of the page itself is shown, not dropped for the server's
         await page.keyboard.press("Escape")
@@ -261,7 +271,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         await page.waitForTimeout(2100)
         await page.click("button")
         overlay = await overlayOf(page)
-        expect(overlay.message).toBe("Uncaught Error: thrown later")
+        expect(overlay.message).toContain("Error: thrown later")
         await page.keyboard.press("Escape")
 
         // fixed with an update in the browser (no new document): the server's error is gone
@@ -279,6 +289,44 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         await page.close()
       },
     )
+
+    it.skipIf(!chromium)("lists the errors that follow the one it shows", async () => {
+      // the page's own errors, while the overlay of the first is open
+      const page = await browser.newPage()
+      await page.goto(url("/click/"))
+      await page.waitForSelector("button")
+      await page.evaluate(() => {
+        for (const message of ["first", "second", "second", "third"])
+          setTimeout(() => {
+            throw new TypeError(message)
+          })
+      })
+      await page.waitForFunction(() =>
+        document
+          .querySelector("vite-error-overlay")
+          ?.shadowRoot?.querySelector(".stack")
+          ?.textContent?.includes("TypeError: third"),
+      )
+      let overlay = await overlayOf(page)
+      expect(overlay.message).toContain("TypeError: first")
+      expect(overlay.stack).toContain("2 more errors after this one:")
+      expect(overlay.stack.match(/TypeError: second/g)).toHaveLength(1)
+      await page.close()
+
+      // the site's query errors: each with its place, which Vite's overlay links to the editor
+      const other = await browser.newPage()
+      await other.goto(url("/"))
+      await other.waitForFunction(() => document.querySelector("h1")?.textContent === "index")
+      fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch\n        other"))
+      overlay = await overlayOf(other)
+      expect(overlay.message).toContain('Cannot query field "nosuch"')
+      expect(overlay.stack).toBe(
+        `1 more error in the site's queries:\n\nCannot query field "other" on type "SiteSiteMetadata".\n    at src/pages/query.tsx:10:9`,
+      )
+      fs.writeFileSync(file("src/pages/query.tsx"), queryPage("title"))
+      await other.waitForFunction(() => !document.querySelector("vite-error-overlay"))
+      await other.close()
+    })
 
     it.skipIf(!chromium)("does not show an error that an error boundary handles", async () => {
       const page = await browser.newPage()
@@ -309,8 +357,8 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         )
         await report(`onClick@${moduleUrl}:5:1\ncallCallback@${url("/node_modules/x.js")}:1:1\n`)
         let overlay = await overlayOf(page)
-        expect(overlay.message).toBe("Uncaught Error: reported")
-        expect(overlay.file).toMatch(/src[\\/]pages[\\/]click\.tsx:\d+:\d+$/)
+        expect(overlay.message).toContain("Error: reported")
+        expect(overlay.file).toMatch(/^src\/pages\/click\.tsx:\d+:\d+$/)
         expect(overlay.frame).not.toBe("")
         await page.keyboard.press("Escape")
         await page.waitForFunction(() => !document.querySelector("vite-error-overlay"))
@@ -320,7 +368,7 @@ function overlayTests(react: string, fixture: string, PORT: number) {
         const secret = file("gatsby-config.js")
         await report(`Error: reported\n    at f (${secret}:1:1)\n`)
         overlay = await overlayOf(page)
-        expect(overlay.message).toBe("Uncaught Error: reported")
+        expect(overlay.message).toContain("Error: reported")
         expect(overlay.file).toBe("")
         expect(overlay.frame).toBe("")
         await page.close()

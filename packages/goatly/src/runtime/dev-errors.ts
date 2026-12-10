@@ -9,7 +9,8 @@
  *   in the browser then, and `gatsby build` fails on it). These happen in the dev server, often
  *   before the page is opened: the page asks for them when it starts and on each navigation.
  *
- * The dev server answers with a Vite error payload, which Vite's client shows in its overlay.
+ * The dev server answers with a Vite error payload, which Vite's client shows in its overlay. The
+ * payload's `goatly` is the kind of these errors ("graphql", "ssr", "browser").
  */
 
 /** browser → dev server: "which errors are there for this page?" (`{ path }`) */
@@ -19,8 +20,13 @@ export const RUNTIME_ERROR_EVENT = "goatly:runtime-error"
 /** dev server → browser: the site's errors are fixed (in files the page may not import) */
 export const DEV_ERRORS_FIXED_EVENT = "goatly:dev-errors-fixed"
 
+/** dev server → browser: the answer to DEV_ERRORS_EVENT that the page has no errors */
+export const DEV_ERRORS_NONE_EVENT = "goatly:dev-errors-none"
+
 export interface RuntimeErrorReport {
   path: string
+  /** no overlay is open: the error is shown; otherwise listed below the error that is */
+  first: boolean
   name: string
   message: string
   stack?: string
@@ -43,9 +49,15 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   let errorShown = false
   /** a report is on its way to the dev server, whose answer shows it */
   let reporting: ReturnType<typeof setTimeout> | undefined
+  /** the kind of the error that the overlay shows, if it is one of these (not of Vite's own) */
+  let shownKind: string | undefined
+  const overlay = () => document.querySelector("vite-error-overlay")
+  const closeOverlay = () => (overlay() as { close?: () => void } | null)?.close?.()
   const report = (error: unknown) => {
-    // the first error is the one to fix: later ones often follow from it
-    if (reporting || document.querySelector("vite-error-overlay")) return
+    // the first error is the one to fix, and is shown: later ones often follow from it, and
+    // are listed below it. (Not below an error of the dev server or of Vite.)
+    const first = !reporting && !overlay()
+    if (!first && !reporting && shownKind !== "browser") return
     const e = (error && typeof error === "object" ? error : { message: String(error) }) as {
       name?: unknown
       message?: unknown
@@ -55,11 +67,12 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
     if (IMPORT_FAILED_RE.test(message)) return
     const data: RuntimeErrorReport = {
       path: window.location.pathname,
+      first,
       name: typeof e.name === "string" ? e.name : "Error",
       message,
       stack: typeof e.stack === "string" ? e.stack : undefined,
     }
-    reporting = setTimeout(() => (reporting = undefined), 2000)
+    if (first) reporting = setTimeout(() => (reporting = undefined), 2000)
     hot.send(RUNTIME_ERROR_EVENT, data)
   }
   window.addEventListener("error", (event) => {
@@ -77,10 +90,28 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   })
   window.addEventListener("unhandledrejection", (event) => report(event.reason))
 
-  hot.on("vite:error", () => {
+  hot.on("vite:error", (payload) => {
     errorShown = true
+    shownKind = payload?.err?.goatly
     clearTimeout(reporting)
     reporting = undefined
+    // Once Vite's client made the overlay (right after this): its hint names Vite's own option
+    // and config file, which a site here does not have; and the links to the site's files show
+    // their paths in the site (a click still opens the file).
+    const root: unknown = payload?.err?.root
+    setTimeout(() => {
+      const shadow = overlay()?.shadowRoot
+      const tip = shadow?.querySelector(".tip")
+      if (tip)
+        tip.textContent =
+          "Click a file's path to open it in your editor. Click outside, press Esc, or fix the code to dismiss."
+      if (!shownKind || typeof root !== "string") return
+      const prefix = `${root.replaceAll("\\", "/").replace(/\/$/, "")}/`
+      for (const link of shadow?.querySelectorAll(".file-link") ?? []) {
+        const text = (link.textContent ?? "").replaceAll("\\", "/")
+        if (text.startsWith(prefix)) link.textContent = text.slice(prefix.length)
+      }
+    })
   })
   // a component that threw while rendering unmounted React's root: once the code is fixed, the
   // page starts again (Vite reloads the page itself on the first update only)
@@ -91,14 +122,12 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   hot.on("vite:afterUpdate", restartIfCrashed)
   hot.on(DEV_ERRORS_FIXED_EVENT, () => {
     // (not an overlay with an error of Vite's own, e.g. of a transform)
-    for (const overlay of document.querySelectorAll("vite-error-overlay"))
-      if (
-        overlay.shadowRoot
-          ?.querySelector(".plugin")
-          ?.textContent?.match(/goatly:(graphql|ssr|browser)/)
-      )
-        (overlay as any).close()
+    if (shownKind) closeOverlay()
     restartIfCrashed()
+  })
+  // the page has no errors of the dev server (any more): not the page's own error
+  hot.on(DEV_ERRORS_NONE_EVENT, () => {
+    if (shownKind === "graphql" || shownKind === "ssr") closeOverlay()
   })
 
   const askForErrors = () => hot.send(DEV_ERRORS_EVENT, { path: window.location.pathname })
@@ -106,7 +135,7 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   return {
     /** an uncaught error that reached a root option (`onUncaughtError`), not `window` */
     reportError: report,
-    /** a navigation in the browser: the new page may have errors */
+    /** a navigation in the browser, or new data of the page: it may have other errors now */
     pageChanged: askForErrors,
   }
 }
