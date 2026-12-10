@@ -111,8 +111,28 @@ export const PREBUILT = [
   "goatly-image.darwin-arm64.node",
 ]
 
+/** sharp's prebuilt libvips for this platform (see scripts/platform.mjs) */
+function sharpLibvipsPackage(): string {
+  const os = process.platform === "linux" && linuxLibc() === "musl" ? "linuxmusl" : process.platform
+  return `@img/sharp-libvips-${os}-${process.arch}`
+}
+
 /** the package's native/ directory (from dist/node/ or src/node/) */
 const NATIVE_DIR = fileURLToPath(new URL("../../native", import.meta.url))
+
+/** the package and the version of sharp's libvips that the prebuilt addon of this platform links */
+function bundledLibvips(): string {
+  const name = sharpLibvipsPackage()
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(NATIVE_DIR, "..", "package.json"), "utf8"),
+    )
+    const version = manifest.optionalDependencies?.[name]
+    return version ? `${name}@${version}` : name
+  } catch {
+    return name
+  }
+}
 
 let binding: NativeBinding | undefined
 let loadError: Error | undefined
@@ -139,8 +159,12 @@ export function loadNative(): NativeBinding {
             `the package comes with one for ${platforms.join(", ")} only. ` +
             `Build it with "node ${path.join(NATIVE_DIR, "..", "scripts", "build-native.mjs")}" (needs Rust and libvips 8.15 or later with its development files), ` +
             `or set GOATLY_IMAGE_NATIVE to the path of a built addon.`
-        : `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
-            `It links libvips (8.15 or later) dynamically: install libvips (e.g. "apt install libvips42t64", or "apt install libvips42" before Ubuntu 24.04 and Debian 13; "brew install vips").`,
+        : /libvips-cpp/.test((e as Error).message)
+          ? `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
+            `It loads libvips from ${bundledLibvips()}, an optional dependency of @goatly/image for this platform: ` +
+            `install it (optional dependencies were left out, e.g. "npm install --omit=optional", or node_modules was installed on another platform).`
+          : `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
+            `It links the system's libvips (8.15 or later) dynamically: install libvips (e.g. "apt install libvips42t64", or "apt install libvips42" before Ubuntu 24.04 and Debian 13; "brew install vips").`,
       { cause: e },
     )
     throw loadError

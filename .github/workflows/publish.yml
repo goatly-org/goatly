@@ -11,8 +11,9 @@ name: Publish
 # (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer then approves the staged
 # versions on npmjs.com with 2FA, which publishes them:
 #   plan     lists the versions that aren't on npm, installing nothing: without any, the run ends
-#   addon    builds @goatly/image's prebuilt addons (Rust, libvips), one runner per platform,
-#            without the OIDC permission, and checks that each loads and resizes an image
+#   addon    builds @goatly/image's prebuilt addons (Rust, linked to the libvips of sharp's
+#            @img/sharp-libvips-<platform> packages), one runner per platform, without the OIDC
+#            permission, and checks that each loads that libvips and resizes an image
 #   pack     builds the packages and packs them, with the addons in @goatly/image, without the
 #            OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
@@ -67,8 +68,9 @@ jobs:
         run: node scripts/npm-publish.mjs plan
 
   # the addons @goatly/image is published with (prebuilt in packages/goatly-image/scripts/platform.mjs),
-  # on the runners CI tests them on (the image-prebuilt job in ci.yml). The Linux ones are built on
-  # Ubuntu 24.04: its glibc and libvips 8.15 are the oldest they support.
+  # on the runners CI tests them on (the image-prebuilt job in ci.yml). Each links the libvips of
+  # its platform's @img/sharp-libvips-* package (an optional dependency of @goatly/image, installed
+  # from the lockfile); no system libvips is installed.
   addon:
     name: Build the image addon (${{ matrix.target }})
     needs: plan
@@ -89,24 +91,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
       # (no caches in a release build)
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Install libvips
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            brew install vips pkg-config
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libvips-dev
-          fi
+      # the package's dependencies, @img/sharp-libvips-<platform> among them (no install scripts)
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @goatly/image
       - name: Install Rust
         run: |
           command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      # (a plain Node script: nothing is installed from npm)
       - run: node packages/goatly-image/scripts/build-native.mjs -- --locked
       - name: Check the addon
         env:

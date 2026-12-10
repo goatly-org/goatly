@@ -1,8 +1,20 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 fn main() {
   napi_build::setup();
-  // the libvips crate links `vips`, `glib-2.0` and `gobject-2.0` by name: pkg-config adds the
-  // directories they are in (e.g. Homebrew's /opt/homebrew/lib), when it knows libvips. Without
-  // pkg-config (e.g. on Windows) LIB / RUSTFLAGS="-L ..." have to point to them.
+  println!("cargo:rerun-if-env-changed=GOATLY_IMAGE_SHARP_LIBVIPS");
+  match env::var_os("GOATLY_IMAGE_SHARP_LIBVIPS") {
+    Some(dir) => link_sharp_libvips(Path::new(&dir)),
+    None => link_system_libvips(),
+  }
+}
+
+/// the system's libvips: the libvips crate links `vips`, `glib-2.0` and `gobject-2.0` by name, and
+/// pkg-config adds the directories they are in (e.g. Homebrew's /opt/homebrew/lib), when it knows
+/// libvips. Without pkg-config (e.g. on Windows) LIB / RUSTFLAGS="-L ..." have to point to them.
+fn link_system_libvips() {
   if let Err(e) = pkg_config::Config::new()
     .atleast_version("8.15")
     .cargo_metadata(true)
@@ -10,4 +22,47 @@ fn main() {
   {
     println!("cargo:warning=pkg-config could not find libvips ({e}); linking with the default search paths");
   }
+}
+
+/// the libvips of an @img/sharp-libvips-<platform> package (sharp's prebuilt libvips: one shared
+/// library with libvips, glib and the image libraries in it), at `dir`
+/// (scripts/build-native.mjs sets GOATLY_IMAGE_SHARP_LIBVIPS)
+#[cfg(unix)]
+fn link_sharp_libvips(dir: &Path) {
+  let lib_dir = dir.join("lib");
+  let library = fs::read_dir(&lib_dir)
+    .unwrap_or_else(|e| panic!("{}: {e}", lib_dir.display()))
+    .filter_map(|entry| entry.ok().map(|e| e.path()))
+    .find(|p| {
+      let name = p.file_name().unwrap().to_string_lossy();
+      name.starts_with("libvips-cpp.") && (name.contains(".so.") || name.ends_with(".dylib"))
+    })
+    .unwrap_or_else(|| panic!("no libvips-cpp library in {}", lib_dir.display()));
+  println!("cargo:rerun-if-changed={}", library.display());
+
+  // the libvips crate links vips, glib-2.0 and gobject-2.0 by name: here the three names are that
+  // one library, whose own name (soname / install name) is what the addon then needs
+  let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("sharp-libvips");
+  let _ = fs::remove_dir_all(&out);
+  fs::create_dir_all(&out).unwrap();
+  let ext = if cfg!(target_os = "macos") { "dylib" } else { "so" };
+  for name in ["vips", "glib-2.0", "gobject-2.0"] {
+    std::os::unix::fs::symlink(&library, out.join(format!("lib{name}.{ext}"))).unwrap();
+  }
+  println!("cargo:rustc-link-search=native={}", out.display());
+
+  // where the addon finds the library at runtime: the package next to @goatly/image, in its
+  // node_modules/@img (npm, Yarn and Bun hoist it there; pnpm links it there in its store), or
+  // nested in @goatly/image's own node_modules (npm, when another version is hoisted; this
+  // repository's workspace). The addon is in @goatly/image/native/.
+  let package = dir.file_name().unwrap().to_string_lossy().into_owned();
+  let origin = if cfg!(target_os = "macos") { "@loader_path" } else { "$ORIGIN" };
+  for prefix in ["../../..", "../node_modules"] {
+    println!("cargo:rustc-cdylib-link-arg=-Wl,-rpath,{origin}/{prefix}/@img/{package}/lib");
+  }
+}
+
+#[cfg(not(unix))]
+fn link_sharp_libvips(_dir: &Path) {
+  panic!("GOATLY_IMAGE_SHARP_LIBVIPS: sharp's libvips packages are linked on Linux and macOS only");
 }

@@ -44,8 +44,9 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental. It comes with the addon prebuilt for Linux (glibc, x64 and arm64) and macOS
-(arm64), and uses the system's libvips (see [Installation](#installation)).
+It is experimental. On Linux (glibc, x64 and arm64) and macOS (arm64) it installs ready to use:
+the addon is prebuilt, with libvips from sharp's own prebuilt packages (see
+[Installation](#installation)).
 [`examples/gallery-libvips`](../../examples/gallery-libvips) is a site that uses it.
 
 - [Installation](#installation)
@@ -57,8 +58,8 @@ It is experimental. It comes with the addon prebuilt for Linux (glibc, x64 and a
 
 ## Installation
 
-Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and libvips
-8.15 or later on the machine that builds the site. Add it next to goatly:
+Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4. Add it next to
+goatly:
 
 ```json
 {
@@ -69,23 +70,34 @@ Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bu
 }
 ```
 
-The package comes with the addon prebuilt for these platforms (Node-API: one addon for every
-Node.js version and Bun). It links libvips dynamically, so install libvips, not its development
-files:
+On these platforms that is all: the package comes with the addon prebuilt (Node-API: one addon for
+every Node.js version and Bun), and with libvips through an optional dependency,
+[sharp](https://sharp.pixelplumbing.com)'s prebuilt libvips for the platform (libvips 8.18 and the
+image libraries, AVIF and MozJPEG included, in one library of about 19 MB). The package managers
+install the one for the platform only:
 
-| Platform                                                                | libvips                                                                                        |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Linux, glibc 2.34 or later, x64 or arm64 (Ubuntu 24.04+, Debian 13+, …) | `apt install libvips42t64 libheif-plugin-aomenc` (the second: AVIF output), `dnf install vips` |
-| macOS, arm64                                                            | `brew install vips` (the addon finds Homebrew's libvips in `/opt/homebrew`)                    |
+| Platform                                                             | libvips                           |
+| -------------------------------------------------------------------- | --------------------------------- |
+| Linux, glibc 2.34 or later, x64 (Ubuntu 22.04+, Debian 12+, RHEL 9+) | `@img/sharp-libvips-linux-x64`    |
+| Linux, glibc 2.34 or later, arm64                                    | `@img/sharp-libvips-linux-arm64`  |
+| macOS, arm64                                                         | `@img/sharp-libvips-darwin-arm64` |
 
-The package has no install script, so the package managers don't need to allow one.
+The addon looks for that package in `node_modules`, next to `@goatly/image` or in its own
+`node_modules` (npm, pnpm, Yarn with `nodeLinker: node-modules`, Bun; not Yarn Plug'n'Play). Keep
+optional dependencies on (not `npm install --omit=optional`), and install `node_modules` on the
+platform that builds the site, not on another one (e.g. not copied from a Mac into a Linux
+container). The packages have no install scripts, so the package managers don't need to allow any.
+
+sharp's libvips packages are LGPL-3.0-or-later; the addon links them dynamically, as sharp does
+(their source and licences: [sharp-libvips](https://github.com/lovell/sharp-libvips)).
 
 ### Building the addon
 
-Elsewhere (Alpine and other musl systems, Intel Macs, Windows, a libvips outside Homebrew on
-macOS), build the addon from source in the installed package, and again after a reinstall or an
-update replaces the package. It needs [Rust](https://rustup.rs) and libvips 8.15 or later with its
-development files:
+Elsewhere (Alpine and other musl systems, Intel Macs, Windows, an older glibc), build the addon
+from source in the installed package, and again after a reinstall or an update replaces the
+package. It needs [Rust](https://rustup.rs) and the system's libvips 8.15 or later with its
+development files, which the addon then links (the machine that builds the site needs libvips, not
+its development files):
 
 | System        | libvips                                                                                                                                               |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,18 +111,22 @@ node node_modules/@goatly/image/scripts/build-native.mjs           # release bui
 node node_modules/@goatly/image/scripts/build-native.mjs --debug   # faster to compile, slower images
 ```
 
-In this repository, where no addon is checked in:
+In this repository, where no addon is checked in, it links sharp's libvips package like the
+prebuilt addons on the platforms that have one (only Rust needed), and the system's libvips
+elsewhere or with `--system-libvips`:
 
 ```bash
 pnpm --filter @goatly/image build:native
+pnpm --filter @goatly/image build:native --system-libvips
 ```
 
 `GOATLY_IMAGE_NATIVE=/path/to/addon.node` loads an addon from elsewhere. Without an addon for the
-platform, the first image fails with a message that says how to build one; without libvips, with
-one that says how to install it.
+platform, the first image fails with a message that says how to build one; without its libvips,
+with one that says how to install it.
 
-CI builds and tests the addon on the platforms it is prebuilt for. Windows builds use the same
-code, but CI doesn't build them yet.
+CI builds and tests the prebuilt addons on their platforms, and an addon built from source
+against the system's libvips on Linux (x64). macOS and Windows builds against a system libvips
+use the same code, but CI doesn't build them.
 
 ## Usage
 
@@ -233,7 +249,9 @@ libvips), in [BENCHMARKS.md](BENCHMARKS.md):
   with the same thresholds, the addon uses 13–16% less there, and 36% more in image processing
   alone.
 
-The numbers depend on the libraries that the system's libvips uses (sharp bundles newer ones).
+These numbers are for an addon built from source against Ubuntu 24.04's libvips. They depend on
+the libraries that libvips uses: the prebuilt addons use sharp's libvips, with the libraries sharp
+uses (newer ones, e.g. sharp's AVIF encoder above), and weren't measured.
 
 ## Differences to Gatsby's plugins
 
@@ -243,8 +261,8 @@ The numbers depend on the libraries that the system's libvips uses (sharp bundle
   byte for byte, when a job has one output (as in develop), and so is the largest output of each
   job. A job's smaller outputs are resized from the image decoded for its largest one, and differ a
   little: within 2% of sharp's size for JPEG and about 5% for WebP (mostly larger), with the same or
-  a slightly higher PSNR and SSIM. AVIF files depend on the libheif and aom versions of the system's
-  libvips: with Ubuntu 24.04's (libheif 1.17, aom 3.8), the same pixels and `quality` give files
+  a slightly higher PSNR and SSIM. AVIF files depend on the libheif and aom versions of the libvips the
+  addon uses: the prebuilt addons use sharp's. With Ubuntu 24.04's (libheif 1.17, aom 3.8), the same pixels and `quality` give files
   about 11% smaller in all than sharp's (libheif 1.23, aom 3.15; larger at 150 px), with a slightly
   lower PSNR and SSIM (see [BENCHMARKS.md](BENCHMARKS.md#output-size-and-quality)).
 - Sizes are those of the upright image (EXIF orientation applied), also for `original`.
@@ -252,5 +270,6 @@ The numbers depend on the libraries that the system's libvips uses (sharp bundle
   ignored them in `gatsbyImageData`).
 - `TRACED_SVG` placeholders are dominant color placeholders, and `tracedSVG` fields hold the
   base64 placeholder, as in gatsby-plugin-sharp 5.
-- MozJPEG is only used when the system's libvips was built with it (sharp bundles it).
+- MozJPEG is only used when libvips was built with it: sharp's libvips, which the prebuilt addons
+  use, is; a system's libvips (an addon built from source) may not be.
 - No `sharp` dependency: nothing is downloaded at install time.

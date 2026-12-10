@@ -15,6 +15,12 @@ function linuxLibc() {
   }
 }
 
+/** sharp's prebuilt libvips for a platform: @img/sharp-libvips-linux-x64, -linuxmusl-arm64, -darwin-arm64… */
+export function sharpLibvipsPackage(platform = process.platform, arch = process.arch) {
+  const os = platform === "linux" && linuxLibc() === "musl" ? "linuxmusl" : platform
+  return `@img/sharp-libvips-${os}-${arch}`
+}
+
 export function binaryName(platform = process.platform, arch = process.arch) {
   const abi = platform === "linux" ? `-${linuxLibc()}` : platform === "win32" ? "-msvc" : ""
   return `goatly-image.${platform}-${arch}${abi}.node`

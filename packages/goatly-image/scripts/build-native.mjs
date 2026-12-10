@@ -2,26 +2,55 @@
 // Builds the Node-API addon (native/, Rust) with cargo and copies it to
 // native/goatly-image.<platform>-<arch>[-<abi>].node, where src/node/native.ts loads it.
 //
-//   node scripts/build-native.mjs [--debug] [-- <cargo args>]
+//   node scripts/build-native.mjs [--debug] [--system-libvips] [-- <cargo args>]
 //
-// Needs Rust (cargo) and libvips 8.15 or later with its development files (pkg-config finds
+// Needs Rust (cargo). It links the libvips of sharp's @img/sharp-libvips-<platform> package when
+// that is installed (an optional dependency of the package on the platforms with a prebuilt
+// addon), as the published addons do: the addon then needs nothing else. Otherwise, or with
+// --system-libvips, the system's libvips 8.15 or later with its development files (pkg-config finds
 // `vips`): apt install libvips-dev, brew install vips, or on Windows the libvips-dev build from
 // https://github.com/libvips/build-win64-mxe with its lib/ directory in LIB.
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { binaryName } from "./platform.mjs"
+import { binaryName, sharpLibvipsPackage } from "./platform.mjs"
 
 const root = path.join(import.meta.dirname, "..")
 const manifest = path.join(root, "native", "Cargo.toml")
 const args = process.argv.slice(2)
-const debug = args.includes("--debug")
+const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
+const debug = options.includes("--debug")
 const extra = args.includes("--") ? args.slice(args.indexOf("--") + 1) : []
+
+// the directory of the @img/sharp-libvips-<platform> package, or undefined
+function sharpLibvips() {
+  if (options.includes("--system-libvips")) return undefined
+  try {
+    const pkg = createRequire(path.join(root, "package.json")).resolve(
+      `${sharpLibvipsPackage()}/package`,
+    )
+    return path.dirname(pkg)
+  } catch {
+    return undefined
+  }
+}
+const env = { ...process.env }
+delete env.GOATLY_IMAGE_SHARP_LIBVIPS
+const bundled = sharpLibvips()
+if (bundled) {
+  const { version } = JSON.parse(fs.readFileSync(path.join(bundled, "package.json"), "utf8"))
+  const libvips = JSON.parse(fs.readFileSync(path.join(bundled, "versions.json"), "utf8")).vips
+  console.log(`Linking libvips ${libvips} from ${sharpLibvipsPackage()}@${version}`)
+  env.GOATLY_IMAGE_SHARP_LIBVIPS = bundled
+} else {
+  console.log("Linking the system's libvips")
+}
 
 const cargo = spawnSync(
   "cargo",
   ["build", "--manifest-path", manifest, ...(debug ? [] : ["--release"]), ...extra],
-  { stdio: "inherit" },
+  { stdio: "inherit", env },
 )
 if (cargo.error) {
   console.error(`Could not run cargo (${cargo.error.message}). Install Rust: https://rustup.rs`)

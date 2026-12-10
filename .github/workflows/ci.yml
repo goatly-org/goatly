@@ -168,8 +168,9 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
-  # @goatly/image: its Rust addon links libvips (from apt), so it is built in this job only. The
-  # other jobs run the package's unit tests and skip the ones that need the addon.
+  # @goatly/image with an addon built from source against the system's libvips (from apt), as on
+  # platforms without a prebuilt addon. The other jobs run the package's unit tests and skip the
+  # ones that need the addon; image-prebuilt tests the prebuilt addons.
   image:
     name: Image (libvips)
     runs-on: starsling-ubuntu-26.04
@@ -216,7 +217,7 @@ jobs:
       - name: Install the Playwright browser and its system packages
         run: npx playwright install --with-deps chromium
       - run: pnpm build
-      - run: pnpm --filter @goatly/image build:native
+      - run: pnpm --filter @goatly/image build:native --system-libvips -- --locked
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
       - name: Build the libvips gallery example with Bun
@@ -229,9 +230,9 @@ jobs:
             test -s "public$url" || { echo "missing: $url"; exit 1; }
           done
 
-  # @goatly/image's prebuilt addons (scripts/platform.mjs): built and tested on the runners the
-  # Publish workflow builds them on. ubuntu-24.04 also has the oldest libvips the package supports
-  # (8.15) and the oldest glibc the Linux addons need.
+  # @goatly/image's prebuilt addons (scripts/platform.mjs), which link the libvips of sharp's
+  # @img/sharp-libvips-<platform> packages: built and tested on the runners the Publish workflow
+  # builds them on, without a system libvips (the check fails if the addon loads one)
   image-prebuilt:
     name: Image addon (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -255,14 +256,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - name: Install libvips
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            brew install vips pkg-config
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libvips-dev libheif-plugin-aomenc
-          fi
       - name: Install Rust
         run: |
           command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -274,7 +267,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             packages/goatly-image/native/target
-          key: cargo-${{ matrix.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+          key: cargo-sharp-libvips-${{ matrix.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @goatly/image build:native -- --locked
