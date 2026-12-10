@@ -128,11 +128,12 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    and lists the other files that mention the old version (benchmarks, which record a past one).
    GitHub starts no
    workflows for a pull request the workflow opened, so the workflow starts CI on the branch
-   (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). The
-   workflow doesn't run on pushes, so merged pull requests wait for the next run: start it by hand
-   to release sooner, or to bring the release pull request up to date with `develop` before merging
-   it. The branch is rewritten on every run: fix a changelog line in its changeset on `develop`, or
-   edit the branch right before merging. To see what the next release would be:
+   (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). A
+   push to `develop` doesn't open the release pull request, so merged pull requests wait for the
+   next run: start it by hand to release sooner. While the release pull request is open, every push
+   to `develop` updates it, so a pull request merged in the meantime is in the release with its
+   changelog entry. The branch is rewritten on every run: fix a changelog line in its changeset on
+   `develop`, or edit the branch right before merging. To see what the next release would be:
 
    ```bash
    pnpm changeset status --verbose
