@@ -316,15 +316,18 @@ describe("e2e: Preact", () => {
       })
       expect(w).toEqual({ title: `About | ${SITE_TITLE}`, noReload: true })
       // like Gatsby (and goatly with react-dom): onRouteUpdate in the commit of the new page, before
-      // its effects; onInitialClientRender after them
-      expect(await page.evaluate(() => (window as any).__order)).toEqual([
-        "onRouteUpdate",
-        "home effect",
-        "after page effect",
-        "onInitialClientRender",
-        "onRouteUpdate",
-        "about effect",
-      ])
+      // its effects; onInitialClientRender, and the focus after a navigation, after them
+      await expect
+        .poll(() => page.evaluate(() => (window as any).__order))
+        .toEqual([
+          "onRouteUpdate",
+          "home effect",
+          "after page effect",
+          "onInitialClientRender",
+          "onRouteUpdate",
+          "about effect",
+          "focus",
+        ])
       await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
       await page.goBack()
       await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)

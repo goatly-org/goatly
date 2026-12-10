@@ -204,11 +204,13 @@ const REACT = {
   lazy: log("L+F +F L-F L+L1 L+L L+L2 -F +L1 +L +L2"),
   lazyOff: log("L-L L-L1 L-L2 -L -L1 -L2"),
   // client-side navigation: the old page cleans up parent first, the new page's layout effects,
-  // onRouteUpdate (in the same commit, like Gatsby), then the effects
+  // onRouteUpdate (in the same commit, like Gatsby), then the effects, and the focus moves from the
+  // clicked link to the new page
   navigateAway:
     log(`L-P L-C1 L-G1 L-C2 L-G2 L-G3 L-C3 L-S L-w L-w.child L-z L-z.child L-y L-y.child L-X L-Y
     L-H L-H1 onRouteUpdate -P -C1 -G1 -C2 -G2 -G3 -C3 -pair1 -pair2 -S -w -w.child -z -z.child -y
-    -y.child -X -Y -H -H1 HOME`),
+    -y.child -X -Y -H -H1 HOME focus`),
+  // (no focus event: the page container has kept the focus)
   navigateBack: log(`${MOUNT_LAYOUT} onRouteUpdate ${MOUNT_PASSIVE}`),
 }
 
