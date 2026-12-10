@@ -309,7 +309,7 @@ describe("e2e: Preact", () => {
         return { title: w.__titleAtRouteUpdate, noReload: w.__noReload }
       })
       expect(w).toEqual({ title: `About | ${SITE_TITLE}`, noReload: true })
-      // Gatsby's browser APIs run after the effects of the page, as with React
+      // the order goatly runs them in with react-dom: onRouteUpdate after the page's effects
       expect(await page.evaluate(() => (window as any).__order)).toEqual([
         "home effect",
         "after page effect",
