@@ -11,8 +11,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9391
-const DEV_PORT = 9392
+const PORT = 9491
+const DEV_PORT = 9492
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const PAGES = ["index.html", "about/index.html", "photos/sea/index.html"]
 

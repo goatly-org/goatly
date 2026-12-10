@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { afterAll, describe, expect, it, vi } from "vitest"
+import { execFile } from "./exec"
 import type { SqliteDb } from "../src/node/cache"
 import { getLmdb, releaseCoreUtilsMutexes } from "../src/node/compat/core-utils-lmdb"
 import { mapInternalSpecifier } from "../src/node/compat/module-hooks"
@@ -160,9 +161,8 @@ describe("gatsby-core-utils' get-lmdb", () => {
       const root = path.join(tmp, runtime)
       const run = (...args: string[]) =>
         JSON.parse(
-          execFileSync(runtime === "node" ? process.execPath : "bun", [script, root, ...args], {
+          execFile(runtime === "node" ? process.execPath : "bun", [script, root, ...args], {
             cwd: blog,
-            encoding: "utf8",
             // as in a site: without pnpm's NODE_PATH (node_modules/.pnpm/node_modules)
             env: { ...process.env, NODE_PATH: undefined },
           }),
