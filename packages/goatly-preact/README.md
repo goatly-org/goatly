@@ -212,10 +212,11 @@ renderer that alternated. "Hydrated" is the time from the start of the navigatio
 | `/posts/post-1/`: hydrated                     | 165.1 ms | 125.0 ms | 133.6 ms |        **−19%** |
 | `/posts/post-1/`: main-thread script time      |  53.2 ms |  14.8 ms |  16.9 ms |        **−68%** |
 | `/posts/post-1/`: main-thread tasks            | 160.2 ms | 138.6 ms | 131.0 ms |            −18% |
-| Client-side navigation `/` → post (prefetched) |  82.5 ms |  70.1 ms |  78.6 ms |             −5% |
+| Client-side navigation `/` → post (prefetched) |  68.2 ms |  67.9 ms |  66.2 ms |             −3% |
 
-The navigation is timed from the click to `onRouteUpdate`, which goatly runs with the effects of the
-new page, so it includes when each renderer runs effects (Preact: after the next frame).
+The navigation is timed from the click to `onRouteUpdate`, which goatly runs in the commit of the
+new page (measured at commit `35c4dd7`, which moved it there from the page's effects; the other rows
+at `8649fc1`).
 
 ### Server rendering
 
