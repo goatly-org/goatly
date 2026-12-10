@@ -99,6 +99,8 @@ let initialRenderDone = false
 let lastRenderedLocation = ""
 let lastCommittedLocation = ""
 let lastScrolledLocation = ""
+/** the first commit had no page yet: its first render scrolls (see `onRouteRendered`) */
+let initialScrollPending = false
 
 /**
  * The key a location's scroll position is saved under. An entry the browser created for a link to
@@ -504,7 +506,13 @@ export async function startClient() {
       // a previous location, before its effects and onInitialClientRender
       const first = !lastRenderedLocation
       lastRenderedLocation = id
-      updateScroll(loc)
+      if (initialScrollPending) {
+        // the first page, rendered after the first commit by a wrapRootElement that renders its
+        // children later (like Gatsby's ScrollHandler, which scrolls when it mounts)
+        initialScrollPending = false
+        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
+        initialScroll(loc, restoredByBrowser)
+      } else updateScroll(loc)
       runner.apiRunner("onRouteUpdate", {
         location: loc,
         prevLocation: first ? null : prevLocation,
@@ -526,8 +534,14 @@ export async function startClient() {
       lastCommittedLocation = id
       if (!initialRenderDone) {
         initialRenderDone = true
-        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         runner.apiRunner("onInitialClientRender")
+        // a wrapRootElement that renders its children later (such as a PersistGate) has not
+        // rendered the page yet: nothing to scroll to, the page's first render scrolls
+        if (!lastRenderedLocation) {
+          initialScrollPending = true
+          return
+        }
+        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         initialScroll(loc, restoredByBrowser)
         return
       }
