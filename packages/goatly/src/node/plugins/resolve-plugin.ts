@@ -69,17 +69,24 @@ export function resolvePlugin(pluginName: string, rootDir: string): ResolvedPlug
   return fromDir(dir, pluginName)
 }
 
+/**
+ * The Gatsby plugin that a package replaces: `"goatly": { "replaces": "gatsby-source-filesystem" }`
+ * in its package.json, like @goatly/source-filesystem. The package is that plugin for the site,
+ * under its name: its nodes have the same owner and ids, its node types are the Gatsby plugin's
+ * (other plugins create them with its name, e.g. File nodes through createRemoteFileNode), and its
+ * cache is the one that the Gatsby plugin's helpers use. load-plugins.ts stops a site that lists
+ * both (`checkReplacements`).
+ */
+export function replacedPlugin(packageJson: Record<string, any>): string | undefined {
+  const replaces = packageJson.goatly?.replaces
+  return typeof replaces === "string" && replaces ? replaces : undefined
+}
+
 function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
   let packageJson: Record<string, any> = {}
   const pkgFile = path.join(dir, "package.json")
   if (fs.existsSync(pkgFile)) packageJson = readJson(pkgFile)
-  // A package that replaces a Gatsby plugin (`"goatly": { "replaces": "gatsby-source-filesystem" }`
-  // in its package.json, like @goatly/source-filesystem) is that plugin for the site, under its
-  // name: its nodes have the same owner and ids, its node types are the Gatsby plugin's (other
-  // plugins create them with its name, e.g. File nodes through createRemoteFileNode), and its cache
-  // is the one that the Gatsby plugin's helpers use.
-  const replaces = packageJson.goatly?.replaces
-  const name = (typeof replaces === "string" && replaces) || (packageJson.name ?? fallbackName)
+  const name = replacedPlugin(packageJson) ?? packageJson.name ?? fallbackName
   return {
     resolve: slash(dir),
     name,

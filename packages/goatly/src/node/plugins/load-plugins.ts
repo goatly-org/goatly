@@ -7,6 +7,7 @@ import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
 import Joi from "joi"
 import {
   createPluginId,
+  replacedPlugin,
   resolvePlugin,
   resolvePluginModulePath,
   type ResolvedPluginInfo,
@@ -187,6 +188,35 @@ function checkShadowing(refs: ResolvedPluginRef[], rootDir: string) {
           shadowingNotSupported(theme.info, rootDir, slash(path.relative(rootDir, shadowDir))),
         )
     }
+  }
+}
+
+/**
+ * A package that replaces a Gatsby plugin runs under the Gatsby plugin's name (`replacedPlugin`):
+ * listed together, the two would share their node ids, node types and cache, and overwrite each
+ * other's nodes. The build stops instead, with what to remove.
+ */
+function checkReplacements(refs: ResolvedPluginRef[]) {
+  /** plugin name → its packages (by package name: two copies of one package are one plugin) */
+  const byName = new Map<string, Map<string, ResolvedPluginInfo>>()
+  for (const { info } of refs) {
+    const packages = byName.get(info.name) ?? new Map<string, ResolvedPluginInfo>()
+    byName.set(info.name, packages)
+    packages.set(info.packageJson.name ?? info.resolve, info)
+  }
+  for (const [name, packages] of byName) {
+    if (packages.size < 2) continue
+    const replacements = [...packages.keys()].filter(
+      (pkg) => replacedPlugin(packages.get(pkg)!.packageJson) === name,
+    )
+    if (!replacements.length) continue
+    const quoted = replacements.map((pkg) => `"${pkg}"`).join(" and ")
+    const runAs = `they would run as "${name}", with the same node ids, node types and cache, and overwrite each other's nodes`
+    reporter.panic(
+      packages.size > replacements.length
+        ? `${quoted} ${replacements.length > 1 ? "each replace" : "replaces"} "${name}", which is in your plugins too: ${runAs}. Remove "${name}" from your plugins (in gatsby-config, or in the theme that adds it).`
+        : `${quoted} each replace "${name}": in your plugins together, ${runAs}. Keep one of them.`,
+    )
   }
 }
 
@@ -476,6 +506,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
+  checkReplacements(refs)
   const isPageCreator = (ref: ResolvedPluginRef) =>
     ref.info.name === "gatsby-plugin-page-creator" && ref.info.version === "built-in"
 

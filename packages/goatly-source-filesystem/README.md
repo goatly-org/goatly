@@ -80,6 +80,9 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 Plugins that depend on gatsby-source-filesystem themselves keep their own copy (for its
 `createRemoteFileNode`, say); a plugin that gets the site's (a peer dependency) gets this package.
 
+List it in your plugins instead of gatsby-source-filesystem, not next to it: goatly stops a build
+whose plugins (a theme's included) list both, as both would run under one name.
+
 ## Plugin options
 
 The options of gatsby-source-filesystem, with the same defaults:

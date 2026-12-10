@@ -2,14 +2,16 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
+import { freshState } from "./helpers"
+import { loadPlugins } from "../src/node/plugins/load-plugins"
 import { createPluginId, resolvePlugin } from "../src/node/plugins/resolve-plugin"
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-resolve-plugin-"))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-function writePackage(dir: string, manifest: object) {
-  fs.mkdirSync(path.join(root, dir), { recursive: true })
-  fs.writeFileSync(path.join(root, dir, "package.json"), JSON.stringify(manifest))
+function writePackage(dir: string, manifest: object, site = root) {
+  fs.mkdirSync(path.join(site, dir), { recursive: true })
+  fs.writeFileSync(path.join(site, dir, "package.json"), JSON.stringify(manifest))
 }
 
 writePackage("node_modules/gatsby-plugin-a", { name: "gatsby-plugin-a", version: "1.2.3" })
@@ -42,5 +44,55 @@ describe("resolvePlugin", () => {
         id: createPluginId("gatsby-source-x"),
       })
     }
+  })
+})
+
+describe("loadPlugins", () => {
+  const load = (site: string, plugins: any[]) => {
+    freshState()
+    return loadPlugins({
+      rootDir: site,
+      plugins,
+      siteMetadata: {},
+      internalPluginsBefore: [],
+      createPageCreator: (options) => ({
+        name: "page-creator",
+        resolve: site,
+        module: {},
+        options,
+      }),
+    })
+  }
+  /** the names of the listed plugins (not the page creator and the site that goatly adds) */
+  const names = async (site: string, plugins: any[]) =>
+    (await load(site, plugins))
+      .map((p) => p.name)
+      .filter((n) => n !== "page-creator" && n !== "default-site-plugin")
+
+  it("runs a replacement as often as it is listed, under either of its names", async () => {
+    expect(
+      await names(root, [
+        "@goatly/source-x",
+        { resolve: "@goatly/source-x", options: { path: "b" } },
+        // (the same package, installed under the Gatsby plugin's name)
+        { resolve: "gatsby-source-x", options: { path: "c" } },
+      ]),
+    ).toEqual(["gatsby-source-x", "gatsby-source-x", "gatsby-source-x"])
+  })
+
+  it("stops a site that lists a Gatsby plugin and its replacement", async () => {
+    const site = fs.mkdtempSync(path.join(root, "site-"))
+    writePackage("node_modules/gatsby-source-x", { name: "gatsby-source-x" }, site)
+    writePackage("node_modules/@goatly/source-x", replacement, site)
+    writePackage("node_modules/@other/source-x", { ...replacement, name: "@other/source-x" }, site)
+    await expect(load(site, ["gatsby-source-x", "@goatly/source-x"])).rejects.toThrow(
+      `"@goatly/source-x" replaces "gatsby-source-x", which is in your plugins too: they would run as "gatsby-source-x", with the same node ids, node types and cache, and overwrite each other's nodes. Remove "gatsby-source-x" from your plugins (in gatsby-config, or in the theme that adds it).`,
+    )
+    await expect(load(site, ["@goatly/source-x", "@other/source-x"])).rejects.toThrow(
+      `"@goatly/source-x" and "@other/source-x" each replace "gatsby-source-x": in your plugins together, they would run as "gatsby-source-x"`,
+    )
+    // (each of them alone)
+    for (const plugin of ["gatsby-source-x", "@goatly/source-x", "@other/source-x"])
+      expect(await names(site, [plugin, plugin])).toEqual(["gatsby-source-x"])
   })
 })
