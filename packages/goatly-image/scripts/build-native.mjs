@@ -8,7 +8,8 @@
 // that is installed (an optional dependency of the package on the platforms with a prebuilt
 // addon), as the published addons do: the addon then needs nothing else. Otherwise, or with
 // --system-libvips, the system's libvips 8.15 or later with its development files (pkg-config finds
-// `vips`): apt install libvips-dev, brew install vips, or on Windows the libvips-dev build from
+// `vips`; with Homebrew, also in the directories of keg-only formulae): apt install libvips-dev,
+// brew install vips, or on Windows the libvips-dev build from
 // https://github.com/libvips/build-win64-mxe with its lib/ directory in LIB.
 import fs from "node:fs"
 import { createRequire } from "node:module"
@@ -50,6 +51,29 @@ if (bundled) {
   env.GOATLY_IMAGE_SHARP_LIBVIPS = bundled
 } else {
   console.log("Linking the system's libvips")
+  const dirs = homebrewPkgConfigDirs()
+  if (dirs.length > 0) {
+    env.PKG_CONFIG_PATH = [...dirs, env.PKG_CONFIG_PATH].filter(Boolean).join(path.delimiter)
+  }
+}
+
+// Homebrew's vips.pc requires formulae that are keg-only (libarchive, mozjpeg…): their .pc files
+// aren't in the directories pkg-config searches, and pkgconf then fails on vips as a whole. These
+// are the pkg-config directories of the installed formulae vips depends on (none without Homebrew).
+function homebrewPkgConfigDirs() {
+  if (process.platform !== "darwin") return []
+  const brew = (...brewArgs) => spawnSync("brew", brewArgs, { encoding: "utf8" })
+  const prefix = brew("--prefix")
+  const deps = prefix.status === 0 ? brew("deps", "--installed", "vips") : undefined
+  if (deps?.status !== 0) return []
+  return deps.stdout
+    .split(/\s+/)
+    .filter(Boolean)
+    .flatMap((formula) => {
+      const opt = path.join(prefix.stdout.trim(), "opt", path.basename(formula))
+      return [path.join(opt, "lib", "pkgconfig"), path.join(opt, "share", "pkgconfig")]
+    })
+    .filter((dir) => fs.existsSync(dir))
 }
 
 const cargo = spawnSync(

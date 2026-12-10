@@ -128,9 +128,9 @@ pnpm --filter @goatly/image build:native --system-libvips
 platform, the first image fails with a message that says how to build one; without its libvips,
 with one that says how to install it.
 
-CI builds and tests the prebuilt addons on their platforms, and an addon built from source
-against the system's libvips on Linux (x64). macOS and Windows builds against a system libvips
-use the same code, but CI doesn't build them.
+CI builds and tests the prebuilt addons on their platforms, and addons built from source against
+the system's libvips on Linux (x64, apt) and macOS (arm64, Homebrew). Windows builds use the same
+code, but CI doesn't build them.
 
 ## Usage
 

@@ -20,7 +20,9 @@ fn link_system_libvips() {
     .cargo_metadata(true)
     .probe("vips")
   {
-    println!("cargo:warning=pkg-config could not find libvips ({e}); linking with the default search paths");
+    // (on one line: cargo shows a warning's first line only)
+    let reason = e.to_string().replace('\n', " ");
+    println!("cargo:warning=pkg-config could not find libvips ({reason}); linking with the default search paths");
   }
 }
 
