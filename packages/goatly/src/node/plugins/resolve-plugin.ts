@@ -6,7 +6,10 @@ import { slash } from "../utils/paths"
 
 export interface ResolvedPluginInfo {
   resolve: string
+  /** the plugin's name: its package's, or the Gatsby plugin's that the package replaces */
   name: string
+  /** the package's own name (its package.json's, else the name it was found by) */
+  packageName: string
   version: string
   id: string
   packageJson: Record<string, any>
@@ -86,10 +89,12 @@ function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
   let packageJson: Record<string, any> = {}
   const pkgFile = path.join(dir, "package.json")
   if (fs.existsSync(pkgFile)) packageJson = readJson(pkgFile)
-  const name = replacedPlugin(packageJson) ?? packageJson.name ?? fallbackName
+  const packageName = packageJson.name ?? fallbackName
+  const name = replacedPlugin(packageJson) ?? packageName
   return {
     resolve: slash(dir),
     name,
+    packageName,
     version: packageJson.version ?? "1.0.0",
     id: createPluginId(name),
     packageJson,
@@ -98,7 +103,7 @@ function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
 
 /** Resolves a sub-plugin module entry (e.g. gatsby-remark-* main file). */
 export function resolvePluginModulePath(
-  info: ResolvedPluginInfo,
+  info: Pick<ResolvedPluginInfo, "resolve">,
   entry?: string,
 ): string | undefined {
   const req = createRequire(path.join(info.resolve, "package.json"))

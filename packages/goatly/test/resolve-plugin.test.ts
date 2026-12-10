@@ -29,17 +29,22 @@ describe("resolvePlugin", () => {
   it("names a plugin after its package", () => {
     expect(resolvePlugin("gatsby-plugin-a", root)).toMatchObject({
       name: "gatsby-plugin-a",
+      packageName: "gatsby-plugin-a",
       version: "1.2.3",
       id: createPluginId("gatsby-plugin-a"),
     })
     // (a local plugin without a name: its directory's)
-    expect(resolvePlugin("local-plugin", root).name).toBe("local-plugin")
+    expect(resolvePlugin("local-plugin", root)).toMatchObject({
+      name: "local-plugin",
+      packageName: "local-plugin",
+    })
   })
 
-  it("names a replacement of a Gatsby plugin after the Gatsby plugin", () => {
+  it("names a replacement of a Gatsby plugin after the Gatsby plugin, and keeps its own name", () => {
     for (const request of ["@goatly/source-x", "gatsby-source-x"]) {
       expect(resolvePlugin(request, root)).toMatchObject({
         name: "gatsby-source-x",
+        packageName: "@goatly/source-x",
         version: "0.1.0",
         id: createPluginId("gatsby-source-x"),
       })
@@ -78,6 +83,12 @@ describe("loadPlugins", () => {
         { resolve: "gatsby-source-x", options: { path: "c" } },
       ]),
     ).toEqual(["gatsby-source-x", "gatsby-source-x", "gatsby-source-x"])
+    // (the Vite config uses its package's name)
+    const plugins = await load(root, ["@goatly/source-x", "gatsby-plugin-a"])
+    expect(plugins.filter((p) => p.packageName).map((p) => [p.name, p.packageName])).toEqual([
+      ["gatsby-source-x", "@goatly/source-x"],
+      ["gatsby-plugin-a", "gatsby-plugin-a"],
+    ])
   })
 
   it("stops a site that lists a Gatsby plugin and its replacement", async () => {

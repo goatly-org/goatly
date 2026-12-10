@@ -202,7 +202,7 @@ function checkReplacements(refs: ResolvedPluginRef[]) {
   for (const { info } of refs) {
     const packages = byName.get(info.name) ?? new Map<string, ResolvedPluginInfo>()
     byName.set(info.name, packages)
-    packages.set(info.packageJson.name ?? info.resolve, info)
+    packages.set(info.packageName, info)
   }
   for (const [name, packages] of byName) {
     if (packages.size < 2) continue
@@ -221,7 +221,14 @@ function checkReplacements(refs: ResolvedPluginRef[]) {
 }
 
 function builtInInfo(name: string): ResolvedPluginInfo {
-  return { name, resolve: name, version: "built-in", id: createPluginId(name), packageJson: {} }
+  return {
+    name,
+    packageName: name,
+    resolve: name,
+    version: "built-in",
+    id: createPluginId(name),
+    packageJson: {},
+  }
 }
 
 async function loadGatsbyNode(file: string | undefined): Promise<Record<string, any>> {
@@ -410,6 +417,7 @@ async function loadPlugin(
   const plugin: FlattenedPlugin = {
     id: createPluginId(info.name, ref),
     name: info.name,
+    packageName: info.packageName,
     version: info.version,
     resolve: info.resolve,
     pluginOptions: options as FlattenedPlugin["pluginOptions"],
