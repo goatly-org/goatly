@@ -1,0 +1,99 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { actionsFor, freshState } from "./helpers"
+import { store } from "../src/node/redux"
+import { reporter } from "../src/node/reporter"
+import { buildSchema } from "../src/node/schema"
+import { compileFiles } from "../src/node/query/compile"
+import { codeFrame } from "../src/node/develop/dev-errors"
+
+/** Vite's overlay shows a frame only when it matches this (vite/dist/client/client.mjs) */
+const VITE_CODEFRAME_RE = /^(?:>?\s*\d+\s+\|.*|\s+\|\s*\^.*)\r?\n/gm
+
+describe("codeFrame", () => {
+  const source = ["one", "two", "\tthree()", "four", "five", "six"].join("\n")
+
+  it("shows the lines around the error with a caret below its column", () => {
+    expect(codeFrame(source, 3, 3)).toBe(
+      ["1 | one", "2 | two", "3 | \tthree()", "  | \t ^", "4 | four", "5 | five", ""].join("\n"),
+    )
+  })
+
+  it("is a frame Vite's overlay shows, also with line numbers of different widths", () => {
+    const long = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\r\n")
+    for (const frame of [codeFrame(source, 1, 1), codeFrame(long, 9, 2)]) {
+      VITE_CODEFRAME_RE.lastIndex = 0
+      expect(VITE_CODEFRAME_RE.test(frame)).toBe(true)
+      // (every line is a frame line: the overlay takes those out of the message)
+      expect(frame.replace(VITE_CODEFRAME_RE, "")).toBe("")
+    }
+    expect(codeFrame(long, 9, 2)).toContain("9  | line 9\n   |  ^\n10 | line 10\n")
+  })
+
+  it("is empty for a line the source does not have", () => {
+    expect(codeFrame(source, 7, 1)).toBe("")
+  })
+})
+
+describe("query problems", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-query-problems-")))
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  beforeEach(() => {
+    freshState()
+    store.dispatch({ type: "SET_PROGRAM", payload: { directory: root } } as any)
+    vi.spyOn(reporter, "panicOnBuild").mockImplementation((() => {}) as any)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const write = (name: string, code: string) => {
+    const file = path.join(root, name)
+    fs.writeFileSync(file, code)
+    return file
+  }
+
+  it("have the place of each error in the file", async () => {
+    await actionsFor("src").createNode({
+      id: "a",
+      parent: null,
+      children: [],
+      internal: { type: "Post", contentDigest: "a" },
+    })
+    await buildSchema()
+    const tag = write(
+      "tag.js",
+      `import { graphql } from "gatsby"
+export const Header = () => null
+export const q = graphql\`
+  query Header {
+    allPost { nosuch }
+  }
+\`
+`,
+    )
+    // (gql.tada's form, on one line: the column counts from the query's start)
+    const call = write(
+      "call.ts",
+      `import { graphql } from "gatsby"\nexport const q = graphql("query Call { post { id other } }")\n`,
+    )
+    const syntax = write("syntax.js", `const q = graphql\`\n  query Syntax {\n    site {\n\`\n`)
+    const result = await compileFiles([tag, call, syntax], [tag, call])
+    expect(result.errors).toBe(3)
+    expect(result.problems).toEqual([
+      {
+        file: syntax,
+        message: "GraphQL syntax error: Syntax Error: Expected Name, found <EOF>.",
+        line: 4,
+        column: 1,
+      },
+      {
+        file: tag,
+        message: 'Cannot query field "nosuch" on type "PostConnection".',
+        line: 5,
+        column: 15,
+      },
+      { file: call, message: 'Cannot query field "other" on type "Post".', line: 2, column: 50 },
+    ])
+  })
+})

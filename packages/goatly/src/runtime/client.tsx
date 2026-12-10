@@ -29,6 +29,7 @@ import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
 import { onDataUpdate } from "./data-update"
 import { rootErrorHandlers } from "./root-error-handlers"
+import { installDevErrorReporter } from "./dev-errors"
 
 declare global {
   interface Window {
@@ -318,6 +319,8 @@ function registerServiceWorker() {
 
 /** develop: forwards hydration mismatches to the dev server's terminal (set before rendering) */
 let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
+/** develop: shows errors in Vite's overlay (set before rendering, see dev-errors.ts) */
+let devErrors: ReturnType<typeof installDevErrorReporter> | undefined
 
 function defaultRenderer(element: ReactElement, container: Element) {
   mount(element, container, {
@@ -327,7 +330,7 @@ function defaultRenderer(element: ReactElement, container: Element) {
         reportRecoverableError?.(error, info)
       }
     },
-    ...rootErrorHandlers(runner),
+    ...rootErrorHandlers(runner, (error) => devErrors?.reportError(error)),
   })
 }
 
@@ -496,6 +499,7 @@ export async function startClient() {
         return
       }
       runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
+      devErrors?.pageChanged()
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },
@@ -505,6 +509,8 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
+  if (hot && process.env.NODE_ENV !== "production")
+    devErrors = installDevErrorReporter(hot, container)
   // like Gatsby (RouteUpdates, on its first render): the first page's onPreRouteUpdate, with the
   // real location and without a previous one (its onRouteUpdate follows on the first commit)
   runner.apiRunner("onPreRouteUpdate", { location: currentState.location, prevLocation: null })

@@ -600,6 +600,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     queries: new Map(),
     usesGraphqlTypes: false,
     errors: 0,
+    problems: [],
   }
   if (!options.skipPages) {
     activity = reporter.activityTimer("createPages")

@@ -14,6 +14,7 @@ import {
   type DefinitionNode,
   type DocumentNode,
   type FragmentDefinitionNode,
+  type GraphQLError,
   type GraphQLNamedType,
   type GraphQLSchema,
   type ValidationContext,
@@ -103,6 +104,16 @@ export interface CompiledQueries {
    */
   usesGraphqlTypes: boolean
   errors: number
+  /** the errors counted in `errors`, for the development error overlay */
+  problems: QueryProblem[]
+}
+
+/** An error in a site's queries: where it is (line and column 1-based), and its message. */
+export interface QueryProblem {
+  file: string
+  message: string
+  line?: number
+  column?: number
 }
 
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
@@ -142,6 +153,28 @@ function sitePageSelections(
 interface ParsedTag extends ExtractedTag {
   file: string
   document?: DocumentNode
+  /** where the query text starts in the file (1-based) */
+  textLine: number
+  textColumn: number
+}
+
+/** Where the query text of a tag starts: after the tag's backtick or the call's quote. */
+function textPosition(code: string, tag: ExtractedTag) {
+  // (the text is the cooked string: one with escapes is not in the code as is – then the tag's
+  // start)
+  const at = code.indexOf(tag.text, tag.start)
+  const offset = at >= 0 && at < tag.end ? at : tag.start
+  const before = code.slice(0, offset)
+  return { line: before.split("\n").length, column: offset - before.lastIndexOf("\n") }
+}
+
+/** A position in a query's text (GraphQL's `locations`) as one in its file. */
+function filePosition(tag: ParsedTag, location: { line: number; column: number } | undefined) {
+  if (!location) return { line: tag.textLine, column: tag.textColumn }
+  return {
+    line: tag.textLine + location.line - 1,
+    column: location.line === 1 ? tag.textColumn + location.column - 1 : location.column,
+  }
 }
 
 function collectSpreads(node: any, out: Set<string>) {
@@ -234,6 +267,12 @@ export async function compileFiles(
     queries: new Map(),
     usesGraphqlTypes: false,
     errors: 0,
+    problems: [],
+  }
+  const fail = (meta: object, problem: QueryProblem) => {
+    reporter.panicOnBuild(meta)
+    result.errors++
+    result.problems.push(problem)
   }
   const parsed: ParsedTag[] = []
   const components = new Set(componentPaths.map(slash))
@@ -248,42 +287,57 @@ export async function compileFiles(
       code.includes("getServerData") &&
       getStaticExports(file, code).includes("getServerData")
     ) {
-      reporter.panicOnBuild({
-        context: {
-          sourceMessage: `"${file}" exports getServerData, but goatly only builds static pages: server-side rendering (SSR) is not supported, and the page would render without its serverData.\n\nTo migrate, remove the getServerData export and either:\n  - source the data at build time (sourceNodes) and read it with the page query, or\n  - fetch it in the browser, e.g. in a useEffect.`,
-        },
-      })
-      result.errors++
+      const sourceMessage = `"${file}" exports getServerData, but goatly only builds static pages: server-side rendering (SSR) is not supported, and the page would render without its serverData.\n\nTo migrate, remove the getServerData export and either:\n  - source the data at build time (sourceNodes) and read it with the page query, or\n  - fetch it in the browser, e.g. in a useEffect.`
+      fail({ context: { sourceMessage } }, { file, message: sourceMessage })
     }
     const extraction = extractFromSource(file, code)
     if (extraction.error) {
       if (components.has(slash(file))) {
-        reporter.panicOnBuild({
-          context: { sourceMessage: `Could not extract queries from "${file}"` },
-          error: extraction.error,
-        })
-        result.errors++
+        fail(
+          {
+            context: { sourceMessage: `Could not extract queries from "${file}"` },
+            error: extraction.error,
+          },
+          { file, message: `Could not extract queries: ${extraction.error.message}` },
+        )
       } else reporter.verbose(`Skipping query extraction for ${file}: ${extraction.error.message}`)
       continue
     }
     // gatsby's graphql() with a query that can't be extracted: an error in any file (unlike
     // Gatsby's tags, whose extraction errors only count in page components)
     for (const message of extraction.callErrors ?? []) {
-      reporter.panicOnBuild({ id: "85911", context: { sourceMessage: message } })
-      result.errors++
+      const at = /^.*?:(\d+):(\d+): /.exec(message)
+      fail(
+        { id: "85911", context: { sourceMessage: message } },
+        { file, message, ...(at ? { line: Number(at[1]), column: Number(at[2]) } : {}) },
+      )
     }
     if (extraction.usesRegistry) result.usesGraphqlTypes = true
     for (const tag of extraction.tags) {
       if (tag.call) result.usesGraphqlTypes = true
-      const entry: ParsedTag = { ...tag, file }
+      const position = textPosition(code, tag)
+      const entry: ParsedTag = {
+        ...tag,
+        file,
+        textLine: position.line,
+        textColumn: position.column,
+      }
       try {
         entry.document = parse(tag.text)
       } catch (e) {
-        reporter.panicOnBuild({
-          id: "85911",
-          context: { sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}` },
-        })
-        result.errors++
+        fail(
+          {
+            id: "85911",
+            context: {
+              sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}`,
+            },
+          },
+          {
+            file,
+            message: `GraphQL syntax error: ${(e as GraphQLError).message}`,
+            ...filePosition(entry, (e as GraphQLError).locations?.[0]),
+          },
+        )
         continue
       }
       for (const def of entry.document.definitions) {
@@ -298,13 +352,11 @@ export async function compileFiles(
         if (def.kind === Kind.FRAGMENT_DEFINITION) {
           const existing = fragments.get(def.name.value)
           if (existing && print(existing.def) !== print(def)) {
-            reporter.panicOnBuild({
-              id: "85908",
-              context: {
-                sourceMessage: `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}`,
-              },
-            })
-            result.errors++
+            const sourceMessage = `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}`
+            fail(
+              { id: "85908", context: { sourceMessage } },
+              { file, message: sourceMessage, ...filePosition(entry, def.loc?.startToken) },
+            )
           }
           fragments.set(def.name.value, { def, file })
         }
@@ -357,13 +409,15 @@ export async function compileFiles(
     const findSitePages = sitePageSelections(schema, () => (selectsSitePages = true))
     const errors = validate(schema, fullDoc, findSitePages ? [...rules, findSitePages] : rules)
     if (errors.length) {
-      reporter.panicOnBuild({
-        id: "85923",
-        context: {
-          sourceMessage: `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`,
-        },
-      })
+      const sourceMessage = `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`
+      reporter.panicOnBuild({ id: "85923", context: { sourceMessage } })
       result.errors++
+      for (const e of errors)
+        result.problems.push({
+          file: tag.file,
+          message: e.message,
+          ...filePosition(tag, e.locations?.[0]),
+        })
       return undefined
     }
     // (the nodes exist before the query runs, also in query workers)

@@ -32,10 +32,11 @@ import { hasJobsBeingCreated, waitUntilJobsCreated } from "../actions/jobs"
 import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
+import { createDevErrors, type DevErrors } from "./dev-errors"
 import { graphiqlHtml } from "./graphiql"
 import { transformAroundMarkup } from "./page-markup"
 import { localUrl } from "./local-url"
-import { runtimeName } from "../utils/runtime"
+import { isBun, runtimeName } from "../utils/runtime"
 import { compatEnv } from "../utils/env"
 import type { Page } from "../types"
 import {
@@ -210,7 +211,7 @@ export async function develop(options: DevelopOptions) {
   const directory = path.resolve(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
-  await bootstrap({
+  const { queries } = await bootstrap({
     directory,
     command: "develop",
     host,
@@ -221,18 +222,33 @@ export async function develop(options: DevelopOptions) {
   const { config } = store.getState()
   const devSSR = config.devSSR !== false
 
+  /** the errors shown in the browser (set once Vite runs) */
+  let devErrors: DevErrors | undefined
+  let staticQueryErrors: { componentPath: string; message: string }[] = []
+
   // ---- static queries --------------------------------------------------------------------
   const staticResults = new Map<string, unknown>()
   let extraction: Promise<void> = Promise.resolve()
+  /**
+   * Resolves once changed source files are handled (their queries extracted again): until then
+   * the page data may be from the old queries – e.g. for the reload of a page whose query was
+   * fixed (see dev-errors.ts).
+   */
+  let filesSettled: Promise<void> = Promise.resolve()
+  let settleFiles: (() => void) | undefined
   async function runStaticQueries(): Promise<string[]> {
     const changed: string[] = []
+    staticQueryErrors = []
     await Promise.all(
       [...store.getState().staticQueryComponents.values()].map(async (sq) => {
         const res = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
-        if (res.errors?.length)
+        if (res.errors?.length) {
           reporter.error(
             `Error in static query (${sq.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`,
           )
+          for (const e of res.errors)
+            staticQueryErrors.push({ componentPath: sq.componentPath, message: e.message })
+        }
         const prev = staticResults.get(sq.hash)
         if (JSON.stringify(prev) !== JSON.stringify(res.data)) changed.push(sq.hash)
         staticResults.set(sq.hash, res.data)
@@ -245,6 +261,7 @@ export async function develop(options: DevelopOptions) {
   // ---- page data -----------------------------------------------------------------------------
   const pageDataCache = new Map<string, Promise<any>>()
   async function getPageData(page: Page) {
+    await filesSettled
     let cached = pageDataCache.get(page.path)
     if (!cached) {
       cached = (async () => {
@@ -258,7 +275,12 @@ export async function develop(options: DevelopOptions) {
             reporter.error(
               `Error running page query for "${page.path}":\n${res.errors.map((e) => e.message).join("\n")}`,
             )
-          }
+            devErrors?.pageQueryFailed(
+              page.path,
+              page.componentPath,
+              res.errors.map((e) => e.message),
+            )
+          } else devErrors?.pageSucceeded("query", page.path)
           data = res.data
         }
         return {
@@ -319,6 +341,9 @@ export async function develop(options: DevelopOptions) {
   viteConfig.server = { ...viteConfig.server, hmr: { server: httpServer } }
   const vite: ViteDevServer = await createViteServer(viteConfig)
   const ssrRunner = createDevSsrRunner(vite.environments.ssr)
+  devErrors = createDevErrors(vite)
+  devErrors.setQueryProblems(queries.problems)
+  devErrors.setStaticQueryErrors(staticQueryErrors)
   vite.environments.client.hot.on(
     HYDRATION_EVENT,
     createHydrationReportListener((text) => reporter.warn(text)),
@@ -434,8 +459,12 @@ export async function develop(options: DevelopOptions) {
         const css = await collectCss(page.componentPath)
         html = rendered.html.replace(DEV_CSS_MARKER, () => css)
         markup = rendered.markup
+        devErrors?.pageSucceeded("ssr", page.path)
       } catch (e) {
-        if (e instanceof Error) {
+        // Node maps the stacks of the module runner's code itself (Vite turns its source maps on
+        // with process.setSourceMapsEnabled): mapped again, its positions would be wrong. Bun does
+        // not.
+        if (isBun && e instanceof Error) {
           // (Bun's resolve errors have a stack Vite cannot rewrite: keep the original then)
           try {
             vite.ssrFixStacktrace(e)
@@ -447,6 +476,7 @@ export async function develop(options: DevelopOptions) {
           },
           error: e,
         })
+        devErrors?.serverRenderFailed(page.path, e)
         html = shellHtml(page.path, pageData, version, clientScript)
       }
     } else html = shellHtml(page.path, pageData, version, clientScript)
@@ -623,10 +653,12 @@ export async function develop(options: DevelopOptions) {
   async function refreshQueries() {
     extraction = (async () => {
       clearDocumentCache()
-      await extractAndCompileQueries()
+      const compiled = await extractAndCompileQueries()
+      devErrors?.setQueryProblems(compiled.problems)
     })()
     await extraction
     const changed = await runStaticQueries()
+    devErrors?.setStaticQueryErrors(staticQueryErrors)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
     pageDataCache.clear()
@@ -809,6 +841,7 @@ export async function develop(options: DevelopOptions) {
     if (!pageFile && !/\.(m|c)?[jt]sx?$/.test(f)) return
     if (pageFile) pageFilesChanged = true
     pendingFiles.add(f)
+    if (!settleFiles) filesSettled = new Promise((resolve) => (settleFiles = resolve))
     clearTimeout(fileTimer)
     fileTimer = setTimeout(async () => {
       const files = [...pendingFiles]
@@ -846,6 +879,12 @@ export async function develop(options: DevelopOptions) {
         }
       } catch (e) {
         reporter.error(e)
+      } finally {
+        // (files changed meanwhile: settled by their own run)
+        if (pendingFiles.size === 0) {
+          settleFiles?.()
+          settleFiles = undefined
+        }
       }
     }, 60)
   })
