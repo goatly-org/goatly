@@ -18,7 +18,8 @@ through Vite and hydrated.
 
 Pages render with react-dom 18 or 19. [TanStack Redact](https://github.com/TanStack/redact) can render
 them instead, opt-in and experimental, with
-[`@goatly/redact`](packages/goatly-redact): smaller browser bundles and faster hydration.
+[`@goatly/redact`](packages/goatly-redact): smaller browser bundles and faster hydration. So can
+[Preact](https://preactjs.com), with [`@goatly/preact`](packages/goatly-preact) (not on npm yet).
 
 ```bash
 # in an existing Gatsby site: install goatly under the name "gatsby"
@@ -242,7 +243,8 @@ with all of the site's CSS, which every page links (or inlines, with `inlineCss`
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
-[`@goatly/redact`](packages/goatly-redact). The renderer interface (`Renderer`, `RendererServer`,
+[`@goatly/redact`](packages/goatly-redact) or `preact()` from
+[`@goatly/preact`](packages/goatly-preact). The renderer interface (`Renderer`, `RendererServer`,
 `RendererClient`, … in `goatly/node`) is experimental and may change between versions.
 
 ### Link prefetching
@@ -893,6 +895,7 @@ again. More in [`docs/`](docs/README.md).
   runtime, the logfile datastore), the datastore
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
+  [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer; experimental),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
