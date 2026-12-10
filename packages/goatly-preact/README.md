@@ -5,12 +5,11 @@ instead of react-dom. Preact implements React's API (hooks, context, Suspense, `
 portals, class components, error boundaries, the JSX runtime, …) in a much smaller runtime, so the
 browser bundle of every page is smaller.
 
-It is opt-in and experimental: goatly renders with react-dom 18 or 19 unless gatsby-config names
-this renderer. Sites keep their React code. With the renderer on, every
-`react`, `react-dom`, `react-dom/client`, `react-dom/server`, `react/jsx-runtime` and `scheduler`
-import in the site, its Gatsby plugins and their npm dependencies resolves to `preact/compat`: in the
-browser bundle, in the server-side rendering of `gatsby build`, and in `gatsby develop`. React is not
-loaded.
+It is opt-in: goatly renders with react-dom 18 or 19 unless gatsby-config names this renderer.
+Sites keep their React code. With the renderer on, every `react`, `react-dom`, `react-dom/client`,
+`react-dom/server`, `react/jsx-runtime` and `scheduler` import in the site, its Gatsby plugins and
+their npm dependencies resolves to `preact/compat`: in the browser bundle, in the server-side
+rendering of `gatsby build`, and in `gatsby develop`. React is not loaded.
 
 ```ts
 // gatsby-config.ts

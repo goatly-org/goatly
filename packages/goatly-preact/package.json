@@ -1,7 +1,7 @@
 {
   "name": "@goatly/preact",
   "version": "0.0.0",
-  "description": "Render a goatly site with Preact (preact/compat) instead of react-dom: smaller browser bundles (opt-in, experimental)",
+  "description": "Render a goatly site with Preact (preact/compat) instead of react-dom: smaller browser bundles (opt-in)",
   "keywords": [
     "goatly",
     "goatly-renderer",
