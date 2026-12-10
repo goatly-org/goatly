@@ -153,12 +153,13 @@ the build with a list of the valid ones.
   (`GOATLY_RENDER_TIMEOUT=<seconds>`, `0` turns it off) and the page fails with an explanation.
   Create the promise at module level or in a component above the boundary.
 - **Effects run after the next frame.** Preact runs `useEffect` callbacks once the browser has
-  painted the next frame (up to a frame later than React), and goatly's `onRouteUpdate` with them.
-  A navigation that starts before the previous one's `onRouteUpdate` ran replaces its history entry,
+  painted the next frame (up to a frame later than React), and goatly's `onInitialClientRender` with
+  them. A navigation that starts before the previous one's effects ran replaces its history entry,
   as a redirect from a page's effect does.
 - **Context updates render in a later pass.** Preact re-renders the consumers of a context that
-  changed after the component that provides it, not in the same pass. goatly's runtime waits for
-  the new page before it restores the scroll position and calls `onRouteUpdate`, so navigations
-  behave as with react-dom; code of the site that relies on React's order of effects across a
-  context change may see a different order.
+  changed after the component that provides it, not in the same pass. goatly restores the scroll
+  position and calls `onRouteUpdate` from the component that renders the page (inside
+  `wrapRootElement`, as Gatsby does), once the new page is in the document, so navigations behave
+  as with react-dom; code of the site that relies on React's order of effects across a context
+  change may see a different order.
 - **`React.version`** is the React version `preact/compat` implements (`19.0.0` with Preact 11).

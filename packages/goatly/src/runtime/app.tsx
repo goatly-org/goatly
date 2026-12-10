@@ -183,9 +183,17 @@ export interface AppRootProps {
    * than the real one (see `startClient`) keeps the page mounted when it switches to the real one.
    */
   pageKey?: string
-  /** called after every commit with a changed location (client only) */
+  /**
+   * Called after the effects of every commit with a changed location, outside `wrapRootElement`
+   * (client only).
+   */
   onCommit?: (location: HistoryLocation, pageResources: PageResources) => void
-  onBeforePaint?: (location: HistoryLocation) => void
+  /**
+   * Called inside `wrapRootElement` once the body has rendered a changed location: in the commit of
+   * the new page, after its layout effects and before its effects, where Gatsby's `RouteUpdates`
+   * calls `onRouteUpdate` (client only; read on the first render).
+   */
+  onRouteRendered?: (location: HistoryLocation) => void
 }
 
 /** What changes on navigation – the only per-navigation context value. */
@@ -204,64 +212,31 @@ type AppBody = ComponentType<RouteState>
 const basePath = (typeof __BASE_PATH__ !== "undefined" && __BASE_PATH__) || "/"
 const ROOT_BASE = Object.freeze({ baseuri: basePath, basepath: basePath })
 
-type RoutePhase = "layout" | "passive"
-
-/**
- * Holds `AppRoot`'s route callbacks until the body has rendered the route they are for.
- *
- * With react-dom, the body (a context consumer below `wrapRootElement`) re-renders in the same
- * commit as `AppRoot`, so its effects run first and the callbacks run right away. A renderer that
- * re-renders context consumers in a later pass (Preact) commits `AppRoot` first: without the gate,
- * the scroll position would be restored – and `onRouteUpdate` called – before the new page is in
- * the document. While the body is not mounted (a `wrapRootElement` that renders it later), the
- * callbacks run right away.
- */
-class RouteGate {
-  private readonly rendered: Record<RoutePhase, RouteState | null> = {
-    layout: null,
-    passive: null,
-  }
-  private readonly pending: Record<RoutePhase, Array<() => void>> = { layout: [], passive: [] }
-
-  /** Runs `callback` once the body has rendered `route`: now if it has, or if it is not mounted. */
-  run(phase: RoutePhase, route: RouteState, callback: () => void) {
-    const rendered = this.rendered[phase]
-    if (rendered === null || rendered === route) callback()
-    else this.pending[phase].push(callback)
-  }
-
-  /** The body's layout effects (or effects) for `route` ran. */
-  bodyRendered(phase: RoutePhase, route: RouteState) {
-    this.rendered[phase] = route
-    // it renders the current route: every callback held is for this route or an earlier one
-    this.flush(phase)
-  }
-
-  bodyUnmounted(phase: RoutePhase) {
-    this.rendered[phase] = null
-    this.flush(phase)
-  }
-
-  private flush(phase: RoutePhase) {
-    for (const callback of this.pending[phase].splice(0)) callback()
-  }
-}
-
 /**
  * The element passed to `wrapRootElement`: the location contexts around the body. It reads the
  * route state from context, so the element itself never changes and `wrapRootElement` runs once
  * per root, like Gatsby – a store or client created in it survives navigations.
+ *
+ * Like Gatsby's `RouteUpdates` (componentDidMount/componentDidUpdate, inside `wrapRootElement`), it
+ * reports a rendered location from a layout effect: after the layout effects of the new page, before
+ * its effects. A renderer that re-renders context consumers in a later pass than the root (Preact)
+ * renders the page in the same pass as this component, so it reports the location once the new
+ * page is in the document too.
  */
-function LocationContexts({ body: Body, gate }: { body: AppBody; gate: RouteGate | null }) {
+function LocationContexts({
+  body: Body,
+  onRendered,
+}: {
+  body: AppBody
+  onRendered?: (location: HistoryLocation) => void
+}) {
   const route = useContext(RouteStateContext)!
-  const { location, navigate } = route
+  const { location, navigate, pageResources } = route
   // only a new location re-renders location consumers (not a page data refresh)
   const locationValue = useMemo(() => ({ location, navigate }), [location, navigate])
-  // (after the body's effects: these run after those of its components)
-  useIsoLayoutEffect(() => gate?.bodyRendered("layout", route), [gate, route])
-  useEffect(() => gate?.bodyRendered("passive", route), [gate, route])
-  useIsoLayoutEffect(() => () => gate?.bodyUnmounted("layout"), [gate])
-  useEffect(() => () => gate?.bodyUnmounted("passive"), [gate])
+  useIsoLayoutEffect(() => {
+    onRendered?.(location)
+  }, [location.key, location.pathname, pageResources])
   return (
     <LocationContext.Provider value={locationValue}>
       <BaseContext.Provider value={ROOT_BASE}>
@@ -297,14 +272,14 @@ function SsrSinksProvider({ sinks, children }: { sinks?: SsrSinks | null; childr
  * navigation unless they read the location. (`StaticQueryContext` is not provided: its default
  * is stable, and a user's provider – also one around the root – takes effect.)
  */
-function useAppContexts(props: AppRootProps, body: AppBody, gate: RouteGate | null = null) {
+function useAppContexts(props: AppRootProps, body: AppBody) {
   const { location, pageResources, runner } = props
   const navigate = props.navigate ?? routerNavigate
   const [wrapped] = useState<ReactNode>(() =>
     wrapElement(
       runner,
       "wrapRootElement",
-      createElement(LocationContexts, { body, gate }),
+      createElement(LocationContexts, { body, onRendered: props.onRouteRendered }),
       props.wrapRootPathname === null
         ? {}
         : { pathname: props.wrapRootPathname ?? location.pathname },
@@ -315,14 +290,13 @@ function useAppContexts(props: AppRootProps, body: AppBody, gate: RouteGate | nu
     () => ({ location, pageResources, navigate, pageKey }),
     [location, pageResources, navigate, pageKey],
   )
-  const element = (
+  return (
     <ApiRunnerContext.Provider value={runner}>
       <SsrSinksProvider sinks={props.ssr}>
         <RouteStateContext.Provider value={route}>{wrapped}</RouteStateContext.Provider>
       </SsrSinksProvider>
     </ApiRunnerContext.Provider>
   )
-  return { element, route }
 }
 
 /** The page, route announcer and Head – rendered inside `wrapRootElement`. */
@@ -356,23 +330,17 @@ function HeadBody({ location, pageResources }: RouteState) {
  * so `React.useId()` and any other tree-position based logic produce matching results.
  */
 export function AppRoot(props: AppRootProps) {
-  const { location, pageResources, onCommit, onBeforePaint } = props
-  const [gate] = useState(() => new RouteGate())
-  const { element, route } = useAppContexts(props, PageBody, gate)
-  // here, outside wrapRootElement: these run after the effects of its components (and after the
-  // body has rendered the route, see RouteGate)
-  useIsoLayoutEffect(() => {
-    gate.run("layout", route, () => onBeforePaint?.(location))
-  }, [location.key, location.pathname, pageResources])
+  const { location, pageResources, onCommit } = props
+  // here, outside wrapRootElement: this runs after the effects of its components
   useEffect(() => {
-    gate.run("passive", route, () => onCommit?.(location, pageResources))
+    onCommit?.(location, pageResources)
   }, [location.key, location.pathname, pageResources])
-  return element
+  return useAppContexts(props, PageBody)
 }
 
 /** Portal head mode SSR: the Head export alone, with the same contexts (incl. wrapRootElement) as in `AppRoot`. */
 export function HeadRoot(props: AppRootProps) {
-  return useAppContexts(props, HeadBody).element
+  return useAppContexts(props, HeadBody)
 }
 
 export interface RootState {
