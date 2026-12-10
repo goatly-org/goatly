@@ -129,7 +129,7 @@ platform, the first image fails with a message that says how to build one; witho
 with one that says how to install it.
 
 CI builds and tests the prebuilt addons on their platforms, and addons built from source against
-the system's libvips on Linux (x64, apt) and macOS (arm64, Homebrew). Windows builds use the same
+the system's libvips on Linux (x64, apt) and macOS (arm64, Homebrew; on `develop`). Windows builds use the same
 code, but CI doesn't build them.
 
 ## Usage

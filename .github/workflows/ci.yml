@@ -230,43 +230,6 @@ jobs:
             test -s "public$url" || { echo "missing: $url"; exit 1; }
           done
 
-  # @goatly/image with an addon built from source against Homebrew's libvips (build-native.mjs
-  # --system-libvips finds the pkg-config files of its keg-only dependencies)
-  image-homebrew:
-    name: Image (Homebrew libvips)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # the commits that --changed compares with the base branch (see CHANGED)
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: brew install vips pkg-config
-      - name: Install Rust
-        run: |
-          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Cache the Rust build
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            packages/goatly-image/native/target
-          key: cargo-homebrew-${{ runner.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm --filter @goatly/image build:native --system-libvips -- --locked
-      # the addon links Homebrew's libvips, not sharp's
-      - name: Check the addon
-        run: otool -L packages/goatly-image/native/goatly-image.darwin-arm64.node | tee /dev/stderr | grep -q "/opt/homebrew/.*libvips"
-      - name: Image tests
-        run: pnpm vitest run packages/goatly-image $CHANGED
-
   # @goatly/image's prebuilt glibc and macOS addons (scripts/platform.mjs), which link the libvips of sharp's
   # @img/sharp-libvips-<platform> packages: built and tested on the runners the Publish workflow
   # builds them on, without a system libvips (the check fails if the addon loads one)
@@ -315,6 +278,22 @@ jobs:
           ADDON: goatly-image.${{ matrix.target }}.node
         run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
       - name: Image tests
+        run: pnpm vitest run packages/goatly-image $CHANGED
+      # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
+      # --system-libvips finds the pkg-config files of its keg-only dependencies). Pushes to develop
+      # and manual runs only: on pull requests the macOS runners are the scarce ones, and this keeps
+      # them to one job per platform.
+      - name: Install Homebrew's libvips
+        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
+        run: brew install vips pkg-config
+      - name: Build the addon against Homebrew's libvips
+        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
+        run: |
+          pnpm --filter @goatly/image build:native --system-libvips -- --locked
+          # it links Homebrew's libvips, not sharp's
+          otool -L packages/goatly-image/native/goatly-image.darwin-arm64.node | tee /dev/stderr | grep -q "/opt/homebrew/.*libvips"
+      - name: Image tests with Homebrew's libvips
+        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
         run: pnpm vitest run packages/goatly-image $CHANGED
 
   # the musl addons, in Alpine (scripts/musl.sh: the build, the check and the image tests), as the
