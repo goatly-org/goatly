@@ -20,8 +20,15 @@ function AfterPage() {
   return null
 }
 
-/** wrapPageElement – the marker paragraph is the hydration probe (it must survive hydration) */
+/**
+ * wrapPageElement – the marker paragraph is the hydration probe (it must survive hydration); its
+ * effect counts the pages whose effects ran
+ */
 export function PageWrapper({ path, children }: { path: string; children: ReactNode }) {
+  useEffect(() => {
+    const w = window as any
+    w.__pageEffects = (w.__pageEffects ?? 0) + 1
+  }, [path])
   return (
     <div data-testid="page-wrapper" data-path={path}>
       <p id="ssr-marker">marker</p>

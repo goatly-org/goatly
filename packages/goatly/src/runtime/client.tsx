@@ -96,6 +96,7 @@ let setRootState: ((s: RootState) => void) | undefined
 let prevLocation: HistoryLocation | null = null
 let pendingAction = "PUSH"
 let initialRenderDone = false
+let lastRenderedLocation = ""
 let lastCommittedLocation = ""
 let lastScrolledLocation = ""
 
@@ -472,7 +473,24 @@ export async function startClient() {
         setRootState = undefined
       }
     },
-    onBeforePaint: (loc) => updateScroll(loc),
+    // in the commit of the new page, before its effects: like Gatsby, which scrolls (ScrollHandler)
+    // and then calls onRouteUpdate (RouteUpdates) in componentDidUpdate, inside wrapRootElement
+    onRouteRendered(loc) {
+      if (hydratingWithRenderedPath) return // (the real location follows)
+      const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`
+      if (id === lastRenderedLocation) return // data refresh, not a navigation
+      // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
+      // a previous location, before its effects and onInitialClientRender
+      const first = !lastRenderedLocation
+      lastRenderedLocation = id
+      updateScroll(loc)
+      runner.apiRunner("onRouteUpdate", {
+        location: loc,
+        prevLocation: first ? null : prevLocation,
+      })
+    },
+    // after the effects of the new page, like Gatsby's onInitialClientRender (in an effect of its
+    // root) and the focus and the end of the transition (effects of @gatsbyjs/reach-router)
     onCommit(loc) {
       globalHistory._onTransitionComplete()
       if (hydratingWithRenderedPath) {
@@ -488,14 +506,10 @@ export async function startClient() {
       if (!initialRenderDone) {
         initialRenderDone = true
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
-        // like Gatsby (RouteUpdates on mount): the first page counts as a route update too, without
-        // a previous location, before onInitialClientRender
-        runner.apiRunner("onRouteUpdate", { location: loc, prevLocation: null })
         runner.apiRunner("onInitialClientRender")
         initialScroll(loc, restoredByBrowser)
         return
       }
-      runner.apiRunner("onRouteUpdate", { location: loc, prevLocation })
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },
