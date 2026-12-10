@@ -219,13 +219,20 @@ async function resolveResources(location: HistoryLocation): Promise<PageResource
   return loader.loadPageSync(path) ?? (await loader.loadPage(path))
 }
 
+/** counts location changes: only the latest one renders (see `onLocationChange`) */
+let locationChanges = 0
+
 async function onLocationChange(location: HistoryLocation, action: string) {
-  pendingAction = action
+  const change = ++locationChanges
   const resources = await resolveResources(location)
+  // the location changed again while this one's page loaded (e.g. back, then forward to a page
+  // already loaded): the later change renders, not this one
+  if (change !== locationChanges) return
   if (!resources) {
     window.location.reload()
     return
   }
+  pendingAction = action
   prevLocation = currentState?.location ?? null
   currentState = { location, pageResources: resources }
   setRootState?.(currentState)
