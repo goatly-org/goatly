@@ -1,7 +1,6 @@
 {
   "name": "@goatly/image",
   "version": "0.0.0",
-  "private": true,
   "description": "gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp for goatly, without sharp: images are processed by libvips through a Rust addon (the libvips crate)",
   "keywords": [
     "gatsby-plugin",
@@ -50,6 +49,9 @@
     "./gatsby-ssr": "./gatsby-ssr.js",
     "./gatsby-worker": "./gatsby-worker.js",
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",

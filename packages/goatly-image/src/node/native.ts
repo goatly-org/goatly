@@ -128,7 +128,7 @@ export function loadNative(): NativeBinding {
     loadError = new Error(
       missing
         ? `@goatly/image: the image processing addon for ${process.platform}-${process.arch} is missing (${file}). ` +
-            `Build it with "pnpm --filter @goatly/image build:native" (needs Rust and libvips 8.15 or later with its development files), ` +
+            `Build it with "node ${path.join(NATIVE_DIR, "..", "scripts", "build-native.mjs")}" (needs Rust and libvips 8.15 or later with its development files), ` +
             `or set GOATLY_IMAGE_NATIVE to the path of a built addon.`
         : `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
             `It links libvips (8.15 or later) dynamically: install libvips (e.g. "apt install libvips42", "brew install vips").`,

@@ -44,7 +44,7 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental, and not published to npm yet: there are no prebuilt addons, so it is built
+It is experimental, and there are no prebuilt addons yet: after installing it, you build the addon
 from source (see [Installation](#installation)). [`examples/gallery-libvips`](../../examples/gallery-libvips)
 is a site that uses it.
 
@@ -67,9 +67,29 @@ the addon, [Rust](https://rustup.rs) and libvips 8.15 or later with its developm
 | macOS         | `brew install vips pkg-config`                                                                                                                        |
 | Windows       | a [libvips build](https://github.com/libvips/build-win64-mxe/releases) (`-dev` archive); set `LIB` to its `lib` directory and put its `bin` on `PATH` |
 
+Add it next to goatly:
+
+```json
+{
+  "dependencies": {
+    "gatsby": "npm:goatly@^0.3.2",
+    "@goatly/image": "^0.3.2"
+  }
+}
+```
+
+Then build the addon in the installed package (it has no install script, so the package managers
+don't need to allow one); do it again after a reinstall replaces the package, or after an update:
+
 ```bash
-pnpm --filter @goatly/image build:native           # release build: native/goatly-image.<platform>.node
-pnpm --filter @goatly/image build:native --debug   # faster to compile, slower images
+node node_modules/@goatly/image/scripts/build-native.mjs           # release build: native/goatly-image.<platform>.node
+node node_modules/@goatly/image/scripts/build-native.mjs --debug   # faster to compile, slower images
+```
+
+In this repository:
+
+```bash
+pnpm --filter @goatly/image build:native
 ```
 
 At runtime the addon links libvips dynamically: the machine that builds the site needs libvips
