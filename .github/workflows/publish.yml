@@ -5,12 +5,14 @@ name: Publish
 # renaming the file breaks publishing until every package's trusted publisher is recreated on
 # npmjs.com.
 #
-# It runs on each push to the default branch that changes a package.json, which merging the release
-# pull request does (the Version workflow, version.yml, opens it from the changesets; "Releases" in
-# CONTRIBUTING.md), and by hand from the Actions tab. It stages every package whose version
-# (package.json) isn't on npm yet (scripts/npm-publish.mjs); a maintainer then approves the staged
-# versions on npmjs.com with 2FA, which publishes them:
-#   plan     lists the versions that aren't on npm, installing nothing: without any, the run ends
+# It runs when the release pull request is merged (the Version workflow, version.yml, opens it from
+# the changesets; "Releases" in CONTRIBUTING.md), and by hand from the Actions tab. Other pushes to
+# the default branch that change a package.json (a pull request that adds a package) release
+# nothing: plan checks that the pushed commit is the merge of the release pull request. It stages
+# every package whose version (package.json) isn't on npm yet (scripts/npm-publish.mjs); a
+# maintainer then approves the staged versions on npmjs.com with 2FA, which publishes them:
+#   plan     checks that a push is the release pull request's merge, then lists the versions that
+#            aren't on npm, installing nothing: without any, the run ends
 #   pack     builds the packages and packs them, without the OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
@@ -50,17 +52,48 @@ jobs:
     runs-on: starsling-ubuntu-26.04
     permissions:
       contents: read
+      # finds the pull request a pushed commit was merged from
+      pull-requests: read
     outputs:
       pending: ${{ steps.plan.outputs.pending }}
     steps:
-      - uses: actions/checkout@v7
+      # A push releases only if it is the merge of the release pull request: a merged pull request
+      # from the release branch of this repository into the default branch, whose merge commit is
+      # the pushed commit. Anything else that changes a package.json (a pull request that adds a
+      # package) waits for the next release. By hand (workflow_dispatch) it always plans.
+      - id: release
+        name: Check that the push is a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          BRANCH: changeset-release/develop
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[]
+            | select(.merged_at != null and .merge_commit_sha == env.GITHUB_SHA
+              and .base.ref == env.BASE and .head.ref == env.BRANCH
+              and .head.repo.full_name == env.GITHUB_REPOSITORY)
+            | .number] | first // empty')
+          if [ -n "$number" ]; then
+            echo "Release pull request: #$number" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not the merge of the release pull request ($BRANCH): nothing to release" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.release.outputs.release
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - if: steps.release.outputs.release
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
       - id: plan
+        if: steps.release.outputs.release
         run: node scripts/npm-publish.mjs plan
 
   pack:
