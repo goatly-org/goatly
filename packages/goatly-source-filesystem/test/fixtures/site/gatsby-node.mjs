@@ -1,23 +1,40 @@
 import { createRequire } from "node:module"
 import path from "node:path"
 // (installed under the old name, see package.json)
-import { createFilePath } from "gatsby-source-filesystem"
+import {
+  createFileNodeFromBuffer,
+  createFilePath,
+  createRemoteFileNode,
+} from "gatsby-source-filesystem"
 
-// ORIGINAL_SOURCE_FILESYSTEM (test/build.e2e.test.ts): the directory of gatsby-source-filesystem
-// 5.16, whose createFileNodeFromBuffer creates a File node, as source plugins create them
-export const sourceNodes = async ({ actions, createNodeId, getCache }) => {
-  if (!process.env.ORIGINAL_SOURCE_FILESYSTEM) return
-  const { createFileNodeFromBuffer } = createRequire(import.meta.url)(
-    process.env.ORIGINAL_SOURCE_FILESYSTEM,
-  )
-  await createFileNodeFromBuffer({
-    buffer: Buffer.from("From a buffer.\n"),
-    name: "from-buffer",
-    ext: ".txt",
-    createNode: actions.createNode,
-    createNodeId,
-    getCache,
-  })
+// test/build.e2e.test.ts sets
+//   REMOTE_URL: a file to download with the package's createRemoteFileNode (and a buffer for its
+//   createFileNodeFromBuffer)
+//   ORIGINAL_SOURCE_FILESYSTEM: the directory of gatsby-source-filesystem 5.16, whose
+//   createFileNodeFromBuffer creates a File node, as source plugins create them
+export const sourceNodes = async ({ actions: { createNode }, createNodeId, getCache }) => {
+  if (process.env.REMOTE_URL) {
+    await createRemoteFileNode({ url: process.env.REMOTE_URL, createNode, createNodeId, getCache })
+    await createFileNodeFromBuffer({
+      buffer: Buffer.from("Ours, from a buffer.\n"),
+      name: "our-buffer",
+      ext: ".txt",
+      createNode,
+      createNodeId,
+      getCache,
+    })
+  }
+  if (process.env.ORIGINAL_SOURCE_FILESYSTEM) {
+    const original = createRequire(import.meta.url)(process.env.ORIGINAL_SOURCE_FILESYSTEM)
+    await original.createFileNodeFromBuffer({
+      buffer: Buffer.from("From a buffer.\n"),
+      name: "from-buffer",
+      ext: ".txt",
+      createNode,
+      createNodeId,
+      getCache,
+    })
+  }
 }
 
 export const onCreateNode = ({ node, getNode, actions }) => {

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -6,6 +6,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createNodeId } from "gatsby/utils"
 import { removeSite } from "../../goatly/test/e2e-helpers"
+import { startServer } from "./remote-server"
 
 /**
  * A site with two @goatly/source-filesystem sources (one with `fastHash`, one with an `ignore`
@@ -44,6 +45,22 @@ function build(env: Record<string, string> = {}) {
   const output = `${result.stdout}${result.stderr}`
   if (result.status !== 0) throw new Error(`The build failed:\n${output}`)
   return output
+}
+
+/** a build that leaves this process free to answer requests (the test server's) */
+function buildAsync(env: Record<string, string> = {}) {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(runtime.command, [...runtime.args, "build"], {
+      cwd: site,
+      env: { ...process.env, ...env },
+    })
+    let output = ""
+    child.stdout.on("data", (data) => (output += data))
+    child.stderr.on("data", (data) => (output += data))
+    child.on("close", (code) =>
+      code === 0 ? resolve(output) : reject(new Error(`The build failed:\n${output}`)),
+    )
+  })
 }
 
 const index = () =>
@@ -175,6 +192,36 @@ for (const r of RUNTIMES)
       )
       build()
       expect(index().allFile.nodes.find((f: any) => f.name === "from-buffer")).toBeUndefined()
+    })
+
+    it("downloads files with createRemoteFileNode, again only when they changed", async () => {
+      const server = await startServer()
+      try {
+        const env = { REMOTE_URL: `${server.url}/files/photo.jpg` }
+        const find = (name: string) => index().allFile.nodes.find((f: any) => f.name === name)
+        await buildAsync(env)
+        const photo = find("photo")
+        expect(photo.internal).toMatchObject({
+          owner: "gatsby-source-filesystem",
+          mediaType: "image/jpeg",
+        })
+        expect(fs.readFileSync(path.join(site, "public", photo.publicURL), "utf8")).toBe("photo v1")
+        expect(fs.readFileSync(find("our-buffer").absolutePath, "utf8")).toBe(
+          "Ours, from a buffer.\n",
+        )
+        // the next build asks whether the file changed
+        await buildAsync(env)
+        expect(server.log.map((r) => [r.headers["if-none-match"], r.status])).toEqual([
+          [undefined, 200],
+          [`"photo-v1"`, 304],
+        ])
+        expect(find("photo").internal.contentDigest).toBe(photo.internal.contentDigest)
+        expect(find("our-buffer")).toBeDefined()
+        await buildAsync()
+        expect(find("photo")).toBeUndefined()
+      } finally {
+        await server.close()
+      }
     })
 
     it("keeps the digests of unchanged files", () => {

@@ -610,6 +610,9 @@ importers:
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
+      file-type:
+        specifier: ^21.3.1
+        version: 21.3.4
       mime:
         specifier: ^4.1.2
         version: 4.1.2

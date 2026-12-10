@@ -52,3 +52,6 @@ export function createFilePath({
 export function loadNodeContent(fileNode: { absolutePath: string }): Promise<string> {
   return fs.promises.readFile(fileNode.absolutePath, `utf-8`)
 }
+
+export { createRemoteFileNode } from "./create-remote-file-node"
+export { createFileNodeFromBuffer } from "./create-file-node-from-buffer"

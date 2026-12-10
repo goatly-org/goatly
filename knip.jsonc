@@ -57,8 +57,9 @@
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
     "packages/goatly-source-filesystem": {
-      // test/parity.test.ts runs it in a child process (and requires it with createRequire)
-      "entry": ["test/run-original.cjs"],
+      // test/parity.test.ts and test/remote.test.ts run them in child processes (and the first
+      // requires its own with createRequire)
+      "entry": ["test/run-original*.cjs"],
     },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {

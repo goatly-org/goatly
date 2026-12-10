@@ -2,8 +2,9 @@
 
 [`gatsby-source-filesystem`](https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/) for
 [goatly](../goatly): the same `File` and `Directory` nodes, options and helpers, without chokidar 3,
-xstate, fs-extra, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5, mime 4
-and picomatch: 4 packages, against 107 for gatsby-source-filesystem.
+xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5,
+mime 4, picomatch and file-type 21: 14 packages (1.3 MB), against 107 (26 MB) for
+gatsby-source-filesystem.
 
 Sites keep their code and their queries: the nodes have the same ids, fields and values, so
 transformer plugins such as gatsby-transformer-remark and gatsby-transformer-sharp work with them as
@@ -11,7 +12,8 @@ before. goatly registers the plugin under gatsby-source-filesystem's name (`"goa
 "gatsby-source-filesystem" }` in its `package.json`), which makes the nodes' ids and
 `internal.owner` gatsby-source-filesystem's. File nodes that other plugins create with
 gatsby-source-filesystem's own helpers, such as `createRemoteFileNode` in source plugins, are
-created under that name too, so both kinds share the `File` type in one site.
+created under that name too, so both kinds share the `File` type in one site. Its own
+`createRemoteFileNode` and `createFileNodeFromBuffer` do the same.
 
 ```ts
 // gatsby-config.ts
@@ -33,9 +35,23 @@ export const onCreateNode = ({ node, getNode, actions }) => {
 }
 ```
 
-It is not published to npm yet, and it sources local files only: `createRemoteFileNode` and
-`createFileNodeFromBuffer` are not there yet. Plugins that call them keep using their own
-gatsby-source-filesystem dependency.
+```ts
+// a source plugin's gatsby-node.ts
+import { createRemoteFileNode } from "@goatly/source-filesystem" // or "gatsby-source-filesystem"
+
+export const onCreateNode = async ({ node, actions, createNodeId, getCache }) => {
+  if (node.internal.type === "Product" && node.imageUrl)
+    await createRemoteFileNode({
+      url: node.imageUrl,
+      parentNodeId: node.id,
+      createNode: actions.createNode,
+      createNodeId,
+      getCache,
+    })
+}
+```
+
+It is not published to npm yet.
 
 - [Installation](#installation)
 - [Plugin options](#plugin-options)
@@ -61,9 +77,8 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 { "dependencies": { "gatsby-source-filesystem": "workspace:@goatly/source-filesystem@*" } }
 ```
 
-Plugins that depend on gatsby-source-filesystem themselves get their own copy. A plugin that
-gets the site's instead (a peer dependency) and calls `createRemoteFileNode` or
-`createFileNodeFromBuffer` fails, as they are not there yet.
+Plugins that depend on gatsby-source-filesystem themselves keep their own copy (for its
+`createRemoteFileNode`, say); a plugin that gets the site's (a peer dependency) gets this package.
 
 ## Plugin options
 
@@ -81,9 +96,16 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
 
 ## Exports
 
-- `@goatly/source-filesystem`: `createFilePath` (the path of a page for a file, or for a node that
-  a transformer made from one) and `loadNodeContent`, with gatsby-source-filesystem's types
-  (`FileSystemNode`, `FileSystemConfig`, `CreateFilePathArgs`).
+- `@goatly/source-filesystem`:
+  - `createRemoteFileNode({ url, createNode, createNodeId, getCache, parentNodeId?, auth?,
+    httpHeaders?, ext?, name? })`: downloads a file into gatsby-source-filesystem's cache and
+    creates its File node, with the `url` it came from.
+  - `createFileNodeFromBuffer({ buffer, createNode, createNodeId, getCache, parentNodeId?, hash?,
+    ext?, name? })`: writes a buffer into that cache and creates its File node, with its `hash`.
+  - `createFilePath` (the path of a page for a file, or for a node that a transformer made from
+    one) and `loadNodeContent`.
+  - gatsby-source-filesystem's types (`FileSystemNode`, `FileSystemConfig`, `CreateFilePathArgs`,
+    `CreateRemoteFileNodeArgs`, `CreateFileNodeFromBufferArgs`).
 - `@goatly/source-filesystem/create-file-node`: `createFileNode(path, createNodeId, pluginOptions?,
   cache?)`, the node of a file or directory, as `gatsby-source-filesystem/create-file-node` exports it.
 
@@ -103,6 +125,17 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
   `goatly build` starts no watcher.
 - **`publicURL`** copies the file to `public/static/<content digest>/<name>` and returns its URL,
   as gatsby-source-filesystem does.
+- **Downloads** (`createRemoteFileNode`) use `fetch`, with what gatsby-core-utils'
+  `fetchRemoteFile` does for gatsby-source-filesystem: the same paths
+  (`<cache>/<MD5 of the URL>/<name><ext>`), the file's ETag kept, so that the next build asks
+  the server whether the file changed (`If-None-Match`) instead of downloading it again, 50
+  downloads at a time, and a failed request tried 3 times, 1 and 2 s apart (a 404 too, as got 11
+  makes it there). A download that stops sending for 30 s is tried again. `GATSBY_CONCURRENT_DOWNLOAD`,
+  `GATSBY_STALL_TIMEOUT`, `GATSBY_STALL_RETRY_LIMIT`, `GATSBY_CONNECTION_TIMEOUT` and
+  `GATSBY_INCOMPLETE_RETRY_LIMIT` change these. A file whose URL has no extension gets the one
+  that its content tells ([file-type](https://github.com/sindresorhus/file-type), as there), so
+  that an image from `https://example.com/photo?id=1` is `photo.jpg`. A URL is downloaded once in
+  a build, and a buffer written once.
 
 ## Performance
 
@@ -140,3 +173,11 @@ either plugin) varies more than the difference. To reproduce:
   fails the query: its callback with that error is never called).
 - **Warm builds** read a file again when its size changed, also with the same modification time
   and inode.
+- **Downloads**:
+  - `GATSBY_CONNECTION_TIMEOUT` (30 s) is how long the server may take to answer; in got it only
+    covers sending the request, so a server that never answered was waited for forever.
+  - The ETags are kept in gatsby-source-filesystem's plugin cache (gatsby-core-utils keeps them in a
+    database of its own): a site that switches plugins downloads its files once more.
+  - A download that fails after its attempts rejects with an `Error` (gatsby-core-utils rejects
+    with a string after stalled or incomplete downloads).
+  - Requests carry the runtime's `User-Agent` (`node`, `Bun/1.x`) instead of got's.

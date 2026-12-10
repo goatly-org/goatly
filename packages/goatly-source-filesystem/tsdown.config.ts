@@ -17,6 +17,7 @@ export default defineConfig({
       /^(goatly|gatsby)(\/.*)?$/,
       /^node:/,
       /^chokidar$/,
+      /^file-type(\/.*)?$/,
       /^mime(\/.*)?$/,
       /^picomatch$/,
     ],

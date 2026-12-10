@@ -2,7 +2,7 @@
   "name": "@goatly/source-filesystem",
   "version": "0.0.0",
   "private": true,
-  "description": "gatsby-source-filesystem for goatly: the same File and Directory nodes, without chokidar 3, xstate, fs-extra or gatsby-core-utils",
+  "description": "gatsby-source-filesystem for goatly: the same File and Directory nodes and helpers, without chokidar 3, xstate, fs-extra, got or gatsby-core-utils",
   "keywords": [
     "gatsby-plugin",
     "gatsby-source-filesystem",
@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "chokidar": "^5.0.0",
+    "file-type": "^21.3.1",
     "mime": "^4.1.2",
     "picomatch": "^4.0.7"
   },

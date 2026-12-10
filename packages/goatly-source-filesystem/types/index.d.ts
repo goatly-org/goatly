@@ -1,4 +1,4 @@
-import type { Node } from "gatsby"
+import type { GatsbyCache, Node } from "gatsby"
 
 /**
  * The path of a page for a file (or a node a transformer made from one), from its path relative to
@@ -10,11 +10,61 @@ export function createFilePath(args: CreateFilePathArgs): string
 /** the content of a File node, as UTF-8 text */
 export function loadNodeContent(fileNode: { absolutePath: string }): Promise<string>
 
+/**
+ * Downloads a file into gatsby-source-filesystem's cache and creates its File node.
+ * @see https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/#createremotefilenode
+ */
+export function createRemoteFileNode(args: CreateRemoteFileNodeArgs): Promise<FileSystemNode>
+
+/**
+ * Writes a buffer into gatsby-source-filesystem's cache and creates its File node.
+ * @see https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/#createfilenodefrombuffer
+ */
+export function createFileNodeFromBuffer(
+  args: CreateFileNodeFromBufferArgs,
+): Promise<FileSystemNode>
+
 export interface CreateFilePathArgs {
   node: Node
   getNode: Function
   basePath?: string
   trailingSlash?: boolean
+}
+
+export interface CreateRemoteFileNodeArgs {
+  url: string
+  cache?: GatsbyCache
+  /** gatsby-source-filesystem's cache is used (not the caller's) when given */
+  getCache?: Function
+  createNode: Function
+  createNodeId: Function
+  parentNodeId?: string
+  /** basic authentication */
+  auth?: {
+    htaccess_user: string
+    htaccess_pass: string
+  }
+  httpHeaders?: object
+  /** the file's extension (`.jpg`), default: the URL's, else the one its content tells */
+  ext?: string
+  /** the file's name without extension, default: the URL's */
+  name?: string
+}
+
+export interface CreateFileNodeFromBufferArgs {
+  buffer: Buffer
+  cache?: GatsbyCache
+  /** gatsby-source-filesystem's cache is used (not the caller's) when given */
+  getCache?: Function
+  createNode: Function
+  createNodeId: Function
+  parentNodeId?: string
+  /** the buffer's identity, default: the MD5 of its content */
+  hash?: string
+  /** the file's extension (`.png`), default: the one its content tells, else `.bin` */
+  ext?: string
+  /** the file's name without extension, default: the hash */
+  name?: string
 }
 
 export interface FileSystemNode extends Node {
