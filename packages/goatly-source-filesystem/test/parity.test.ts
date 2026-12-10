@@ -195,7 +195,7 @@ describe.skipIf(!original)("gatsby-source-filesystem's nodes", () => {
 
 describe.skipIf(!original)("sourceNodes", () => {
   /** the nodes that sourceNodes creates, by path */
-  async function ours(fastHash: boolean) {
+  async function ours(fastHash: boolean, dir = root) {
     const nodes: any[] = []
     await sourceNodes(
       {
@@ -213,17 +213,17 @@ describe.skipIf(!original)("sourceNodes", () => {
           },
         },
       },
-      { name: "test", path: root, fastHash, ignore: ignoreFor(root) },
+      { name: "test", path: dir, fastHash, ignore: ignoreFor(dir) },
     )
     return nodes
   }
-  function theirs(fastHash: boolean): any[] {
+  function theirs(fastHash: boolean, dir = root): any[] {
     const result = spawnSync(
       process.execPath,
       [
         path.join(import.meta.dirname, "run-original.cjs"),
         packageDir!,
-        root,
+        dir,
         fastHash ? "fastHash" : "",
       ],
       { encoding: "utf8", maxBuffer: 1 << 26 },
@@ -260,4 +260,14 @@ describe.skipIf(!original)("sourceNodes", () => {
       for (const ignored of ["ignored-dir", "regex-skip.log", "fn-skip.tmp", "notes.draft.md"])
         expect(paths).not.toContain(ignored)
     })
+
+  it("gives the directory the path that chokidar 3 reports for a path that is not normalized", async () => {
+    // (with a trailing separator, which chokidar keeps)
+    const dir = `${root}${path.sep}nested${path.sep}..${path.sep}`
+    const expected = comparable(theirs(true, dir))
+    const actual = comparable(await ours(true, dir))
+    const isRoot = (node: any) => node.relativePath === ""
+    expect(actual.find(isRoot)?.absolutePath).toBe(expected.find(isRoot)?.absolutePath)
+    expect(actual).toEqual(expected)
+  })
 })

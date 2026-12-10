@@ -77,7 +77,7 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
   // absolute paths are required to resolve images correctly
   if (!path.isAbsolute(pluginOptions.path))
     pluginOptions.path = path.resolve(process.cwd(), pluginOptions.path)
-  const root = pluginOptions.path
+  const root = chokidarPath(pluginOptions.path)
   const isIgnored = createIgnoreMatcher([...DEFAULT_IGNORES, ...(pluginOptions.ignore ?? [])])
 
   // develop: watch first (without the first scan's events), so that no change is missed while
@@ -149,6 +149,22 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
   )
   if (!pluginOptions.fastHash) await cache.set(DIGESTS_KEY, digests)
   await watching
+}
+
+/** chokidar 3's forward slashes, with a leading `//` kept (a network path) */
+function toUnix(p: string): string {
+  const str = p.replace(/\\/g, `/`)
+  const unix = str.replace(/\/{2,}/g, `/`)
+  return str.startsWith(`//`) ? `/${unix}` : unix
+}
+
+/**
+ * The path of the directory as chokidar 3 reports it to gatsby-source-filesystem, which makes its
+ * node's path and id: normalized (a trailing separator kept), with backslashes on Windows.
+ */
+function chokidarPath(p: string): string {
+  const unix = toUnix(path.normalize(toUnix(p)))
+  return process.platform === `win32` ? path.normalize(unix) : unix
 }
 
 /**
