@@ -12,12 +12,9 @@ const config: GatsbyConfig = {
     version,
     description:
       "Run your existing Gatsby site on Vite, oxc and React 19, and move to another framework when you are ready.",
-    siteUrl: "https://goatly-org.github.io",
+    // GitHub Pages serves the site at the root of this custom domain (pages.yml)
+    siteUrl: "https://goatlyjs.org",
   },
-  // GitHub Pages serves the site at https://goatly-org.github.io/goatly/. The prefix applies only
-  // to builds run with --prefix-paths (the Pages workflow, pages.yml), so `goatly develop` and a
-  // plain `goatly build` keep serving the site at /.
-  pathPrefix: "/goatly",
   trailingSlash: "always",
   // render with TanStack Redact instead of react-dom
   renderer: redact(),

@@ -1,10 +1,18 @@
 name: Pages
 
-# Builds the website in www/ with goatly and deploys it to GitHub Pages, at
-# https://goatly-org.github.io/goatly/. The site is built under the path prefix /goatly
-# (pathPrefix in www/gatsby-config.ts, applied by --prefix-paths).
+# Builds the website in www/ with goatly and deploys it to GitHub Pages, at the custom domain
+# https://goatlyjs.org/ (siteUrl in www/gatsby-config.ts). The site is served at the root of the
+# domain, so it is built without a path prefix; GitHub redirects https://goatly-org.github.io/goatly/
+# and https://www.goatlyjs.org/ to it.
 #
-# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# One-time setup:
+# - Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# - Settings > Pages > Custom domain: goatlyjs.org, then "Enforce HTTPS" once GitHub has issued the
+#   certificate. A workflow that deploys with actions/deploy-pages needs no CNAME file.
+# - DNS of goatlyjs.org: A records 185.199.108.153, 185.199.109.153, 185.199.110.153 and
+#   185.199.111.153; AAAA records 2606:50c0:8000::153, 2606:50c0:8001::153, 2606:50c0:8002::153
+#   and 2606:50c0:8003::153; and a CNAME record from www to goatly-org.github.io.
+# - The organization's Settings > Pages: verify goatlyjs.org, so that no other repository can use it.
 #
 # It runs on every push to develop that changes the site or the packages it is built with, and by
 # hand from the Actions tab.
@@ -47,7 +55,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm --filter www build --prefix-paths
+      - run: pnpm --filter www build
       - uses: actions/upload-pages-artifact@v5
         with:
           path: www/public

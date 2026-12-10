@@ -112,7 +112,6 @@ function useGoatReactions() {
 
 export default function Layout({ children, pathname }: { children: ReactNode; pathname: string }) {
   // the homepage has the big goat, which climbs into the header while scrolling
-  // location.pathname keeps the path prefix (/goatly/ on GitHub Pages)
   const isHome = pathname === withPrefix("/")
   useClimbProgress(isHome)
   useGoatReactions()
