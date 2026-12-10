@@ -4,6 +4,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { execFileSync, spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { execFile } from "./exec"
 import { validateRendererConfig } from "../src/node/renderer"
 import { bunPathFilter, esmOnly } from "../src/node/compat/module-hooks"
 import { removeSite } from "./e2e-helpers"
@@ -378,9 +379,7 @@ setRendererNodeHooks({
 })
 await import(${JSON.stringify(pathToFileURL(path.join(dir, "main.mjs")).href)})
 `
-      const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-        encoding: "utf8",
-      })
+      const out = execFile(process.execPath, ["--input-type=module", "-e", script])
       expect(out.trim()).toBe("transformed transformed transformed")
     } finally {
       removeSite(dir)

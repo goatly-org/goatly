@@ -4,10 +4,11 @@ import { container, SectionHead } from "../components/section"
 const SWAPS = [
   { part: "Bundler", old: "webpack", now: "Vite 8 + Rolldown" },
   { part: "Transforms", old: "Babel", now: "oxc" },
-  { part: "React", old: "18", now: "18 or 19" },
   { part: "Config", old: "CommonJS", now: "TypeScript + ESM" },
   { part: "Runtime", old: "Node.js", now: "Node.js or Bun" },
   { part: "Cache", old: "LMDB", now: "Built-in SQLite" },
+  // docs/architecture-memory.md: the heap limit and the query workers follow the machine's memory
+  { part: "Resources", old: "Manual limits", now: "Adaptive" },
 ]
 
 // Gatsby 5 APIs that goatly implements with the same signatures
@@ -64,7 +65,7 @@ export function EngineSection() {
   return (
     <section className="overflow-x-clip py-24 md:py-40">
       <div className={container}>
-        <SectionHead title="New engine. Same APIs." />
+        <SectionHead index={3} eyebrow="Toolchain" title="New engine. Same APIs." />
         <ul data-reveal="" className="flip-grid grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-5">
           {SWAPS.map((swap, i) => (
             <li key={swap.part} className="flip" style={{ "--i": i } as CSSProperties}>
@@ -83,13 +84,21 @@ export function EngineSection() {
           ))}
         </ul>
       </div>
-      <div
-        data-reveal=""
-        className="rise mt-20 flex flex-col gap-4 md:mt-28"
-        aria-label="Still works"
-      >
-        <Marquee items={APIS[0]!} />
-        <Marquee items={APIS[1]!} reverse />
+      <div data-reveal="" className="rise mt-20 md:mt-28">
+        <div className={container}>
+          <p id="still-works" className="eyebrow">
+            <span className="eyebrow-index">
+              <svg viewBox="0 0 16 16" className="eyebrow-check" aria-hidden="true">
+                <path d="M3 8.5 L6.5 12 L13 4.5" />
+              </svg>
+            </span>
+            Still works
+          </p>
+        </div>
+        <div role="group" aria-labelledby="still-works" className="flex flex-col gap-4">
+          <Marquee items={APIS[0]!} />
+          <Marquee items={APIS[1]!} reverse />
+        </div>
       </div>
     </section>
   )

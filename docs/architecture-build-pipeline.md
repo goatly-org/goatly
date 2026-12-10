@@ -48,6 +48,10 @@ flowchart TD
   that exports `query` where `useStaticQuery` was meant). Templates that no page uses (e.g. for a
   content type without entries in the CMS) are listed only with `--verbose`.
 - The same `Root`/`AppRoot` React tree is used for SSR (build and develop) and hydration.
+- In develop, each data update has a version number, one more each time. The document inlines the
+  page data with its version, and the page asks the dev server for the current version once it
+  listens for updates: a page whose data changed while it was still loading loads it again, too
+  (Vite's client drops the events that arrive before anything listens).
 
 ## Queries, bundles and HTML in one step
 
