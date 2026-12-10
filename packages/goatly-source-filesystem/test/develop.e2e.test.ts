@@ -1,23 +1,21 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { pipeStdio, removeSite, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+import {
+  copyFixture,
+  pipeStdio,
+  removeSite,
+  RUNTIMES,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * goatly develop keeps the nodes of @goatly/source-filesystem up to date: files and directories
  * added, changed and deleted while it runs (watched with chokidar), and not those it ignores. With
  * Node and with Bun (where it is installed).
  */
-
-const fixture = path.resolve(import.meta.dirname, "fixtures/site")
-const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const hasBun = spawnSync("bun", ["--version"]).status === 0
-const RUNTIMES = [
-  { name: "Node", command: process.execPath, args: [bin], port: 9531, enabled: true },
-  { name: "Bun", command: "bun", args: ["--bun", bin], port: 9532, enabled: hasBun },
-]
 
 let site: string
 let child: ChildProcess | undefined
@@ -62,16 +60,7 @@ const post = (title: string, body: string) => `---\ntitle: ${title}\n---\n\n${bo
 
 async function start(runtime: (typeof RUNTIMES)[number]) {
   PORT = runtime.port
-  site = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-source-filesystem-develop-"))
-  fs.cpSync(fixture, site, {
-    recursive: true,
-    filter: (src) => !/[\\/](node_modules|\.cache|public)$/.test(src),
-  })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(fixture, "node_modules")),
-    path.join(site, "node_modules"),
-    "dir",
-  )
+  site = copyFixture("develop")
   child = spawn(runtime.command, [...runtime.args, "develop", "-p", String(PORT)], {
     cwd: site,
     stdio: pipeStdio,

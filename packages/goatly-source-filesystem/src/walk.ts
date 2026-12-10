@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import type { IsIgnored } from "./ignore"
 
 export interface Entry {
   path: string
@@ -12,7 +13,7 @@ export interface Entry {
  * holds. Symbolic links are followed (broken ones skipped); a link to a directory that contains
  * it is not followed again.
  */
-export function walk(root: string, isIgnored: (p: string, stats?: fs.Stats) => boolean): Entry[] {
+export function walk(root: string, isIgnored: IsIgnored): Entry[] {
   const entries: Entry[] = []
   let stats: fs.Stats
   try {
@@ -43,7 +44,7 @@ function scan(
   dir: string,
   realDir: string,
   ancestors: Set<string>,
-  isIgnored: (p: string, stats?: fs.Stats) => boolean,
+  isIgnored: IsIgnored,
   entries: Entry[],
 ) {
   let dirents: fs.Dirent[]

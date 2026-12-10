@@ -12,13 +12,12 @@ import {
   type FileNodeOptions,
 } from "./create-file-node"
 import { CODES, ERROR_MAP, prefixId } from "./errors"
-import { createIgnoreMatcher, DEFAULT_IGNORES, type Matcher } from "./ignore"
+import { createIgnoreMatcher, DEFAULT_IGNORES, type IsIgnored, type Matcher } from "./ignore"
+import { semaphore } from "./limit"
 import { walk, type Entry } from "./walk"
 
 export interface PluginOptions extends FileNodeOptions {
-  name?: string
   path: string
-  fastHash?: boolean
   ignore?: Matcher[]
 }
 
@@ -44,7 +43,8 @@ interface Reporter {
 
 /** the cache entry with the MD5 digests of the last sourcing: path -> [mtimeMs, ino, size, md5] */
 const DIGESTS_KEY = `digests`
-type Digests = Array<[string, [number, number, number, string]]>
+type Digest = [mtimeMs: number, ino: number, size: number, md5: string]
+type Digests = Array<[path: string, digest: Digest]>
 
 /** files sourced between two yields to the event loop (sourcing is synchronous otherwise) */
 const CHUNK = 1000
@@ -87,69 +87,75 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
       ? watch(api, pluginOptions, isIgnored)
       : undefined
 
-  const previous = new Map<string, [number, number, number, string]>(
+  const previous = new Map<string, Digest>(
     pluginOptions.fastHash ? [] : (((await cache.get(DIGESTS_KEY)) as Digests | undefined) ?? []),
   )
   const digests: Digests = []
+  /** whether a small file was hashed (or deleted while sourcing) */
+  let hashed = false
   const large: Entry[] = []
   const create = (entry: Entry, contentDigest?: string) =>
     actions.createNode(
       buildFileNode(entry.path, entry.stats, contentDigest, createNodeId, pluginOptions),
     )
-  const remember = ({ path: file, stats }: Entry, md5: string) =>
-    digests.push([file, [stats.mtimeMs, stats.ino, stats.size, md5]])
+  const add = (entry: Entry, digest: Digest) => {
+    digests.push([entry.path, digest])
+    create(entry, digest[3])
+  }
+  const digest = ({ stats }: Entry, md5: string): Digest => [
+    stats.mtimeMs,
+    stats.ino,
+    stats.size,
+    md5,
+  ]
 
   const entries = walk(root, isIgnored)
   for (let i = 0; i < entries.length; i++) {
     if (i > 0 && i % CHUNK === 0) await new Promise((resolve) => setImmediate(resolve))
     const entry = entries[i]!
     const { stats } = entry
-    if (stats.isDirectory()) {
-      create(entry)
-      continue
+    if (stats.isDirectory()) create(entry)
+    else if (pluginOptions.fastHash) create(entry, statsKey(stats))
+    else {
+      const known = previous.get(entry.path)
+      if (known && known[0] === stats.mtimeMs && known[1] === stats.ino && known[2] === stats.size)
+        add(entry, known)
+      else if (isSmallFile(stats)) {
+        hashed = true
+        let md5: string
+        try {
+          md5 = md5SmallFileSync(entry.path)
+        } catch (e) {
+          if (!deleted(e)) throw e
+          continue
+        }
+        add(entry, digest(entry, md5))
+      } else large.push(entry)
     }
-    if (pluginOptions.fastHash) {
-      create(entry, statsKey(stats))
-      continue
-    }
-    const known = previous.get(entry.path)
-    let md5: string
-    if (known && known[0] === stats.mtimeMs && known[1] === stats.ino && known[2] === stats.size)
-      md5 = known[3]
-    else if (isSmallFile(stats)) {
-      try {
-        md5 = md5SmallFileSync(entry.path)
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === `ENOENT`) continue // deleted while sourcing
-        throw e
-      }
-    } else {
-      large.push(entry)
-      continue
-    }
-    remember(entry, md5)
-    create(entry, md5)
   }
-  let next = 0
+  const limit = semaphore(CONCURRENT_LARGE)
   await Promise.all(
-    Array.from({ length: Math.min(CONCURRENT_LARGE, large.length) }, async () => {
-      while (next < large.length) {
-        const entry = large[next++]!
+    large.map((entry) =>
+      limit(async () => {
         let md5: string
         try {
           md5 = await md5File(entry.path, entry.stats.size)
         } catch (e) {
-          if ((e as NodeJS.ErrnoException).code === `ENOENT`) continue
-          throw e
+          if (!deleted(e)) throw e
+          return
         }
-        remember(entry, md5)
-        create(entry, md5)
-      }
-    }),
+        add(entry, digest(entry, md5))
+      }),
+    ),
   )
-  if (!pluginOptions.fastHash) await cache.set(DIGESTS_KEY, digests)
+  // (written only when they changed: a file hashed, deleted or added)
+  const changed = hashed || large.length > 0 || digests.length !== previous.size
+  if (!pluginOptions.fastHash && changed) await cache.set(DIGESTS_KEY, digests)
   await watching
 }
+
+/** an error of a file deleted while it was sourced */
+const deleted = (e: unknown) => (e as NodeJS.ErrnoException).code === `ENOENT`
 
 /** chokidar 3's forward slashes, with a leading `//` kept (a network path) */
 function toUnix(p: string): string {
@@ -174,7 +180,7 @@ function chokidarPath(p: string): string {
 async function watch(
   { actions, getNode, createNodeId, cache, reporter, emitter }: SourceNodesArgs,
   pluginOptions: PluginOptions,
-  isIgnored: (p: string, stats?: fs.Stats) => boolean,
+  isIgnored: IsIgnored,
 ): Promise<void> {
   const { watch: chokidarWatch } = await import(`chokidar`)
   let bootstrapped = false
@@ -201,7 +207,7 @@ async function watch(
     log(`deleted ${pathType} at ${file}`)
   }
   const watcher = chokidarWatch(pluginOptions.path, {
-    ignored: (p: string, stats?: fs.Stats) => isIgnored(p, stats),
+    ignored: isIgnored,
     ignoreInitial: true,
   })
   watcher

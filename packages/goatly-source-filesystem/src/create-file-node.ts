@@ -50,7 +50,7 @@ export const isSmallFile = (stats: fs.Stats) => stats.isFile() && stats.size <= 
 export const statsKey = (stats: fs.Stats) => stats.mtimeMs.toString() + stats.ino.toString()
 
 /** a Directory node's content digest */
-export const directoryDigest = (stats: fs.Stats, absolutePath: string) =>
+const directoryDigest = (stats: fs.Stats, absolutePath: string) =>
   createContentDigest({ stats, absolutePath })
 
 /**
@@ -71,6 +71,10 @@ export function buildFileNode(
     absolutePath: slashed,
     relativeDirectory: slash(path.relative(pluginOptions.path || process.cwd(), parsedSlashed.dir)),
   }
+  const mtime = stats.mtime.toJSON()
+  const atime = stats.atime.toJSON()
+  const ctime = stats.ctime.toJSON()
+  const birthtime = stats.birthtime.toJSON()
   const internal = stats.isDirectory()
     ? {
         contentDigest: directoryDigest(stats, slashed),
@@ -94,10 +98,10 @@ export function buildFileNode(
     ),
     extension: slashedFile.ext.slice(1).toLowerCase(),
     prettySize: prettyBytes(stats.size),
-    modifiedTime: stats.mtime.toJSON(),
-    accessTime: stats.atime.toJSON(),
-    changeTime: stats.ctime.toJSON(),
-    birthTime: stats.birthtime.toJSON(),
+    modifiedTime: mtime,
+    accessTime: atime,
+    changeTime: ctime,
+    birthTime: birthtime,
     ...slashedFile,
     dev: stats.dev,
     mode: stats.mode,
@@ -112,10 +116,10 @@ export function buildFileNode(
     mtimeMs: stats.mtimeMs,
     ctimeMs: stats.ctimeMs,
     birthtimeMs: stats.birthtimeMs,
-    atime: stats.atime.toJSON(),
-    mtime: stats.mtime.toJSON(),
-    ctime: stats.ctime.toJSON(),
-    birthtime: stats.birthtime.toJSON(),
+    atime,
+    mtime,
+    ctime,
+    birthtime,
   }
 }
 

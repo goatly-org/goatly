@@ -1,11 +1,9 @@
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import fs from "node:fs"
-import { createRequire } from "node:module"
-import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createNodeId } from "gatsby/utils"
-import { removeSite } from "../../goatly/test/e2e-helpers"
+import { copyFixture, originalDir, removeSite, RUNTIMES } from "./e2e-helpers"
 import { startServer } from "./remote-server"
 
 /**
@@ -15,40 +13,11 @@ import { startServer } from "./remote-server"
  * the test can change its files.
  */
 
-const fixture = path.resolve(import.meta.dirname, "fixtures/site")
-// gatsby-source-filesystem 5.16 itself, installed for examples/blog
-const originalDir = (() => {
-  try {
-    const blog = path.resolve(import.meta.dirname, "../../../examples/blog/package.json")
-    return path.dirname(createRequire(blog).resolve("gatsby-source-filesystem/package.json"))
-  } catch {
-    return undefined
-  }
-})()
-const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const hasBun = spawnSync("bun", ["--version"]).status === 0
-const RUNTIMES = [
-  { name: "Node", command: process.execPath, args: [bin], enabled: true },
-  { name: "Bun", command: "bun", args: ["--bun", bin], enabled: hasBun },
-]
-
 let site: string
 let runtime = RUNTIMES[0]!
 
+/** a build (that leaves this process free to answer requests: the test server's) */
 function build(env: Record<string, string> = {}) {
-  const result = spawnSync(runtime.command, [...runtime.args, "build"], {
-    cwd: site,
-    encoding: "utf8",
-    stdio: "pipe",
-    env: { ...process.env, ...env },
-  })
-  const output = `${result.stdout}${result.stderr}`
-  if (result.status !== 0) throw new Error(`The build failed:\n${output}`)
-  return output
-}
-
-/** a build that leaves this process free to answer requests (the test server's) */
-function buildAsync(env: Record<string, string> = {}) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(runtime.command, [...runtime.args, "build"], {
       cwd: site,
@@ -68,30 +37,21 @@ const index = () =>
     .result.data as Record<string, any>
 const files = () =>
   index().allFile.nodes.map((f: any) => `${f.sourceInstanceName}:${f.relativePath}`) as string[]
-
-function copyFixture() {
-  site = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-source-filesystem-site-"))
-  fs.cpSync(fixture, site, {
-    recursive: true,
-    filter: (src) => !/[\\/](node_modules|\.cache|public)$/.test(src),
-  })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(fixture, "node_modules")),
-    path.join(site, "node_modules"),
-    "dir",
-  )
-}
+const directories = () =>
+  index().allDirectory.nodes.map(
+    (d: any) => `${d.sourceInstanceName}:${d.relativePath}`,
+  ) as string[]
 
 for (const r of RUNTIMES)
   describe.runIf(r.enabled)(`e2e: build with ${r.name}`, () => {
     beforeAll(() => {
       runtime = r
-      copyFixture()
+      site = copyFixture("site")
     })
     afterAll(() => removeSite(site))
 
-    it("sources the files and directories that are not ignored", () => {
-      build()
+    it("sources the files and directories that are not ignored", async () => {
+      await build()
       expect(files()).toEqual([
         "assets:logo.svg",
         "assets:nested/data.txt",
@@ -99,9 +59,7 @@ for (const r of RUNTIMES)
         "content:blog/second-post.md",
         "content:hello.md",
       ])
-      expect(
-        index().allDirectory.nodes.map((d: any) => `${d.sourceInstanceName}:${d.relativePath}`),
-      ).toEqual(["assets:", "assets:nested", "content:", "content:blog"])
+      expect(directories()).toEqual(["assets:", "assets:nested", "content:", "content:blog"])
       const [logo, data, , , hello] = index().allFile.nodes
       expect(logo).toMatchObject({ extension: "svg", relativeDirectory: "", prettySize: "100 B" })
       expect(logo.internal.mediaType).toBe("image/svg+xml")
@@ -150,7 +108,7 @@ for (const r of RUNTIMES)
       ).toContain("<p>The second post.</p>")
     })
 
-    it("sources changed, added and deleted files in the next build", () => {
+    it("sources changed, added and deleted files in the next build", async () => {
       const before = index().allFile.nodes.find((f: any) => f.relativePath === "hello.md")
       fs.writeFileSync(path.join(site, "content/hello.md"), "---\ntitle: Hello\n---\n\nChanged.\n")
       fs.rmSync(path.join(site, "content/blog/second-post.md"))
@@ -159,7 +117,7 @@ for (const r of RUNTIMES)
         path.join(site, "content/new/post.md"),
         "---\ntitle: New\n---\n\nNew post.\n",
       )
-      build()
+      await build()
       expect(files()).toEqual([
         "assets:logo.svg",
         "assets:nested/data.txt",
@@ -174,15 +132,13 @@ for (const r of RUNTIMES)
         ["/hello/", "<p>Changed.</p>"],
         ["/new/post/", "<p>New post.</p>"],
       ])
-      expect(
-        index().allDirectory.nodes.map((d: any) => `${d.sourceInstanceName}:${d.relativePath}`),
-      ).toContain("content:new")
+      expect(directories()).toContain("content:new")
       expect(fs.existsSync(path.join(site, "public/blog/second-post/index.html"))).toBe(false)
     })
 
-    it("shares the File type with gatsby-source-filesystem's own helpers", () => {
+    it("shares the File type with gatsby-source-filesystem's own helpers", async () => {
       // (createFileNodeFromBuffer creates its node as gatsby-source-filesystem's, see gatsby-node.mjs)
-      build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
+      await build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
       const fromBuffer = index().allFile.nodes.find((f: any) => f.name === "from-buffer")
       expect(fromBuffer).toMatchObject({ sourceInstanceName: "__PROGRAMMATIC__", extension: "txt" })
       expect(fromBuffer.internal.owner).toBe("gatsby-source-filesystem")
@@ -190,7 +146,7 @@ for (const r of RUNTIMES)
       expect(fs.readFileSync(path.join(site, "public", fromBuffer.publicURL), "utf8")).toBe(
         "From a buffer.\n",
       )
-      build()
+      await build()
       expect(index().allFile.nodes.find((f: any) => f.name === "from-buffer")).toBeUndefined()
     })
 
@@ -199,7 +155,7 @@ for (const r of RUNTIMES)
       try {
         const env = { REMOTE_URL: `${server.url}/files/photo.jpg` }
         const find = (name: string) => index().allFile.nodes.find((f: any) => f.name === name)
-        await buildAsync(env)
+        await build(env)
         const photo = find("photo")
         expect(photo.internal).toMatchObject({
           owner: "gatsby-source-filesystem",
@@ -210,25 +166,25 @@ for (const r of RUNTIMES)
           "Ours, from a buffer.\n",
         )
         // the next build asks whether the file changed
-        await buildAsync(env)
+        await build(env)
         expect(server.log.map((r) => [r.headers["if-none-match"], r.status])).toEqual([
           [undefined, 200],
           [`"photo-v1"`, 304],
         ])
         expect(find("photo").internal.contentDigest).toBe(photo.internal.contentDigest)
         expect(find("our-buffer")).toBeDefined()
-        await buildAsync()
+        await build()
         expect(find("photo")).toBeUndefined()
       } finally {
         await server.close()
       }
     })
 
-    it("keeps the digests of unchanged files", () => {
+    it("keeps the digests of unchanged files", async () => {
       const before = Object.fromEntries(
         index().allFile.nodes.map((f: any) => [f.relativePath, f.internal.contentDigest]),
       )
-      build()
+      await build()
       const after = Object.fromEntries(
         index().allFile.nodes.map((f: any) => [f.relativePath, f.internal.contentDigest]),
       )

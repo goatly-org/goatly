@@ -2,8 +2,10 @@ import type fs from "node:fs"
 import path from "node:path"
 import picomatch from "picomatch"
 
+export type IsIgnored = (path: string, stats?: fs.Stats) => boolean
+
 /** an entry of the `ignore` option: a glob or path, a regular expression or a function */
-export type Matcher = string | RegExp | ((path: string, stats?: fs.Stats) => boolean)
+export type Matcher = string | RegExp | IsIgnored
 
 /** what gatsby-source-filesystem 5.16 never sources, before the `ignore` option */
 export const DEFAULT_IGNORES: Matcher[] = [
@@ -26,8 +28,8 @@ const unix = (p: string) => p.replace(/\\/g, "/")
  * globs match whole paths, with dotfiles; a relative glob is not resolved (chokidar has no `cwd`
  * here), so it matches no absolute path; a plain path also ignores everything below it; `!` negates.
  */
-export function createIgnoreMatcher(ignored: Matcher[]): (p: string, stats?: fs.Stats) => boolean {
-  const positive: Array<(p: string, stats?: fs.Stats) => boolean> = []
+export function createIgnoreMatcher(ignored: Matcher[]): IsIgnored {
+  const positive: IsIgnored[] = []
   const negative: Array<(p: string) => boolean> = []
   const add = (pattern: string, target: Array<(p: string) => boolean>) => {
     const glob = picomatch(pattern, { dot: true })

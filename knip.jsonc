@@ -57,9 +57,14 @@
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
     "packages/goatly-source-filesystem": {
-      // test/parity.test.ts and test/remote.test.ts run them in child processes (and the first
-      // requires its own with createRequire)
-      "entry": ["test/run-original*.cjs"],
+      "tsdown": false,
+      "entry": [
+        // the package's exports (gatsby-node.js loads dist/gatsby-node.js)
+        "src/{index,create-file-node,gatsby-node}.ts",
+        // the tests run it in child processes (and test/e2e-helpers.ts requires it)
+        "test/run-original.cjs",
+      ],
+      "project": ["src/**", "test/**"],
     },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {

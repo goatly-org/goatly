@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import { createRequire } from "node:module"
@@ -10,22 +9,21 @@ import { sourceNodes } from "../src/gatsby-node"
 import { createFilePath } from "../src/index"
 import { mediaType } from "../src/media-type"
 import { prettyBytes } from "../src/pretty-bytes"
+import {
+  memoryCache,
+  originalDir,
+  removeSite,
+  runOriginal,
+  sourceArgs,
+  sourceOptions,
+} from "./e2e-helpers"
 
 /**
  * The same nodes and helpers as gatsby-source-filesystem 5.16 itself (installed for examples/blog),
  * and the same files sourced as its chokidar 3 watcher reports, `ignore` option included.
  */
-const blog = path.resolve(import.meta.dirname, "../../../examples/blog/package.json")
-const requireFromBlog = createRequire(blog)
-const packageDir = (() => {
-  try {
-    return path.dirname(requireFromBlog.resolve("gatsby-source-filesystem/package.json"))
-  } catch {
-    return undefined
-  }
-})()
-const requireFromOriginal = packageDir
-  ? createRequire(path.join(packageDir, "package.json"))
+const requireFromOriginal = originalDir
+  ? createRequire(path.join(originalDir, "package.json"))
   : undefined
 const original = requireFromOriginal && {
   createFileNode: requireFromOriginal("./create-file-node").createFileNode,
@@ -33,16 +31,8 @@ const original = requireFromOriginal && {
   mime: requireFromOriginal("mime"),
   prettyBytes: requireFromOriginal("pretty-bytes"),
 }
-const { ignoreFor } = createRequire(import.meta.url)("./run-original.cjs")
 
 const createNodeId = (input: string) => `id:${input}`
-const memoryCache = () => {
-  const values = new Map<string, unknown>()
-  return {
-    get: async (key: string) => values.get(key),
-    set: async (key: string, value: unknown) => values.set(key, value),
-  }
-}
 /** the fields that reading a file can change (its access time) */
 const withoutAccessTimes = (node: Record<string, any>) => {
   const { atime: _a, atimeMs: _b, accessTime: _c, ...rest } = node
@@ -91,7 +81,7 @@ beforeAll(() => {
   }
 })
 
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }))
+afterAll(() => removeSite(tmp))
 
 describe.skipIf(!original)("gatsby-source-filesystem's nodes", () => {
   const files = () =>
@@ -194,43 +184,14 @@ describe.skipIf(!original)("gatsby-source-filesystem's nodes", () => {
 })
 
 describe.skipIf(!original)("sourceNodes", () => {
-  /** the nodes that sourceNodes creates, by path */
+  /** the nodes that sourceNodes creates */
   async function ours(fastHash: boolean, dir = root) {
     const nodes: any[] = []
-    await sourceNodes(
-      {
-        actions: { createNode: (node) => nodes.push(node), deleteNode() {} },
-        getNode: () => undefined,
-        createNodeId,
-        cache: memoryCache(),
-        reporter: {
-          info() {},
-          error: (e: unknown) => {
-            throw e
-          },
-          panic: (message: string) => {
-            throw new Error(message)
-          },
-        },
-      },
-      { name: "test", path: dir, fastHash, ignore: ignoreFor(dir) },
-    )
+    await sourceNodes(sourceArgs(nodes), sourceOptions(dir, fastHash))
     return nodes
   }
-  function theirs(fastHash: boolean, dir = root): any[] {
-    const result = spawnSync(
-      process.execPath,
-      [
-        path.join(import.meta.dirname, "run-original.cjs"),
-        packageDir!,
-        dir,
-        fastHash ? "fastHash" : "",
-      ],
-      { encoding: "utf8", maxBuffer: 1 << 26 },
-    )
-    if (result.status !== 0) throw new Error(`run-original.cjs failed:\n${result.stderr}`)
-    return JSON.parse(result.stdout)
-  }
+  const theirs = (fastHash: boolean, dir = root): Promise<any[]> =>
+    runOriginal("sourceNodes", [dir, fastHash ? "fastHash" : ""])
   // (a Directory's digest is that of its stats, access time included, which listing it changes)
   const comparable = (nodes: any[]) =>
     nodes
@@ -244,7 +205,7 @@ describe.skipIf(!original)("sourceNodes", () => {
 
   for (const fastHash of [false, true])
     it(`sources the same files and directories as chokidar 3 reports${fastHash ? ", with fastHash" : ""}`, async () => {
-      const expected = comparable(theirs(fastHash))
+      const expected = comparable(await theirs(fastHash))
       const actual = comparable(await ours(fastHash))
       expect(actual.map((n) => n.relativePath)).toEqual(expected.map((n) => n.relativePath))
       expect(actual).toEqual(expected)
@@ -264,7 +225,7 @@ describe.skipIf(!original)("sourceNodes", () => {
   it("gives the directory the path that chokidar 3 reports for a path that is not normalized", async () => {
     // (with a trailing separator, which chokidar keeps)
     const dir = `${root}${path.sep}nested${path.sep}..${path.sep}`
-    const expected = comparable(theirs(true, dir))
+    const expected = comparable(await theirs(true, dir))
     const actual = comparable(await ours(true, dir))
     const isRoot = (node: any) => node.relativePath === ""
     expect(actual.find(isRoot)?.absolutePath).toBe(expected.find(isRoot)?.absolutePath)

@@ -68,9 +68,13 @@ describe("sourceNodes", () => {
 
   it("hashes only the files whose size, modification time or inode changed", async () => {
     const values = new Map<string, unknown>()
+    let writes = 0
     const cache = {
       get: async (key: string) => values.get(key),
-      set: async (key: string, value: unknown) => values.set(key, value),
+      set: async (key: string, value: unknown) => {
+        writes++
+        values.set(key, value)
+      },
     }
     const same = path.join(root, "same.txt")
     const grown = path.join(root, "grown.txt")
@@ -89,6 +93,10 @@ describe("sourceNodes", () => {
     const second = await digests(cache)
     expect(second["same.txt"]).toBe(first["same.txt"])
     expect(second["grown.txt"]).not.toBe(first["grown.txt"])
+    // nothing changed: the digests are not written again
+    const written = writes
+    expect(await digests(cache)).toEqual(second)
+    expect(writes).toBe(written)
     // without the cache, every file is hashed
     const fresh = await digests({ get: async () => undefined, set: async () => undefined })
     expect(fresh["same.txt"]).not.toBe(first["same.txt"])
