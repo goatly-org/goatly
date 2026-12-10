@@ -185,13 +185,17 @@ Still read the release pull request before merging it: its diff is the changelog
 
 ### Setting up a new package
 
-A new `@goatly/*` package joins the fixed group when it stops being `private`: its first release
-gets the version of the others. npm only adds a trusted publisher to a package that is already on
-npm, so a new package's first version comes from a maintainer's machine, shortly before its first
-release (before merging the pull request that makes it public: until then, the Publish workflow
-fails and asks for it). With npm 11.15.0 or
-later, logged in (`npm login`) to an npm account with two-factor authentication that can publish in
-the npm organization goatly:
+A new `@goatly/*` package starts as `"private": true` at version `0.0.0`. It joins the fixed group
+when it stops being `private`: the pull request that does that keeps its version at `0.0.0` and adds
+a changeset that names it. The Publish workflow skips a package at `0.0.0` (it has had no release),
+so merging that pull request stages nothing; the next release pull request gives the package the
+version of the others, and merging it releases the package with them.
+
+npm only adds a trusted publisher to a package that is already on npm, so a new package's first
+version comes from a maintainer's machine, shortly before its first release (before merging the
+release pull request that releases it: until then, the Publish workflow fails and asks for it). With
+npm 11.15.0 or later, logged in (`npm login`) to an npm account with two-factor authentication that
+can publish in the npm organization goatly:
 
 ```bash
 node scripts/npm-publish.mjs bootstrap --dry-run  # what it would do
@@ -200,8 +204,8 @@ node scripts/npm-publish.mjs bootstrap
 
 For each package that is not on npm yet, it publishes `0.0.0-bootstrap` (dist-tag `bootstrap`) and
 makes the package trust `publish.yml` for `npm stage publish` only (`npm trust github`, which asks for 2FA: npm offers to skip it
-for 5 minutes). Then release it **within 2 days**, with a changeset that names it (npm expires a trusted
-publisher that hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
+for 5 minutes). Then merge the release pull request **within 2 days** (npm expires a trusted publisher that
+hasn't published by then), and on npmjs.com set its Publishing access to "Require two-factor
 authentication and disallow tokens".
 
 ## Commit messages and pull request titles

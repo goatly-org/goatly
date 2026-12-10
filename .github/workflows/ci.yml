@@ -313,6 +313,12 @@ jobs:
           packages/goatly-redact/test/redact-class-components.e2e.test.ts
           packages/goatly-redact/test/redact-document-metadata.e2e.test.ts
           -t Bun $CHANGED
+      - name: Build the Preact fixture with Bun
+        working-directory: packages/goatly-preact/test/fixtures/preact
+        run: bun --bun ../../../../goatly/bin/goatly.js build
+      # the Bun case of the Preact renderer's module hooks (Bun's loader)
+      - name: Preact tests with Bun
+        run: pnpm vitest run packages/goatly-preact/test/specifiers.test.ts -t Bun $CHANGED
       # the Bun cases of the devtools: the panel in develop, the CLI and serve (on a site directory)
       - name: DevTools tests with Bun
         run: >-
