@@ -17,6 +17,7 @@ import {
 import type { FlattenedPlugin, Node, Page } from "../types"
 import { runOnCreateNode, runOnCreatePage } from "../api-runner"
 import { createJobV2 } from "./jobs"
+import { savePluginStatus } from "../plugin-status"
 import { deleteSitePageNode, resetSitePageNodes, sitePageNodeActions } from "../site-page-nodes"
 
 type ActionPlugin = { name: string; id?: string; version?: string; [key: string]: unknown }
@@ -621,7 +622,12 @@ export const publicActions = {
   createJob: jobV1Action("createJob"),
   setJob: jobV1Action("setJob"),
   endJob: jobV1Action("endJob"),
-  setPluginStatus: simple("SET_PLUGIN_STATUS"),
+  setPluginStatus: (payload: Record<string, unknown>, plugin?: ActionPlugin | null) => {
+    const action = simple("SET_PLUGIN_STATUS")(payload, plugin)
+    // (kept for the next run, see plugin-status.ts)
+    savePluginStatus()
+    return action
+  },
   setWebpackConfig: simple("SET_WEBPACK_CONFIG"),
   replaceWebpackConfig: simple("REPLACE_WEBPACK_CONFIG"),
   setBabelOptions: babelAction("SET_BABEL_OPTIONS"),
