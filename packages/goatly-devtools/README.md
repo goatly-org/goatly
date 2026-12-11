@@ -39,7 +39,7 @@ out the integrations and terminals panels. Start develop: the dock is on the Dev
 page, and the panel also opens at `/__goatly-datastore/`.
 
 Requirements: goatly of this repository, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or
-Bun 1.4, and `@vitejs/devtools` 0.8.x.
+Bun 1.4, and `@vitejs/devtools` 0.9.x.
 
 ## What it shows
 
@@ -66,7 +66,7 @@ Bun 1.4, and `@vitejs/devtools` 0.8.x.
 - **One-time code:** DevTools asks a browser for a code that develop prints with a link. Leave it
   on (node data can hold secrets); `clientAuth: false` in `DevTools()` turns it off.
 - **localhost only:** DevTools' WebSocket listens on a port from 9777 to 9877.
-- **Pre-1.0 DevTools:** the peer is `@vitejs/devtools` `~0.8.3`; update both together.
+- **Pre-1.0 DevTools:** the peer is `@vitejs/devtools` `~0.9.1`; update both together.
 
 ## Saved stores: the CLI
 
