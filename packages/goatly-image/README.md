@@ -263,9 +263,24 @@ React, which a site has anyway):
 
 ## Performance
 
-Compared with gatsby-plugin-image and gatsby-plugin-sharp on the same goatly site (100 generated
-camera-sized photos and 4 small ones, a gallery's queries, a 4-core Linux VM with Ubuntu 24.04's
-libvips), in [BENCHMARKS.md](BENCHMARKS.md):
+Compared with gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp, in
+[BENCHMARKS.md](BENCHMARKS.md). With the prebuilt addon (sharp's libvips 8.18.8), making the images
+of 20 camera-sized photos for a gallery's queries on 4 CPUs, against gatsby-plugin-sharp's job
+function on sharp 0.35.6
+([The prebuilt addon](BENCHMARKS.md#the-prebuilt-addon)):
+
+|                                 | gatsby-plugin-sharp |      @goatly/image |
+| ------------------------------- | ------------------: | -----------------: |
+| JPEG, WebP and AVIF             |              41.6 s | **36.3 s** (1.15×) |
+| … CPU time, peak memory         |       152 s, 726 MB |  **141 s, 617 MB** |
+| JPEG and WebP                   |              5.85 s |         **5.73 s** |
+| … CPU time, peak memory         |      20.5 s, 450 MB | **18.4 s, 367 MB** |
+| a job per output, as in develop |              7.45 s |         **7.07 s** |
+
+JPEGs and WebPs have the same quality as sharp's at about the same size; AVIFs are 4% smaller, at
+a 0.07 dB lower PSNR. Earlier, on the same goatly site (100 generated camera-sized photos and 4
+small ones), with the addon built against Ubuntu 24.04's libvips and before the changes that made
+the prebuilt addon faster:
 
 - **Builds**: 1.3× faster with AVIF: Ubuntu 24.04's AVIF encoder (libheif 1.17, aom 3.8) takes
   28–32% less CPU time than sharp's (libheif 1.23, aom 3.15) at the same settings. Its files are 11%
@@ -284,9 +299,7 @@ libvips), in [BENCHMARKS.md](BENCHMARKS.md):
   with the same thresholds, the addon uses 13–16% less there, and 36% more in image processing
   alone.
 
-These numbers are for an addon built from source against Ubuntu 24.04's libvips. They depend on
-the libraries that libvips uses: the prebuilt addons use sharp's libvips, with the libraries sharp
-uses (newer ones, e.g. sharp's AVIF encoder above), and weren't measured.
+Builds and develop weren't measured again with the prebuilt addon.
 
 ## Differences to Gatsby's plugins
 

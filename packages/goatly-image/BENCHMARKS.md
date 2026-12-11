@@ -10,6 +10,7 @@ on goatly: the numbers compare the image plugins, not goatly with Gatsby (that i
 ## Contents
 
 - [Summary](#summary)
+- [The prebuilt addon](#the-prebuilt-addon)
 - [Setup](#setup)
 - [Image processing alone](#image-processing-alone)
 - [Builds](#builds)
@@ -23,6 +24,15 @@ on goatly: the numbers compare the image plugins, not goatly with Gatsby (that i
 - [Reproducing](#reproducing)
 
 ## Summary
+
+These are the addon built against Ubuntu 24.04's libvips, before the changes in
+[The prebuilt addon](#the-prebuilt-addon): with the prebuilt addon (sharp's libvips) as it is now,
+image processing alone is 1.15× faster than gatsby-plugin-sharp with AVIF and about as fast
+without, with less CPU time and memory; builds and develop weren't measured again.
+
+Both sides are complete: gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp on
+one site, `@goatly/image` on the other (image processing alone runs gatsby-plugin-sharp's job
+function, where the images are made).
 
 104 photos (100 generated camera-sized JPEGs and the example's own 4 small ones), a gallery
 site's queries (16 outputs per photo in JPEG, WebP and AVIF; 12 without AVIF), Node 22, median of
@@ -71,6 +81,67 @@ site's queries (16 outputs per photo in JPEG, WebP and AVIF; 12 without AVIF), N
 - **Bun** (with AVIF) gives about the same times. gatsby-plugin-sharp uses less memory on Bun than
   on Node in a cold build and in develop, so the addon's memory advantage there is about a quarter
   instead of about half.
+
+## The prebuilt addon
+
+Everything after this section was measured with the addon built against Ubuntu 24.04's libvips
+(8.15.1, with libheif 1.17 and aom 3.8), at earlier commits, before the changes below. The
+prebuilt addons link sharp's libvips (8.18.8, with sharp's libheif and aom), which changed the
+picture: with it, the addon at those commits kept 2.6 of 4 CPUs busy with AVIF and was 1.5×
+slower than gatsby-plugin-sharp. Three changes followed:
+
+- **AVIF on several threads.** From libvips 8.16, `heifsave` gives libvips' thread count to the
+  AV1 encoder. The addon had set it to 1 (one thread per pipeline, as its outputs run side by side
+  on its own threads), so each AVIF was encoded on one thread. libvips keeps its thread count now
+  (one per CPU), and each image is marked to run its pipelines on one libvips worker instead
+  (`VIPS_META_CONCURRENCY`). The images are decoded sequentially into memory in a pipeline with that
+  mark: with random access, libvips' loader would decode them on as many workers as it has
+  threads first, which only take turns for the decoder.
+- **Four threads per CPU.** The addon's threads mostly wait while libvips' threads decode, resize
+  and encode their output: with one per CPU, the CPUs were idle about 30% of the time.
+- **A job per `gatsbyImageData` call** instead of one per format: the source is decoded once for
+  all of the call's outputs, and a job's longest output doesn't leave CPUs idle.
+
+[Image processing alone](#image-processing-alone) on 20 generated photos (the jobs of the
+gallery's queries: 16 outputs per photo with AVIF, 12 without), Node 22, in one session with the
+runs interleaved, 3 rounds, median and range. gatsby-plugin-sharp's own job function
+(`IMAGE_PROCESSING`) runs its jobs on sharp 0.35.6 (the workspace overrides gatsby-plugin-sharp's
+`^0.32.6`), a job per format; "64 libuv threads" is the pool goatly's CLI sets on 4 CPUs (the
+benchmark leaves libuv's default of 4). The addon before is the one at commit `4ac7170`, with a job
+per format; after, with a job per call (and, in the last column, a job per format):
+
+| wall time                       | sharp              | sharp, 64 libuv threads | addon before       | **addon after**        | after, a job per format |
+| ------------------------------- | ------------------ | ----------------------- | ------------------ | ---------------------- | ----------------------- |
+| JPEG and WebP                   | 5.85 s (5.61–6.02) | 5.63 s (5.60–5.92)      | 7.13 s (6.94–7.89) | **5.73 s** (5.52–6.12) | 6.51 s (6.45–6.65)      |
+| JPEG and WebP, a job per output | 7.45 s (7.18–7.52) | 7.61 s (7.41–8.13)      | 7.06 s (6.98–7.23) | **7.07 s** (6.91–7.19) | 7.02 s (6.96–7.43)      |
+| JPEG, WebP and AVIF             | 41.6 s (40.8–43.7) | 42.5 s (41.7–43.4)      | 61.4 s (59.3–65.7) | **36.3 s** (35.5–37.0) | 38.8 s (35.6–40.6)      |
+
+| CPU time and peak RSS (medians) | sharp           | sharp, 64 libuv threads | addon before    | **addon after** |
+| ------------------------------- | --------------- | ----------------------- | --------------- | --------------- |
+| JPEG and WebP                   | 20.5 s, 450 MB  | 20.7 s, 587 MB          | 19.8 s, 354 MB  | 18.4 s, 367 MB  |
+| JPEG and WebP, a job per output | 21.0 s, 314 MB  | 21.2 s, 400 MB          | 24.3 s, 220 MB  | 24.2 s, 235 MB  |
+| JPEG, WebP and AVIF             | 152.3 s, 726 MB | 153.8 s, 1105 MB        | 155.2 s, 511 MB | 141.0 s, 617 MB |
+
+- With AVIF, the addon is now 1.15× faster than gatsby-plugin-sharp (1.17× with goatly's 64 libuv
+  threads), with 7% less CPU time and 15% less peak memory (44% less than with 64 libuv threads);
+  1.7× faster than before.
+- Without AVIF, it takes about as long as gatsby-plugin-sharp (2% less; 2% more than with 64 libuv
+  threads, within the spread), with 11% less CPU time and 18% less peak memory (37%).
+- With a job per output, as develop runs them, it is 5% faster than gatsby-plugin-sharp, and as
+  fast as before, though with 15% more CPU time (as before).
+- The job per call is worth 12% without AVIF and 6% with it.
+
+The JPEGs and WebPs are the same as before, byte for byte. The AVIFs differ (the encoder runs on
+several threads), but are the same from one run to the next; against the same reference as
+[Output size and quality](#output-size-and-quality):
+
+| AVIF, 80 outputs | total size | mean PSNR | mean SSIM |
+| ---------------- | ---------: | --------: | --------: |
+| sharp 0.35.6     |    2.36 MB |  32.52 dB |    0.9068 |
+| addon before     |    2.38 MB |  32.54 dB |    0.9081 |
+| addon after      |    2.26 MB |  32.45 dB |    0.9057 |
+
+The [builds](#builds) and [develop](#develop) weren't measured again with the prebuilt addon.
 
 ## Setup
 
