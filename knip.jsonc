@@ -76,7 +76,7 @@
       "gatsby": {
         "config": [
           "gatsby-{config,node}.{js,mjs,cjs,jsx,ts,tsx}",
-          "plugins/**/gatsby-node.{js,mjs,jsx,ts,tsx}",
+          "plugins/**/gatsby-node.{js,mjs,cjs,jsx,ts,tsx}",
         ],
         "entry": [
           "gatsby-{browser,ssr}.{js,mjs,cjs,jsx,ts,tsx}",
