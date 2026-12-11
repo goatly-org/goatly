@@ -11,6 +11,10 @@ results. The components and helpers are gatsby-plugin-image's: `GatsbyImage`, `S
 `getImage`, `getSrc`, `getSrcSet`, `getImageData`, `withArtDirection`, `generateImageData`,
 `getLowResolutionImageURL`, `Placeholder` and `MainImage`.
 
+It installs 4 packages (about 24 MB) with no known vulnerabilities, where Gatsby's three plugins install
+205 packages (about 82 MB) and sharp 0.32, with 9 vulnerabilities reported by `npm audit`
+([Install size and dependencies](#install-size-and-dependencies)).
+
 ```ts
 // gatsby-config.ts
 export default {
@@ -233,6 +237,29 @@ with (`GOATLY_IMAGE_THREADS=2 goatly build`), not in JavaScript.
 - **The components**: a port of gatsby-plugin-image's. The browser's `GatsbyImage` renders the
   image outside React after hydration, as gatsby-plugin-image does, but without loading
   `react-dom/server` in the browser (a small HTML serializer instead).
+
+## Install size and dependencies
+
+What npm installs, on Linux x64 (npm 10, December 2026; without the peer dependencies, goatly and
+React, which a site has anyway):
+
+|                        | gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp | the same, with sharp overridden to `^0.35.6` |    @goatly/image |
+| ---------------------- | --------------------------------------------------------------------: | -------------------------------------------: | ---------------: |
+| packages               |                                                                   205 |                                          166 |            **4** |
+| size of `node_modules` |                  59 MB, and 23 MB of libvips at install (about 82 MB) |                                        77 MB |  **about 24 MB** |
+| install script         |     sharp 0.32's: downloads libvips, or compiles against the system's |                                         none |         **none** |
+| `npm audit`            |                                                9 (6 high, 3 moderate) |                                   7 moderate |            **0** |
+| libvips                |                                                 8.14.5 (sharp 0.32.6) |                        8.18.8 (sharp 0.35.6) | 8.18.8 (sharp's) |
+
+- The three plugins ask for sharp `^0.32.6`, whose libvips, libheif and librsvg have security
+  advisories (fixed in sharp 0.35.0–0.35.5): those are the high ones. An override of sharp in the
+  site's `package.json` removes them, but not the moderate ones, which come from
+  gatsby-core-utils (its file-type) and so reach all three plugins.
+- `@goatly/image` depends on magic-string (and its one dependency) and, as an optional dependency
+  for the platform, sharp's prebuilt libvips (19 MB): the same libvips as sharp 0.35.6, without
+  sharp, Gatsby's utility packages or an install script. Its own package holds the prebuilt addons
+  of all six platforms, about 5 MB (measured with the Linux x64 addon alone, before its first
+  release: 20 MB in all).
 
 ## Performance
 
