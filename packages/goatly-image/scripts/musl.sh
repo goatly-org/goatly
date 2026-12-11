@@ -11,7 +11,10 @@
 #                                                      dependencies (no install scripts), builds the
 #                                                      addon, checks it (scripts/prebuilt.mjs smoke)
 #   sh packages/goatly-image/scripts/musl.sh test      CI: the same with every dependency and the
-#                                                      build, then the image tests ($CHANGED)
+#                                                      build, then the image tests ($CHANGED); with
+#                                                      BUILT=cached, the addon in native/ is one CI
+#                                                      built earlier from the same sources: it is
+#                                                      checked and tested, not built
 set -eu
 
 mode=${1:-}
@@ -24,10 +27,18 @@ case "$mode" in
     ;;
 esac
 
-# a C toolchain for the Rust build (cc, musl-dev), curl for rustup, git for `vitest --changed`
-apk add --no-cache build-base curl git
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-. "$HOME/.cargo/env"
+build=true
+if [ "$mode" = test ] && [ "${BUILT:-}" = cached ]; then build=false; fi
+
+# git for `vitest --changed`; to build, a C toolchain for the Rust build (cc, musl-dev) and curl
+# for rustup
+if [ "$build" = true ]; then
+  apk add --no-cache build-base curl git
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+  . "$HOME/.cargo/env"
+else
+  apk add --no-cache git
+fi
 
 # the pnpm of packageManager in package.json
 npm install --global "$(node -p 'require("./package.json").packageManager')"
@@ -40,7 +51,9 @@ else
   pnpm install --frozen-lockfile
   pnpm build
 fi
-node packages/goatly-image/scripts/build-native.mjs -- --locked
+if [ "$build" = true ]; then
+  node packages/goatly-image/scripts/build-native.mjs -- --locked
+fi
 node packages/goatly-image/scripts/prebuilt.mjs smoke "goatly-image.$TARGET.node"
 if [ "$mode" = test ]; then
   # shellcheck disable=SC2086 # CHANGED is empty or `--changed origin/<base>`

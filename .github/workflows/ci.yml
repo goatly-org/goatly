@@ -168,6 +168,35 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
+  # Whether a pull request changes what the prebuilt image addons are built or tested from: the
+  # image-prebuilt jobs skip pull requests that don't (the image job, which tests @goatly/image with
+  # an addon built against the system's libvips, still runs them). Pushes to develop and manual runs
+  # run them every time.
+  changes:
+    name: Changes
+    if: github.event_name == 'pull_request'
+    runs-on: starsling-ubuntu-26.04
+    outputs:
+      image: ${{ steps.diff.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Does it change the image addon?
+        env:
+          BASE: ${{ github.base_ref }}
+        # @goatly/image but its Markdown and benchmarks, the example its tests use, the dependencies
+        # and this workflow
+        run: |
+          changed=$(git diff --name-only "origin/$BASE...HEAD")
+          if printf '%s\n' "$changed" | grep -vE '\.md$|^packages/goatly-image/bench/' |
+            grep -qE '^(packages/goatly-image/|examples/gallery-libvips/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change to the image addon: the image-prebuilt jobs are skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   # @goatly/image with an addon built from source against the system's libvips (from apt), as on
   # platforms without a prebuilt addon. The other jobs run the package's unit tests and skip the
   # ones that need the addon; image-prebuilt tests the prebuilt addons.
@@ -193,17 +222,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvips-dev libheif-plugin-aomenc
       - name: Install Rust
+        id: rust
         run: |
           command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "version=$("$HOME/.cargo/bin/rustc" -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # the dependencies' downloads and builds (target/): per Rust version and Cargo.lock, else the
+      # latest of the same build (cargo rebuilds what changed)
       - name: Cache the Rust build
         uses: actions/cache@v5
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             packages/goatly-image/native/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+          key: cargo-system-libvips-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+          restore-keys: cargo-system-libvips-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - name: Cache the Playwright browser
         uses: actions/cache@v5
@@ -240,11 +275,15 @@ jobs:
   # breaks them shows on develop right after its merge.
   image-prebuilt:
     name: Image addon (${{ matrix.target }})
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"}]' || '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"},{"target":"darwin-arm64","os":"macos-15"},{"target":"darwin-x64","os":"macos-15-intel"}]') }}
+    env:
+      ADDON: goatly-image.${{ matrix.target }}.node
     steps:
       - uses: actions/checkout@v7
         with:
@@ -255,42 +294,71 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # On a pull request, the addon built from the same sources and build setup, when an earlier
+      # run built it (cargo would build it again: it rebuilds a crate whose files are newer, as a
+      # checkout's are). Pushes to develop and manual runs build it every time; the Publish
+      # workflow builds the published ones without caches.
+      - name: Restore the addon built from the same sources
+        id: addon
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v5
+        with:
+          path: packages/goatly-image/native/${{ env.ADDON }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Install Rust
+        id: rust
+        if: steps.addon.outputs.cache-hit != 'true'
         run: |
           command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "version=$("$HOME/.cargo/bin/rustc" -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # the dependencies' downloads and builds (target/): per platform, Rust version, Cargo.lock and
+      # zig, else the latest of the same platform (cargo rebuilds what changed)
       - name: Cache the Rust build
+        if: steps.addon.outputs.cache-hit != 'true'
         uses: actions/cache@v5
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             packages/goatly-image/native/target
-          key: cargo-sharp-libvips-${{ matrix.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
+          key: cargo-${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock', 'packages/goatly-image/scripts/zig-requirements.txt') }}
+          restore-keys: cargo-${{ matrix.target }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # zig and cargo-zigbuild (pinned by hash), with which build-native.mjs builds the glibc addons
       # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
+      - name: Cache zig's download
+        if: steps.addon.outputs.cache-hit != 'true' && endsWith(matrix.target, '-gnu')
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: zig-${{ runner.arch }}-${{ hashFiles('packages/goatly-image/scripts/zig-requirements.txt') }}
       - name: Install zig
-        if: endsWith(matrix.target, '-gnu')
+        if: steps.addon.outputs.cache-hit != 'true' && endsWith(matrix.target, '-gnu')
         run: |
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      - run: pnpm --filter @goatly/image build:native -- --locked
+      - if: steps.addon.outputs.cache-hit != 'true'
+        run: pnpm --filter @goatly/image build:native -- --locked
       - name: Check the addon
-        env:
-          ADDON: goatly-image.${{ matrix.target }}.node
         run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
       # and on an older glibc than the runner's (Debian 11's 2.31), where an addon built by cargo
       # alone would not load
       - name: Check the addon on Debian 11
         if: endsWith(matrix.target, '-gnu')
-        env:
-          ADDON: goatly-image.${{ matrix.target }}.node
         run: >-
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e ADDON
-          node:22-bullseye node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+          node:22-bullseye-slim node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+      # for the pull requests' runs (a key that is there already stays)
+      - name: Save the addon
+        if: steps.addon.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: packages/goatly-image/native/${{ env.ADDON }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
@@ -312,6 +380,8 @@ jobs:
   # Publish workflow builds them
   image-prebuilt-musl:
     name: Image addon (${{ matrix.target }})
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -326,12 +396,28 @@ jobs:
         with:
           # the commits that --changed compares with the base branch (see CHANGED)
           fetch-depth: 0
+      # as in image-prebuilt: on a pull request, the addon built from the same sources earlier
+      - name: Restore the addon built from the same sources
+        id: addon
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v5
+        with:
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
       - name: Build and test in Alpine
         env:
           TARGET: ${{ matrix.target }}
+          # (musl.sh then neither installs Rust nor builds)
+          BUILT: ${{ steps.addon.outputs.cache-hit == 'true' && 'cached' || '' }}
         run: >-
-          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e TARGET -e CHANGED
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e TARGET -e CHANGED -e BUILT
           node:24-alpine sh packages/goatly-image/scripts/musl.sh test
+      - name: Save the addon
+        if: steps.addon.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
 
   bun:
     name: Bun (${{ matrix.name }})
