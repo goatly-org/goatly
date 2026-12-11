@@ -44,8 +44,8 @@
     "goatly": "workspace:*",
     "preact": "11.3.0",
     "preact-render-to-string": "6.8.3",
-    "tsdown": "^0.23.8",
-    "vite": "^8.4.1"
+    "tsdown": "^0.23.9",
+    "vite": "^8.4.2"
   },
   "peerDependencies": {
     "goatly": "*",
