@@ -266,7 +266,7 @@ function LocationContexts({
   const locationValue = useMemo(() => ({ location, navigate }), [location, navigate])
   useIsoLayoutEffect(() => {
     onRendered?.(location)
-  }, [location.key, location.pathname, pageResources])
+  }, [location.key, location.pathname, location.search, location.hash, pageResources])
   // (after the body's effects: these run after those of its components)
   useEffect(() => gate?.bodyCommitted(route), [gate, route])
   useEffect(() => () => gate?.bodyCommitted(null), [gate])
@@ -371,7 +371,7 @@ export function AppRoot(props: AppRootProps) {
   // body has run those of the route, see CommitGate)
   useEffect(() => {
     gate.run(route, () => onCommit?.(location, pageResources))
-  }, [location.key, location.pathname, pageResources])
+  }, [location.key, location.pathname, location.search, location.hash, pageResources])
   return element
 }
 

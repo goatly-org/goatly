@@ -29,6 +29,7 @@ import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
 import { onDataUpdate } from "./data-update"
 import { rootErrorHandlers } from "./root-error-handlers"
+import { installDevErrorReporter } from "./dev-errors"
 
 declare global {
   interface Window {
@@ -99,10 +100,26 @@ let initialRenderDone = false
 let lastRenderedLocation = ""
 let lastCommittedLocation = ""
 let lastScrolledLocation = ""
+/** the first commit had no page yet: its first render scrolls (see `onRouteRendered`) */
+let initialScrollPending = false
+
+/**
+ * The key a location's scroll position is saved under. An entry the browser created for a link to
+ * a fragment of the page has no state, so its key is "initial" like the first entry's: the hash
+ * tells them apart, and each keeps its own position for back and forward.
+ */
+function scrollKey(location: { key?: string; hash?: string }) {
+  return !location.key || location.key === "initial"
+    ? `initial${location.hash ?? ""}`
+    : location.key
+}
 
 function saveScroll(location: HistoryLocation | undefined) {
   if (location)
-    sessionStorageScroll.save(location.pathname, location.key, [window.scrollX, window.scrollY])
+    sessionStorageScroll.save(location.pathname, scrollKey(location), [
+      window.scrollX,
+      window.scrollY,
+    ])
 }
 
 function findHashTarget(hash: string): HTMLElement | undefined {
@@ -130,7 +147,7 @@ function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation 
     routerProps: { location },
     pathname: location.pathname,
     getSavedScrollPosition: (loc: HistoryLocation, key?: string) =>
-      sessionStorageScroll.read(loc.pathname, key ?? loc.key),
+      sessionStorageScroll.read(loc.pathname, key ?? scrollKey(loc)),
   })
   const decision = results.length ? results[results.length - 1] : true
   if (decision === false) return false
@@ -159,7 +176,7 @@ function initialScroll(location: HistoryLocation, restoredByBrowser: boolean) {
   const target = findHashTarget(location.hash)
   const saved = location.hash
     ? undefined
-    : sessionStorageScroll.read(location.pathname, location.key)
+    : sessionStorageScroll.read(location.pathname, scrollKey(location))
   if (!target && !Array.isArray(saved)) return
   if (!askShouldUpdateScroll(location, null)) return
   if (target) target.scrollIntoView()
@@ -173,7 +190,7 @@ function updateScroll(location: HistoryLocation) {
   lastScrolledLocation = id
   if (!askShouldUpdateScroll(location, prevLocation)) return
   if (pendingAction === "POP") {
-    const saved = sessionStorageScroll.read(location.pathname, location.key)
+    const saved = sessionStorageScroll.read(location.pathname, scrollKey(location))
     if (Array.isArray(saved)) {
       window.scrollTo(saved[0], saved[1])
       return
@@ -326,6 +343,8 @@ function registerServiceWorker() {
 
 /** develop: forwards hydration mismatches to the dev server's terminal (set before rendering) */
 let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
+/** develop: shows errors in Vite's overlay (set before rendering, see dev-errors.ts) */
+let devErrors: ReturnType<typeof installDevErrorReporter> | undefined
 
 function defaultRenderer(element: ReactElement, container: Element) {
   mount(element, container, {
@@ -335,7 +354,7 @@ function defaultRenderer(element: ReactElement, container: Element) {
         reportRecoverableError?.(error, info)
       }
     },
-    ...rootErrorHandlers(runner),
+    ...rootErrorHandlers(runner, (error) => devErrors?.reportError(error)),
   })
 }
 
@@ -490,7 +509,13 @@ export async function startClient() {
       // a previous location, before its effects and onInitialClientRender
       const first = !lastRenderedLocation
       lastRenderedLocation = id
-      updateScroll(loc)
+      if (initialScrollPending) {
+        // the first page, rendered after the first commit by a wrapRootElement that renders its
+        // children later (like Gatsby's ScrollHandler, which scrolls when it mounts)
+        initialScrollPending = false
+        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
+        initialScroll(loc, restoredByBrowser)
+      } else updateScroll(loc)
       runner.apiRunner("onRouteUpdate", {
         location: loc,
         prevLocation: first ? null : prevLocation,
@@ -512,11 +537,21 @@ export async function startClient() {
       lastCommittedLocation = id
       if (!initialRenderDone) {
         initialRenderDone = true
-        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         runner.apiRunner("onInitialClientRender")
+        // a wrapRootElement that renders its children later (such as a PersistGate) has not
+        // rendered the page yet: nothing to scroll to, the page's first render scrolls
+        if (!lastRenderedLocation) {
+          initialScrollPending = true
+          return
+        }
+        lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         initialScroll(loc, restoredByBrowser)
         return
       }
+      devErrors?.pageChanged()
+      // like Gatsby's router: the focus moves to a new page, not on the same page (a link to a
+      // fragment of it, such as a skip link, leaves it to the browser)
+      if (prevLocation?.pathname === loc.pathname) return
       const wrapper = document.getElementById("gatsby-focus-wrapper")
       wrapper?.focus({ preventScroll: true })
     },
@@ -526,6 +561,8 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
+  if (hot && process.env.NODE_ENV !== "production")
+    devErrors = installDevErrorReporter(hot, container)
   // like Gatsby (RouteUpdates, on its first render): the first page's onPreRouteUpdate, with the
   // real location and without a previous one (its onRouteUpdate follows on the first commit)
   runner.apiRunner("onPreRouteUpdate", { location: currentState.location, prevLocation: null })
@@ -545,6 +582,7 @@ export async function startClient() {
       if (fresh && currentState?.location === loc) {
         currentState = { location: loc, pageResources: fresh }
         setRootState?.(currentState)
+        devErrors?.pageChanged()
       }
     }
     // (the page started from the data inlined in its document: also an update announced while it
