@@ -54,6 +54,18 @@ export default function Index() {
   "src/pages/about.tsx": "export default function About() { return <h1>about</h1> }\n",
   "src/pages/shared.tsx": "export default function Shared() { return <h1>goatly's shared</h1> }\n",
   "src/pages/404.tsx": "export default function NotFound() { return <h1>goatly's 404</h1> }\n",
+  "src/pages/click.tsx": `export default function Click() {
+  return (
+    <button
+      onClick={() => {
+        throw new Error("thrown on click")
+      }}
+    >
+      click
+    </button>
+  )
+}
+`,
   "src/pages/app/[...].tsx": "export default function App() { return <h1>app</h1> }\n",
   // the host: answers /host-page/ and /shared/ (which goatly has too) itself, passes everything
   // else to goatly, and decides whose 404 page an unknown URL gets
@@ -333,6 +345,35 @@ describe("e2e: develop embedded in a host server", () => {
       )
       expect(await page.evaluate(() => (window as any).__sameDocument)).toBe(true)
       expect(errors).toEqual([])
+      await page.close()
+    },
+  )
+
+  it.skipIf(!chromium)(
+    "shows an error of the browser at its place in the source (modules under the base)",
+    async () => {
+      const page = await browser.newPage()
+      await page.goto(`${base}/click/`, { waitUntil: "networkidle" })
+      await page.waitForFunction(() => typeof (window as any).___loader === "object")
+      await page.click("button")
+      await page.waitForSelector("vite-error-overlay", { state: "attached" })
+      const overlay = await page.evaluate(() => {
+        const shadow = document.querySelector("vite-error-overlay")!.shadowRoot!
+        const text = (selector: string) => shadow.querySelector(selector)?.textContent?.trim() ?? ""
+        return {
+          message: text(".message-body"),
+          file: text(".file"),
+          frame: text(".frame"),
+          stack: text(".stack"),
+        }
+      })
+      // mapped from the module the browser ran (/__goatly/src/pages/click.tsx) to the source file
+      expect(overlay.message).toMatch(
+        /^Unhandled runtime error in onClick \(.*click\.tsx:5\)\n\nError: thrown on click$/,
+      )
+      expect(overlay.file).toMatch(/click\.tsx:5:15$/)
+      expect(overlay.frame).toMatch(/^5 +\| +throw new Error\("thrown on click"\)/m)
+      expect(overlay.stack).toMatch(/at onClick \(.*click\.tsx:5:15\)/)
       await page.close()
     },
   )
