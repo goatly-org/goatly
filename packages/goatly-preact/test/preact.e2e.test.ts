@@ -71,13 +71,18 @@ function expectCleanHead(state: Awaited<ReturnType<typeof headState>>) {
   expect(state.fromSsr).toBe(1)
 }
 
-/**
- * How many times onRouteUpdate ran. A navigation is complete once it ran: Preact runs effects after
- * the next frame, and a navigation that starts before replaces the history entry (like a redirect
- * from a page's effect), so a test waits for it before it navigates again.
- */
+/** How many times onRouteUpdate ran. */
 const routeUpdates = (page: any): Promise<number> =>
   page.evaluate(() => (window as any).__routeUpdates)
+
+/**
+ * Waits until the effects of the `count`th page ran (counted by the fixture's wrapPageElement): the
+ * navigation is complete then. Preact runs effects after the next frame, and a navigation that starts
+ * before replaces the history entry (like a redirect from a page's effect), so a test waits for it
+ * before it navigates again.
+ */
+const pageEffects = (page: any, count: number) =>
+  expect.poll(() => page.evaluate(() => (window as any).__pageEffects)).toBe(count)
 
 /** the server-rendered DOM survived hydration */
 const hydrated = (page: any) =>
@@ -302,22 +307,27 @@ describe("e2e: Preact", () => {
       expect(state.canonical).toBe(0)
       expect(state.lang).toBe("fr")
       expect(state.bodyClass).toContain("about-body")
+      await pageEffects(page, 2)
       // (the first page's onRouteUpdate, then the navigation's)
-      await expect.poll(() => routeUpdates(page)).toBe(2)
+      expect(await routeUpdates(page)).toBe(2)
       const w = await page.evaluate(() => {
         const w = window as any
         return { title: w.__titleAtRouteUpdate, noReload: w.__noReload }
       })
       expect(w).toEqual({ title: `About | ${SITE_TITLE}`, noReload: true })
-      // the order goatly runs them in with react-dom: onRouteUpdate after the page's effects
-      expect(await page.evaluate(() => (window as any).__order)).toEqual([
-        "home effect",
-        "after page effect",
-        "onRouteUpdate",
-        "onInitialClientRender",
-        "about effect",
-        "onRouteUpdate",
-      ])
+      // like Gatsby (and goatly with react-dom): onRouteUpdate in the commit of the new page, before
+      // its effects; onInitialClientRender, and the focus after a navigation, after them
+      await expect
+        .poll(() => page.evaluate(() => (window as any).__order))
+        .toEqual([
+          "onRouteUpdate",
+          "home effect",
+          "after page effect",
+          "onInitialClientRender",
+          "onRouteUpdate",
+          "about effect",
+          "focus",
+        ])
       await expect.poll(() => page.textContent("#gatsby-announcer")).toBe("Navigated to About")
       await page.goBack()
       await expect.poll(async () => (await headState(page)).title).toBe(`Home | ${SITE_TITLE}`)
@@ -348,7 +358,7 @@ describe("e2e: Preact", () => {
       await page.setViewportSize({ width: 800, height: 600 })
       await page.click("#to-long-hash")
       await page.waitForURL(url("/long/#target"))
-      await expect.poll(() => routeUpdates(page)).toBe(2)
+      await pageEffects(page, 2)
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -360,12 +370,13 @@ describe("e2e: Preact", () => {
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(4000)
       // (a navigation without scrolling the link into view)
       await page.evaluate(() => (window as any).___navigate("/"))
-      await expect.poll(() => routeUpdates(page)).toBe(3)
+      await pageEffects(page, 3)
       expect(await page.evaluate(() => window.scrollY)).toBe(0)
       await page.goBack()
       await page.waitForURL(url("/long/#target"))
-      await expect.poll(() => routeUpdates(page)).toBe(4)
+      await pageEffects(page, 4)
       expect(await page.evaluate(() => window.scrollY)).toBe(4000)
+      expect(await routeUpdates(page)).toBe(4)
       expect(errors).toEqual([])
       await page.close()
     })

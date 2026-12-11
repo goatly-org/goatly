@@ -1,12 +1,16 @@
 import type { GatsbyBrowser } from "gatsby"
-import { PageWrapper, RootWrapper } from "./src/wrappers"
+import { DeferredRoot, PageWrapper, RootWrapper } from "./src/wrappers"
 import "./src/global.css"
 
 // called once, like Gatsby: a store or client created here must survive navigations
-export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) => {
+export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element, pathname }) => {
   const w = window as any
   w.__wrapRootCalls = (w.__wrapRootCalls ?? 0) + 1
-  return <RootWrapper>{element}</RootWrapper>
+  return (
+    <RootWrapper>
+      {pathname === "/deferred-root/" ? <DeferredRoot>{element}</DeferredRoot> : element}
+    </RootWrapper>
+  )
 }
 
 export const wrapPageElement: GatsbyBrowser["wrapPageElement"] = ({ element, props }) => (
@@ -26,6 +30,7 @@ export const onRouteUpdate: GatsbyBrowser["onRouteUpdate"] = () => {
   w.__routeUpdates = (w.__routeUpdates ?? 0) + 1
   // the Head of the new page is in <head> before onRouteUpdate runs
   w.__titleAtRouteUpdate = document.title
+  w.__pageAtRouteUpdate = !!document.getElementById("gatsby-focus-wrapper")
 }
 
 // what React reports through the root options (React 19, Redact; react-dom 18 has none)
