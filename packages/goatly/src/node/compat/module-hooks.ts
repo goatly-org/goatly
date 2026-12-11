@@ -25,8 +25,13 @@ const MAP: Record<string, string> = {
   "gatsby/dist/redux": "node/compat/redux-shim.js",
   "gatsby/dist/redux/index": "node/compat/redux-shim.js",
   "gatsby/dist/redux/index.js": "node/compat/redux-shim.js",
+  "gatsby/dist/datastore": "node/compat/datastore-shim.js",
+  "gatsby/dist/datastore/index": "node/compat/datastore-shim.js",
+  "gatsby/dist/datastore/index.js": "node/compat/datastore-shim.js",
   "gatsby/dist/schema/types/type-builders": "node/schema/type-builders.js",
   "gatsby/dist/utils/create-node-id": "node/compat/create-node-id-shim.js",
+  "gatsby/dist/utils/get-cache": "node/compat/get-cache-shim.js",
+  "gatsby/dist/utils/get-cache.js": "node/compat/get-cache-shim.js",
 }
 
 /**
