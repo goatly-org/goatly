@@ -1,7 +1,7 @@
 //! What gatsby-plugin-sharp does with sharp, with libvips: load an image once, then resize, crop,
 //! transform and encode it for each requested output.
 
-use crate::vips::{has_profile, take_error, thumbnail_image, to_srgb8, trim_box, Ctx, Shared, VResult};
+use crate::vips::{has_profile, one_thread, take_error, thumbnail_image, to_srgb8, trim_box, Ctx, Shared, VResult};
 use libvips::ops::{self, CompassDirection, Extend, Interesting, Interpretation, Size};
 use libvips::{VipsImage, VipsInterpolate};
 use rayon::prelude::*;
@@ -125,7 +125,7 @@ pub fn load(path: &str, fail_on: &str) -> VResult<Loaded> {
   let bytes = std::fs::read(path).map_err(|e| format!("Could not read {path}: {e}"))?;
   let image = VipsImage::new_from_buffer(&bytes, &format!("fail-on={fail_on}"))
     .ctx(&format!("Could not load {path}"))?;
-  Ok(Loaded { image, _bytes: bytes })
+  Ok(Loaded { image: one_thread(image), _bytes: bytes })
 }
 
 impl Loaded {
@@ -149,7 +149,7 @@ impl Loaded {
     drop(image);
     let image = VipsImage::new_from_buffer(&_bytes, &format!("fail-on={fail_on},shrink={shrink}"))
       .ctx(&format!("Could not load {path}"))?;
-    Ok(Loaded { image, _bytes })
+    Ok(Loaded { image: one_thread(image), _bytes })
   }
 }
 

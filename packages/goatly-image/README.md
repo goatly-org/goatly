@@ -185,8 +185,8 @@ The options of gatsby-plugin-sharp and gatsby-transformer-sharp:
 | `useMozJpeg`               | `false`         | MozJPEG's settings for JPEGs, when libvips was built with MozJPEG (`GATSBY_JPEG_ENCODER=MOZJPEG` turns it on)                                                                                                                    |
 | `checkSupportedExtensions` | `true`          | warn about `childImageSharp` on files that aren't images                                                                                                                                                                         |
 
-`GOATLY_IMAGE_THREADS` sets the number of images processed at the same time (default: the number
-of CPUs).
+`GOATLY_IMAGE_THREADS` sets the number of outputs processed at the same time (default: four per
+CPU, as each output's thread mostly waits while libvips' threads decode, resize and encode it).
 
 On Linux with glibc (64-bit), the addon fixes malloc's mmap threshold for the whole process at 1 MiB
 (and the trim threshold at twice that) when it starts, so that each image's memory goes back to the
@@ -207,14 +207,18 @@ with (`GOATLY_IMAGE_THREADS=2 goatly build`), not in JavaScript.
 ## How it works
 
 - **The addon** (`native/`): a napi-rs addon built on the `libvips` crate. Each call decodes the
-  source image once and writes all of its outputs (sizes and formats) from it on a thread pool of
-  its own, not on libuv's (whose threads also do Node's file system work). A JPEG is decoded 2, 4
-  or 8 times smaller when its largest output is that much smaller (libjpeg's shrink-on-load, with
-  sharp's choice of the factor), which skips most of the decoding work. libvips' operation cache
-  is off: each image is processed once. Resizing uses `vips_thumbnail_image` on the decoded image
-  (images with an embedded ICC profile are converted to sRGB, as sharp does), and the savers get
-  sharp's settings: progressive JPEGs with optimized Huffman
-  tables, palette PNGs whenever a quality is set, AVIF with 4:4:4 chroma and effort 4.
+  source image once and writes all of its outputs (sizes and formats) from it, side by side, on a
+  thread pool of its own, not on libuv's (whose threads also do Node's file system work). Each
+  output's pipeline runs on one libvips worker, as many outputs run at a time; libvips' own thread
+  count (one per CPU) is left for the AV1 encoder, which libvips gives it from 8.16. The outputs
+  of a `gatsbyImageData` call, in all of its formats, are one job (gatsby-plugin-sharp makes a job
+  per format): the source is decoded once for them, and a job's longest output doesn't leave CPUs
+  idle. A JPEG is decoded 2, 4 or 8 times smaller when its largest output is that much smaller
+  (libjpeg's shrink-on-load, with sharp's choice of the factor), which skips most of the decoding
+  work. libvips' operation cache is off: each image is processed once. Resizing uses
+  `vips_thumbnail_image` on the decoded image (images with an embedded ICC profile are converted
+  to sRGB, as sharp does), and the savers get sharp's settings: progressive JPEGs with optimized
+  Huffman tables, palette PNGs whenever a quality is set, AVIF with 4:4:4 chroma and effort 4.
 - **GraphQL** (`gatsby-node`): `ImageSharp` nodes are children of image `File` nodes, as in
   gatsby-transformer-sharp. The resolvers compute the sizes as gatsby-plugin-sharp does (its code,
   ported) and read image sizes and dominant colors once (kept in the plugin cache). The images

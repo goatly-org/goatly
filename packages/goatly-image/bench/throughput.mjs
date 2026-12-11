@@ -7,12 +7,15 @@
 //   photo page   full width, breakpoints [480, 960]: 480 and 960 px, JPEG and WebP
 //
 //   node bench/throughput.mjs --impl sharp|libvips --photos <dir> [--formats jpg,webp,avif]
-//                             [--split] [--out <dir>] [--json <file>] [--keep]
+//                             [--split | --by-format] [--out <dir>] [--json <file>] [--keep]
 //
-// --formats: the formats of the index page's images (the photo pages' are JPEG and WebP, unless
-// --formats leaves them out). --split: a job per output, as develop runs them when the browser
-// requests them (both plugins), instead of a job per format. Prints a JSON summary: wall and CPU
-// time, peak RSS, outputs. The outputs are deleted at the end, unless --keep (for quality.mjs).
+// The jobs are each plugin's own: gatsby-plugin-sharp makes a job per format, @goatly/image one
+// per gatsbyImageData call (all its formats). --formats: the formats of the index page's images
+// (the photo pages' are JPEG and WebP, unless --formats leaves them out). --split: a job per
+// output, as develop runs them when the browser requests them (both plugins). --by-format: a job
+// per format for @goatly/image too, as it made them until it grouped them by call. Prints a JSON
+// summary: wall and CPU time, peak RSS, outputs. The outputs are deleted at the end, unless --keep
+// (for quality.mjs).
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -25,6 +28,7 @@ const { values } = parseArgs({
     photos: { type: "string" },
     formats: { type: "string", default: "jpg,webp,avif" },
     split: { type: "boolean", default: false },
+    "by-format": { type: "boolean", default: false },
     out: { type: "string" },
     json: { type: "string" },
     keep: { type: "boolean", default: false },
@@ -40,15 +44,18 @@ fs.rmSync(out, { recursive: true, force: true })
 /** gatsby-plugin-sharp's attention strategy (sharp.strategy.attention), its default cropFocus */
 const ATTENTION = 17
 
-/** the transforms of a photo's jobs, grouped as gatsbyImageData groups them (a job per format) */
-function jobsOf(width, height) {
+/**
+ * the transforms of a photo's jobs, grouped as gatsbyImageData groups them: a job per format, or
+ * (`byCall`) per call, the index page's and the photo page's
+ */
+function jobsOf(width, height, byCall) {
   const aspect = width / height
   const sizes = (widths) => [...new Set(widths.map((w) => Math.min(w, width)))]
   const groups = []
   for (const format of formats) groups.push({ format, widths: sizes([150, 300, 600, 1200]) })
   for (const format of ["jpg", "webp"].filter((f) => formats.includes(f)))
     groups.push({ format, widths: sizes([480, 960]) })
-  return groups.map(({ format, widths }) =>
+  const jobs = groups.map(({ format, widths }) =>
     widths.map((w) => ({
       width: w,
       height: Math.round(w / aspect),
@@ -57,6 +64,10 @@ function jobsOf(width, height) {
       cropFocus: ATTENTION,
       background: "rgba(0,0,0,0)",
     })),
+  )
+  if (!byCall) return jobs
+  return [jobs.slice(0, formats.length).flat(), jobs.slice(formats.length).flat()].filter(
+    (job) => job.length,
   )
 }
 
@@ -137,7 +148,8 @@ const photos = fs
 const jobs = []
 for (const [index, file] of photos.entries()) {
   const { width, height } = await impl.size(file)
-  for (const transforms of jobsOf(width, height)) {
+  const byCall = values.impl !== "sharp" && !values["by-format"]
+  for (const transforms of jobsOf(width, height, byCall)) {
     if (values.split) for (const t of transforms) jobs.push({ file, index, transforms: [t] })
     else jobs.push({ file, index, transforms })
   }

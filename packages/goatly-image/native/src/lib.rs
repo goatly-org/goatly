@@ -1,9 +1,13 @@
 //! The Node-API addon of @goatly/image: image processing with libvips (through the libvips
 //! crate), for the gatsby-plugin-sharp-compatible API in JavaScript.
 //!
-//! Work runs on a thread pool of its own (one thread per CPU, `GOATLY_IMAGE_THREADS`), not on
-//! libuv's: its four threads also do Node's file system work, which long image jobs would hold up.
-//! The promise is settled from the pool's thread.
+//! Work runs on a thread pool of its own (`GOATLY_IMAGE_THREADS`), not on libuv's: its four
+//! threads also do Node's file system work, which long image jobs would hold up. The promise is
+//! settled from the pool's thread.
+//!
+//! The pool has four threads per CPU: a thread mostly waits while its output's pipeline runs on
+//! libvips' threads (one worker that decodes and resizes, and one that encodes, which take turns),
+//! so with one per CPU, the CPUs were idle about 30% of the time.
 
 mod pipeline;
 mod vips;
@@ -22,7 +26,7 @@ fn threads() -> usize {
     .ok()
     .and_then(|v| v.parse::<usize>().ok())
     .filter(|n| *n > 0)
-    .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    .unwrap_or_else(|| 4 * std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 fn pool() -> &'static rayon::ThreadPool {

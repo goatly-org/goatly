@@ -70,8 +70,10 @@ pub fn init() -> VResult<&'static VipsApp> {
           null_mut(),
         );
       }
-      // jobs run side by side on our own threads (see lib.rs), each image's pipeline on one
-      app.concurrency_set(1);
+      // Outputs run side by side on our own threads (see lib.rs), each pipeline on one libvips
+      // worker: images are marked so when they are loaded (see one_thread). libvips' own thread
+      // count stays as it is (one per CPU, or VIPS_CONCURRENCY): from 8.16, heifsave gives it to
+      // the AV1 encoder, which would otherwise encode each AVIF on one thread.
       // the operation cache keeps references to images (and their memory) for reuse: images are
       // processed once here
       app.cache_set_max(0);
@@ -290,6 +292,15 @@ fn raw(image: &VipsImage) -> *mut bindings::VipsImage {
 fn from_raw(image: *mut bindings::VipsImage) -> VipsImage {
   // SAFETY: as above; the new `VipsImage` owns the reference the operation returned
   unsafe { std::mem::transmute::<*mut bindings::VipsImage, VipsImage>(image) }
+}
+
+/// Marks `image` to be computed on one libvips worker (`VIPS_META_CONCURRENCY`, which libvips'
+/// pipelines read before their thread count): the images made from it carry the mark too. Where
+/// several outputs run on our threads at once, more workers would only take turns for the CPUs.
+pub fn one_thread(image: VipsImage) -> VipsImage {
+  // SAFETY: the image was just made: no other thread reads its metadata yet
+  unsafe { bindings::vips_image_set_int(raw(&image), c"concurrency".as_ptr(), 1) };
+  image
 }
 
 /// The name of `thumbnail_image`'s option for the profile to convert to: `output-profile` from
