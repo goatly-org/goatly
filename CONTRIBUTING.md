@@ -28,6 +28,10 @@ process succeeds and the test then fails on its output.
 
 Test files run at the same time, so a server that a test starts needs a port that no other test
 file uses: a test that finds another file's server on its port fails on what that server answers.
+The tests of one file run one after the other, and the run can't end before its slowest file: split
+a file that takes much longer than the others by what it tests, with its site and helpers in a
+module that the files share (`worker-oom-*.e2e.test.ts` and `worker-oom-site.ts` in
+`packages/goatly/test`).
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a

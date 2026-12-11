@@ -103,10 +103,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Vitest starts the test files that took longest in the last run first, by their durations
       # in node_modules/.vite/vitest. Without them it starts the largest files first, and a slow
-      # file that is not among the largest (worker-oom.e2e takes as long as all the other files on
-      # the other 3 workers) starts late, and the run waits for it. Restored from the last
-      # successful run of this Node version (after the install, which creates node_modules),
-      # saved with what this run measured. Only the order of the test files depends on it.
+      # file that is not among the largest (adaptive-workers.e2e, the slowest, is of average size)
+      # starts late, and the run waits for it. Restored from the last successful run of this Node
+      # version (after the install, which creates node_modules), saved with what this run
+      # measured. Only the order of the test files depends on it.
       - name: Cache the durations of the test files
         uses: actions/cache@v5
         with:
