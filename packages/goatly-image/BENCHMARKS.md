@@ -25,18 +25,57 @@ on goatly: the numbers compare the image plugins, not goatly with Gatsby (that i
 
 ## Summary
 
-These are the addon built against Ubuntu 24.04's libvips, before the changes in
-[The prebuilt addon](#the-prebuilt-addon): with the prebuilt addon (sharp's libvips) as it is now,
-image processing alone is 1.15× faster than gatsby-plugin-sharp with AVIF and about as fast
-without, with less CPU time and memory; builds and develop weren't measured again.
+The prebuilt addon (sharp's libvips 8.18.8, as installed from npm) against gatsby-plugin-image,
+gatsby-plugin-sharp and gatsby-transformer-sharp on sharp 0.35.6 (the same libvips): 104 photos
+(100 generated camera-sized JPEGs and the example's own 4 small ones), a gallery site's queries
+(16 outputs per photo in JPEG, WebP and AVIF; 12 without AVIF), median of 3 runs on a 4-core Linux
+VM, at commit `d3ef753`:
 
-Both sides are complete: gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp on
-one site, `@goatly/image` on the other (image processing alone runs gatsby-plugin-sharp's job
-function, where the images are made).
+|                                                                       | gatsby-plugin-image (sharp) |    @goatly/image (libvips) |
+| --------------------------------------------------------------------- | --------------------------: | -------------------------: |
+| **Cold build**, Node                                                  |                     220.4 s | **185.3 s** (1.19× faster) |
+| … on Bun                                                              |                     209.1 s | **185.4 s** (1.13× faster) |
+| **Cold build without AVIF**, Node                                     |                      35.0 s |  **33.3 s** (1.05× faster) |
+| Cold build, peak memory (PSS), Node                                   |                     1675 MB |      **905 MB** (46% less) |
+| … on Bun                                                              |                      976 MB |       **893 MB** (9% less) |
+| … without AVIF, Node                                                  |                      924 MB |      **582 MB** (37% less) |
+| Warm build (nothing changed), Node                                    |                       2.0 s |                  **1.3 s** |
+| **develop**: an image's first request, median latency (six at a time) |                     3100 ms | **2168 ms** (1.43× faster) |
+| … on Bun                                                              |                     2947 ms | **2169 ms** (1.36× faster) |
+| … without AVIF (a WebP instead of an AVIF), Node                      |                      193 ms |  **161 ms** (1.20× faster) |
+| develop, the page's other outputs, Node                               |                     199.3 s | **137.9 s** (1.45× faster) |
+| develop, peak memory (PSS), Node                                      |                     1249 MB |      **749 MB** (40% less) |
+| Image processing alone, Node                                          |                     202.7 s | **176.8 s** (1.15× faster) |
+| … without AVIF                                                        |                      27.4 s |  **25.9 s** (1.06× faster) |
+| Images written                                                        |               1680, 59.1 MB |              1680, 59.0 MB |
 
-104 photos (100 generated camera-sized JPEGs and the example's own 4 small ones), a gallery
-site's queries (16 outputs per photo in JPEG, WebP and AVIF; 12 without AVIF), Node 22, median of
-3 runs on a 4-core Linux VM:
+- **The addon is faster everywhere**: in builds and in develop, on Node and Bun, with and without
+  AVIF, with 10–15% less CPU time (702 s against 799 s in a cold build on Node). Without AVIF, its
+  lead in a cold build (1.05×) is within a run's spread on the sharp side (34.8–35.4 s against
+  31.5–33.4 s).
+- **Memory is lower**, by 37–48% on Node and 9–17% on Bun, where gatsby-plugin-sharp uses less than
+  on Node. Much of the difference on Node is glibc's malloc thresholds, which the addon sets for
+  its process (see [Where the difference comes from](#where-the-difference-comes-from)); that
+  wasn't measured again with the prebuilt addon.
+- **AVIF is slower with sharp's libvips than with Ubuntu's.** develop's first AVIF requests take
+  2168 ms with the prebuilt addon, against 1427 ms with the addon built on Ubuntu 24.04's libvips
+  (below). The difference is the encoder, not the addon's code: in image processing alone with a
+  job per output, AVIF only and six at a time, as in develop, 20 photos (80 AVIFs) take
+
+  | AVIF, a job per output, six at a time | Ubuntu's libvips 8.15 (libheif 1.17, aom 3.8) | sharp's libvips 8.18 (libheif 1.23, aom 3.15) |
+  | ------------------------------------- | --------------------------------------------: | --------------------------------------------: |
+  | the addon at `4ac7170`                |                                        22.4 s |                                        34.6 s |
+  | the addon now                         |                                        22.4 s |                                        30.1 s |
+  | output size, PSNR, SSIM (now)         |                     2.10 MB, 32.48 dB, 0.9011 |                     2.24 MB, 32.43 dB, 0.9044 |
+
+  gatsby-plugin-sharp encodes with sharp's, so the comparison is the same encoder on both sides.
+  An addon built against a system libvips (`node scripts/build-native.mjs --system-libvips`) uses
+  the system's encoder.
+
+The numbers below are from before the prebuilt addon: the addon built against Ubuntu 24.04's
+libvips at earlier commits, before the changes in [The prebuilt addon](#the-prebuilt-addon), and
+the sections after it measured that addon. Same photos and site, Node 22, median of 3 runs on a
+4-core Linux VM:
 
 |                                                                       | gatsby-plugin-image (sharp) |   @goatly/image (libvips) |
 | --------------------------------------------------------------------- | --------------------------: | ------------------------: |
@@ -141,7 +180,8 @@ several threads), but are the same from one run to the next; against the same re
 | addon before     |    2.38 MB |  32.54 dB |    0.9081 |
 | addon after      |    2.26 MB |  32.45 dB |    0.9057 |
 
-The [builds](#builds) and [develop](#develop) weren't measured again with the prebuilt addon.
+The builds and develop with the prebuilt addon are in the [Summary](#summary), on Node and Bun,
+with and without AVIF.
 
 ## Setup
 
