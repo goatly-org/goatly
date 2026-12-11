@@ -122,9 +122,12 @@ Both install prebuilt binaries as optional dependencies, so their scripts need n
 allowBuilds:
   lmdb: false
   msgpackr-extract: false
-peerDependencyRules:
-  allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
+overrides:
+  "gatsby:peer": "*" # the Gatsby plugins' peer dependency (otherwise pnpm warns)
 ```
+
+(pnpm before 12.17 has no `:peer` overrides: use `peerDependencyRules: { allowAny: [gatsby] }`,
+which pnpm 12.28 and later report as deprecated.)
 
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
 about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
