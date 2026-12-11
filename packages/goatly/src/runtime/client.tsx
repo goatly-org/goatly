@@ -506,8 +506,8 @@ export async function startClient() {
     runner,
     subscribe(set) {
       setRootState = set
-      // (while the hydration with the rendered path is pending, its switch renders currentState)
-      if (missedRootState && !hydratingWithRenderedPath) set(currentState!)
+      // (while the switch from the hydration with the rendered path is due, it renders currentState)
+      if (missedRootState && !hydratingWithRenderedPath && !pendingSwitch) set(currentState!)
       missedRootState = false
       trySwitch()
       return () => {
