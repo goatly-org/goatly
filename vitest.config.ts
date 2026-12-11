@@ -4,6 +4,9 @@ import { affectedTests } from "./scripts/affected-tests.mjs"
 export default defineConfig({
   test: {
     include: ["packages/*/test/**/*.test.{ts,tsx}", "scripts/test/**/*.test.ts"],
+    // a compile cache of Node for the run: the builds that the tests start load the same modules
+    // hundreds of times
+    globalSetup: ["./scripts/vitest-global-setup.mjs"],
     testTimeout: 120_000,
     hookTimeout: 120_000,
     pool: "forks",

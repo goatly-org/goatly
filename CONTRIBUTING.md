@@ -33,6 +33,10 @@ a file that takes much longer than the others by what it tests, with its site an
 module that the files share (`worker-oom-*.e2e.test.ts` and `worker-oom-site.ts` in
 `packages/goatly/test`).
 
+The processes that the tests start share a compile cache of Node, which is new for every run
+(`scripts/vitest-global-setup.mjs`): they load the same modules hundreds of times.
+`NODE_DISABLE_COMPILE_CACHE=1 pnpm test` runs without it.
+
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a
 published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test` on Windows

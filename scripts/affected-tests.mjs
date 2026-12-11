@@ -13,8 +13,8 @@
 //     all tests of the packages whose tests use it (testInputs)
 //   - a file in a package's test directory that no test imports (a test reads or runs it by its
 //     path), outside the fixtures: all tests of the package
-//   - the lockfile, a package.json, a patch, the Vitest configuration, the CI workflow and this
-//     file: all tests. And so does a file that no rule here knows
+//   - the lockfile, a package.json, a patch, the Vitest configuration and its global setup, the
+//     CI workflow and this file: all tests. And so does a file that no rule here knows
 //   - documentation, the website, the release scripts and workflows, the configuration of the
 //     linters: none
 //
@@ -34,7 +34,7 @@ const everything = [
   // (any of them: what the tests of a package use is read from them, see testInputs)
   /(^|\/)package\.json$/,
   /^vitest\.config\.ts$/,
-  /^scripts\/affected-tests\.mjs$/,
+  /^scripts\/(affected-tests|vitest-global-setup)\.mjs$/,
   /^\.github\/workflows\/ci\.yml$/,
 ]
 

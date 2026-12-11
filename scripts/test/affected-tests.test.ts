@@ -275,6 +275,7 @@ describe("affected tests: what a change selects", () => {
       "patches/some-package@1.0.0.patch",
       "vitest.config.ts",
       "scripts/affected-tests.mjs",
+      "scripts/vitest-global-setup.mjs",
       ".github/workflows/ci.yml",
     ]
     expect(select(all)).toEqual({ ...none, all })
@@ -327,7 +328,11 @@ describe("affected tests: vitest --changed", () => {
 
   function repository() {
     const dir = directory(workspace)
-    for (const file of ["vitest.config.ts", "scripts/affected-tests.mjs"]) {
+    for (const file of [
+      "vitest.config.ts",
+      "scripts/affected-tests.mjs",
+      "scripts/vitest-global-setup.mjs",
+    ]) {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
       fs.copyFileSync(path.join(root, file), path.join(dir, file))
     }
