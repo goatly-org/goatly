@@ -29,6 +29,7 @@ import { sessionStorageScroll } from "./scroll"
 import { installHydrationReporter } from "./hydration-report"
 import { onDataUpdate } from "./data-update"
 import { rootErrorHandlers } from "./root-error-handlers"
+import { installDevErrorReporter } from "./dev-errors"
 
 declare global {
   interface Window {
@@ -342,6 +343,8 @@ function registerServiceWorker() {
 
 /** develop: forwards hydration mismatches to the dev server's terminal (set before rendering) */
 let reportRecoverableError: ((error: unknown, info?: any) => void) | undefined
+/** develop: shows errors in Vite's overlay (set before rendering, see dev-errors.ts) */
+let devErrors: ReturnType<typeof installDevErrorReporter> | undefined
 
 function defaultRenderer(element: ReactElement, container: Element) {
   mount(element, container, {
@@ -351,7 +354,7 @@ function defaultRenderer(element: ReactElement, container: Element) {
         reportRecoverableError?.(error, info)
       }
     },
-    ...rootErrorHandlers(runner),
+    ...rootErrorHandlers(runner, (error) => devErrors?.reportError(error)),
   })
 }
 
@@ -545,6 +548,7 @@ export async function startClient() {
         initialScroll(loc, restoredByBrowser)
         return
       }
+      devErrors?.pageChanged()
       // like Gatsby's router: the focus moves to a new page, not on the same page (a link to a
       // fragment of it, such as a skip link, leaves it to the browser)
       if (prevLocation?.pathname === loc.pathname) return
@@ -557,6 +561,8 @@ export async function startClient() {
   const hot = (import.meta as any).hot
   if (hot && process.env.NODE_ENV !== "production" && container.hasChildNodes())
     reportRecoverableError = installHydrationReporter(hot)
+  if (hot && process.env.NODE_ENV !== "production")
+    devErrors = installDevErrorReporter(hot, container)
   // like Gatsby (RouteUpdates, on its first render): the first page's onPreRouteUpdate, with the
   // real location and without a previous one (its onRouteUpdate follows on the first commit)
   runner.apiRunner("onPreRouteUpdate", { location: currentState.location, prevLocation: null })
@@ -576,6 +582,7 @@ export async function startClient() {
       if (fresh && currentState?.location === loc) {
         currentState = { location: loc, pageResources: fresh }
         setRootState?.(currentState)
+        devErrors?.pageChanged()
       }
     }
     // (the page started from the data inlined in its document: also an update announced while it
