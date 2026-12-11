@@ -371,6 +371,35 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         await page.close()
       })
 
+      it("scrolls on the first load once a wrapRootElement that renders it later shows the page", async () => {
+        const scrollY = (page: any) => page.evaluate(() => Math.round(window.scrollY))
+        // (the root renders the page after hydration: onInitialClientRender has run before)
+        const { page, errors } = await load("/deferred-root/#deferred-target")
+        await page.waitForSelector("#deferred-target")
+        // like Gatsby: the first page's onRouteUpdate waits for the page, and the scroll too
+        await expect.poll(() => page.evaluate(() => (window as any).__routeUpdates)).toBe(1)
+        expect(await page.evaluate(() => (window as any).__pageAtRouteUpdate)).toBe(true)
+        await expect.poll(() => scrollY(page)).toBeGreaterThan(2500)
+        expect(errors).toEqual([])
+        await page.close()
+
+        // a saved position: the document is too short to restore it until the page is there
+        const second = await load("/deferred-root/")
+        await second.page.waitForSelector("#deferred-target")
+        await second.page.evaluate(() => window.scrollTo(0, 1500))
+        await expect
+          .poll(() =>
+            second.page.evaluate(() => sessionStorage.getItem("@@scroll|/deferred-root/|initial")),
+          )
+          .toBe("[0,1500]")
+        await second.page.reload()
+        await second.page.waitForFunction(() => (window as any).__initialClientRender === true)
+        await second.page.waitForSelector("#deferred-target")
+        await expect.poll(() => scrollY(second.page)).toBe(1500)
+        expect(second.errors).toEqual([])
+        await second.page.close()
+      })
+
       it("updates the Head on client-side navigation (before onRouteUpdate)", async () => {
         const { page, errors } = await load("/")
         await page.evaluate(() => ((window as any).__noReload = true))

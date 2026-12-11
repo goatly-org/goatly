@@ -115,8 +115,8 @@ published package says how (patch, minor or major) and what to put in the change
 version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking change is a
 `minor`, not a `major` (which would release 1.0.0).
 
-1. On every push to `develop` that has changesets, the
-   [Version workflow](.github/workflows/version.yml) runs `changeset version`
+1. Every Sunday (06:17 UTC), and when started by hand (Actions > Version > Run workflow), the
+   [Version workflow](.github/workflows/version.yml), if `develop` has changesets, runs `changeset version`
    (`scripts/version.mjs`) and opens or updates the release pull request
    `chore(release): <version>`, from the branch `changeset-release/develop`. It sets the new
    `version` in each package's `package.json`, adds the changesets to each package's `CHANGELOG.md`
@@ -128,8 +128,11 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    and lists the other files that mention the old version (benchmarks, which record a past one).
    GitHub starts no
    workflows for a pull request the workflow opened, so the workflow starts CI on the branch
-   (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). The
-   branch is rewritten on every push to `develop`: fix a changelog line in its changeset on
+   (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). A
+   push to `develop` doesn't open the release pull request, so merged pull requests wait for the
+   next run: start it by hand to release sooner. While the release pull request is open, every push
+   to `develop` updates it, so a pull request merged in the meantime is in the release with its
+   changelog entry. The branch is rewritten on every run: fix a changelog line in its changeset on
    `develop`, or edit the branch right before merging. To see what the next release would be:
 
    ```bash
@@ -137,7 +140,8 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    ```
 
 2. Merge the release pull request when you want to release. The push of the new versions starts the
-   [Publish workflow](.github/workflows/publish.yml): it builds the packages, stages every package
+   [Publish workflow](.github/workflows/publish.yml), which releases only from the merge of the
+   release pull request (a pull request that adds a package changes a `package.json` too): it builds the packages, stages every package
    whose version isn't on npm yet ([staged publishing](https://docs.npmjs.com/staged-publishing):
    not public yet), tags each one `<name>@<version>` (e.g. `@goatly/redact@0.1.1`) and drafts a
    GitHub release with the changelog entries (one for the packages that share a version, named
