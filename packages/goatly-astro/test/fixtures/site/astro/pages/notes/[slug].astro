@@ -1,0 +1,28 @@
+---
+import { getCollection, render } from "astro:content"
+import { ClientRouter } from "astro:transitions"
+import Header from "../../../src/components/header"
+
+export async function getStaticPaths() {
+  const posts = await getCollection("posts")
+  return posts.map((post) => ({ params: { slug: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+const { Content } = await render(post)
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>{post.data.frontmatter.title} (note)</title>
+    <ClientRouter />
+  </head>
+  <body>
+    <Header client:load />
+    <main>
+      <h1 data-testid="note-title">{post.data.frontmatter.title}</h1>
+      <article><Content /></article>
+    </main>
+  </body>
+</html>

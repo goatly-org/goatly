@@ -119,6 +119,11 @@ export interface BuildOptions {
   verbose?: boolean
   /** reporter transports (overrides `reporter` in gatsby-config) */
   reporter?: ReporterTransport | ReporterTransport[]
+  /**
+   * The output is merged into another server's (see `node/host.ts`): it owns the URLs goatly has no
+   * page for, so the browser loads their documents instead of showing the 404 page.
+   */
+  hosted?: boolean
 }
 
 export interface BuildResult {
@@ -234,6 +239,7 @@ async function runBuild(
     command: "build",
     prefixPaths: options.prefixPaths,
     verbose: options.verbose,
+    hosted: options.hosted,
   })
   timings.bootstrap = performance.now() - t0
   // (the build's setup before the bootstrap counts as its first phase)
@@ -301,6 +307,7 @@ async function runBuild(
     directory: program.directory,
     prefixPaths: program.prefixPaths,
     verbose: reporter.isVerbose,
+    hosted: program.hosted,
     renderer: getRendererDescriptor() ?? null,
     cacheRun: getCacheRun(),
     pluginOptions: pluginOptionsData(),

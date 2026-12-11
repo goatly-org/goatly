@@ -37,6 +37,13 @@ const FRAME_POSITION_RE =
 
 const isDependency = (file: string) => /[\\/]node_modules[\\/]|^\/@(?:vite|id)\//.test(file)
 
+/**
+ * A URL's path as the dev server has it: without the base that its modules are under when it is
+ * embedded in a host (`/__goatly/src/pages/index.tsx`).
+ */
+const withoutBase = (pathname: string, base: string) =>
+  base !== "/" && pathname.startsWith(base) ? pathname.slice(base.length - 1) : pathname
+
 /** `line` and `column` 1-based; the frame ends with a newline (Vite's overlay only shows it then) */
 export function codeFrame(source: string, line: number, column: number): string {
   const lines = source.split(/\r?\n/)
@@ -127,8 +134,12 @@ function firstOwnFrame(stack: string): Position | undefined {
   return undefined
 }
 
-/** Leaves out the frames in dependencies (React's internals): one line says how many. */
-function withoutDependencyFrames(stack: string): string {
+/**
+ * Leaves out the frames in dependencies (React's internals): one line says how many.
+ *
+ * @param base the base of the dev server's URLs, for a browser's stack
+ */
+function withoutDependencyFrames(stack: string, base = "/"): string {
   const out: string[] = []
   let skipped = 0
   const flush = () => {
@@ -138,7 +149,7 @@ function withoutDependencyFrames(stack: string): string {
   for (const line of stack.split("\n")) {
     // (a frame, not a line of the message that names a file)
     const m = framePosition(line)
-    if (m && isDependency(m[1]!.replace(/^https?:\/\/[^/]+/, ""))) skipped++
+    if (m && isDependency(withoutBase(m[1]!.replace(/^https?:\/\/[^/]+/, ""), base))) skipped++
     else {
       flush()
       out.push(line)
@@ -168,7 +179,7 @@ export function createDevErrors(
 ) {
   const environment = vite.environments.client
   const hot = environment.hot
-  const { root } = vite.config
+  const { root, base } = vite.config
   /** a file of the site as the messages name it: relative to the site's directory */
   const short = (file: string) => {
     const relative = path.relative(root, file)
@@ -259,7 +270,7 @@ export function createDevErrors(
     let pathname: string
     try {
       const parsed = new URL(url)
-      pathname = parsed.pathname + parsed.search
+      pathname = withoutBase(parsed.pathname, base) + parsed.search
     } catch {
       return undefined
     }
@@ -384,7 +395,7 @@ export function createDevErrors(
         root,
         message: `Unhandled runtime error${place(main.own)}\n\n${errors[0]!.title}`,
         stack:
-          withoutDependencyFrames(main.stack) +
+          withoutDependencyFrames(main.stack, base) +
           (others.length
             ? `\n\n${others.length} more error${others.length === 1 ? "" : "s"} after this one:\n\n${others.join("\n")}`
             : ""),

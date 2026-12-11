@@ -18,31 +18,63 @@ import { pluginCommonJsDeps } from "./plugin-deps"
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
-/** Values exposed to the bundle like Gatsby's DefinePlugin globals. */
-function getDefines(stage: ViteStage): Record<string, string> {
-  const { config, program } = store.getState()
-  const prefixPaths = program.prefixPaths
-  const basePath = (prefixPaths && config.pathPrefix) || ""
-  const assetPrefix = (prefixPaths && config.assetPrefix) || ""
-  const pathPrefix = assetPrefix ? `${assetPrefix}${basePath}` : basePath
+/** what the defines of the runtime are made of (see {@link runtimeDefines}) */
+export interface RuntimeValues {
+  /** the prefix of the site's assets: `assetPrefix` + `pathPrefix` */
+  pathPrefix: string
+  /** the prefix of the site's pages: `pathPrefix` */
+  basePath: string
+  assetPrefix: string
+  trailingSlash: "always" | "never" | "ignore"
+  prefetch: "viewport" | "intent" | false
+  /** see `ProgramState.hosted` */
+  hosted: boolean
+  stage: ViteStage
+}
+
+/**
+ * The globals that goatly's runtime modules and the site's code read, like Gatsby's DefinePlugin
+ * ones: for goatly's own bundles ({@link getDefines}) and for a host that bundles components of the
+ * site itself (see `node/host.ts`).
+ */
+export function runtimeDefines(values: RuntimeValues): Record<string, string> {
   const defines: Record<string, string> = {
-    __PATH_PREFIX__: JSON.stringify(pathPrefix),
-    __BASE_PATH__: JSON.stringify(basePath),
-    __ASSET_PREFIX__: JSON.stringify(assetPrefix),
-    __TRAILING_SLASH__: JSON.stringify(config.trailingSlash),
-    __PREFETCH__: JSON.stringify(config.prefetch ?? "viewport"),
-    "process.env.BUILD_STAGE": JSON.stringify(stage),
+    __PATH_PREFIX__: JSON.stringify(values.pathPrefix),
+    __BASE_PATH__: JSON.stringify(values.basePath),
+    __ASSET_PREFIX__: JSON.stringify(values.assetPrefix),
+    __TRAILING_SLASH__: JSON.stringify(values.trailingSlash),
+    __PREFETCH__: JSON.stringify(values.prefetch),
+    // (see runtime/loader.ts: URLs without a page are the host's)
+    __HOSTED__: JSON.stringify(values.hosted),
+    "process.env.BUILD_STAGE": JSON.stringify(values.stage),
     "process.env.GATSBY_SLICES": JSON.stringify(false),
     // Libraries like @apollo/client 3.x read a global `__DEV__` that they set up in a
     // `sideEffects: false` module. Rolldown drops that setup when bundling (Gatsby's webpack
     // SSR build loads such packages from node_modules instead), so provide it here.
-    __DEV__: JSON.stringify(!stage.startsWith("build")),
+    __DEV__: JSON.stringify(!values.stage.startsWith("build")),
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)
       defines[`process.env.${key}`] = JSON.stringify(value)
   }
   return defines
+}
+
+/** Values exposed to the bundle like Gatsby's DefinePlugin globals. */
+function getDefines(stage: ViteStage): Record<string, string> {
+  const { config, program } = store.getState()
+  const prefixPaths = program.prefixPaths
+  const basePath = (prefixPaths && config.pathPrefix) || ""
+  const assetPrefix = (prefixPaths && config.assetPrefix) || ""
+  return runtimeDefines({
+    pathPrefix: assetPrefix ? `${assetPrefix}${basePath}` : basePath,
+    basePath,
+    assetPrefix,
+    trailingSlash: config.trailingSlash,
+    prefetch: config.prefetch ?? "viewport",
+    hosted: !!program.hosted,
+    stage,
+  })
 }
 
 /** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */

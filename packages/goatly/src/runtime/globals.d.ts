@@ -3,6 +3,7 @@ declare const __BASE_PATH__: string
 declare const __ASSET_PREFIX__: string
 declare const __TRAILING_SLASH__: "always" | "never" | "ignore"
 declare const __PREFETCH__: "viewport" | "intent" | false
+declare const __HOSTED__: boolean
 
 declare module "virtual:goatly/async-requires" {
   export const components: Record<string, () => Promise<any>>

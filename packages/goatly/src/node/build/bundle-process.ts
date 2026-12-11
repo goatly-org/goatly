@@ -34,6 +34,8 @@ export interface BundlerInit {
   directory: string
   prefixPaths?: boolean
   verbose?: boolean
+  /** the build is hosted (see `ProgramState.hosted`): the bundles are built for it */
+  hosted?: boolean
   renderer: RendererDescriptor | null
   cacheRun?: number
   /**

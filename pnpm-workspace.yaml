@@ -4,6 +4,7 @@ packages:
   - packages/goatly-redact/test/fixtures/*
   - packages/goatly-preact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
+  - packages/goatly-astro/test/fixtures/*
   - examples/*
   - www
 
