@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Versions the packages in packages/* from the pending changesets (.changeset/*.md), for a release
-// ("Releases" in CONTRIBUTING.md). The Version workflow (.github/workflows/version.yml) runs it on
-// every push to develop; scripts/release-pr.mjs then checks the result and makes the release pull
-// request from it.
+// ("Releases" in CONTRIBUTING.md). The Version workflow (.github/workflows/version.yml) runs it
+// on develop: weekly, by hand, and on pushes while the release pull request is open;
+// scripts/release-pr.mjs then checks the result and makes the release pull request from it.
 //
 //   node scripts/version.mjs
 //

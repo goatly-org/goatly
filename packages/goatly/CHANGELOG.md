@@ -1,5 +1,11 @@
 # goatly
 
+## 0.3.3
+
+### Patch Changes
+
+- [#223](https://github.com/goatly-org/goatly/pull/223) [`33dccc0`](https://github.com/goatly-org/goatly/commit/33dccc001ad9ca057616f603e9ce4fd2c06983fc) Thanks [@Pyrax](https://github.com/Pyrax)! - On a client-side navigation, restore the scroll position, scroll to the hash target and run `onRouteUpdate` once the new page has rendered, also with a renderer that renders it in a later pass than the root (such as Preact).
+
 ## 0.3.2
 
 ### Patch Changes
