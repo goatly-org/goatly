@@ -140,7 +140,10 @@ jobs:
       - name: Test the selection of the affected tests
         if: env.CHANGED != ''
         run: pnpm vitest run scripts/test
-      - run: pnpm test $CHANGED
+      # A test file on every CPU: by default Vitest keeps one free for its own process, which has
+      # next to nothing to do here (the tests wait for the builds they start). 4 test files at a
+      # time instead of 3 took 8% off a run on 4 CPUs.
+      - run: pnpm test --maxWorkers=100% $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths. Each only
