@@ -51,8 +51,8 @@
     "goatly": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.8",
-    "vite": "^8.4.1"
+    "tsdown": "^0.23.9",
+    "vite": "^8.4.2"
   },
   "peerDependencies": {
     "@vitejs/devtools": "~0.8.3",
