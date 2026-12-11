@@ -151,6 +151,22 @@ impl Loaded {
       .ctx(&format!("Could not load {path}"))?;
     Ok(Loaded { image: one_thread(image), _bytes })
   }
+
+  /// The image decoded into memory, `shrink` times smaller when it is a JPEG (see `shrunk`). It is
+  /// read from the top down (`access=sequential`), so the decoding runs in the pipeline that
+  /// copies it to memory, on one libvips worker (see `one_thread`): with random access, libvips'
+  /// loader would decode it into an image of its own first, on as many workers as libvips has
+  /// threads (one per CPU), which only take turns for the decoder.
+  fn decoded(self, path: &str, fail_on: &str, shrink: i32) -> VResult<VipsImage> {
+    let shrink = if shrink > 1 && loader_format(&self.image) == "jpeg" { shrink } else { 1 };
+    let Loaded { image, _bytes } = self;
+    drop(image);
+    let shrink = if shrink > 1 { format!(",shrink={shrink}") } else { String::new() };
+    let image =
+      VipsImage::new_from_buffer(&_bytes, &format!("fail-on={fail_on},access=sequential{shrink}"))
+        .ctx(&format!("Could not load {path}"))?;
+    VipsImage::image_copy_memory(one_thread(image)).ctx(&format!("Could not decode {path}"))
+  }
 }
 
 /// libjpeg's shrink-on-load for an image to be shrunk by `shrink`, as sharp chooses it (with its
@@ -190,18 +206,23 @@ pub fn process(path: &str, operations: &[Operation], options: &Options) -> VResu
   let loaded = load(path, &options.fail_on)?;
   let (width, height) = loaded.upright_size();
   let shrink = shrink_for(width, height, operations);
-  let loaded = loaded.shrunk(path, &options.fail_on, shrink)?;
-  let image = upright(&loaded)?;
+  // decoded once for all of them
+  let decoded = loaded.decoded(path, &options.fail_on, shrink)?;
+  let rotated = decoded.get_orientation() > 1;
+  let image = ops::autorot(&decoded).ctx("autorot")?;
   // the sizes of the outputs are those for the image as it is, not as it was decoded
   let size = if shrink > 1 { Some((width, height)) } else { None };
   if operations.len() == 1 {
-    // (streamed from the file's pixels as they're decoded)
     return Ok(vec![run(&image, &operations[0], options, size)
       .map_err(|e| format!("Processing {path} failed: {e}"))?]);
   }
-  // decoded once for all of them
-  let image =
-    Shared(VipsImage::image_copy_memory(image).ctx(&format!("Could not decode {path}"))?);
+  // (turned upright once for all of them too)
+  let image = if rotated {
+    VipsImage::image_copy_memory(image).ctx(&format!("Could not decode {path}"))?
+  } else {
+    image
+  };
+  let image = Shared(image);
   operations
     .par_iter()
     .map(|operation| run(image.get(), operation, options, size))

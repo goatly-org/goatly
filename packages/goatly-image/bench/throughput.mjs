@@ -45,6 +45,12 @@ fs.rmSync(out, { recursive: true, force: true })
 const ATTENTION = 17
 
 /**
+ * the name of each transform's output in its photo's directory: its page, width and format, the
+ * same however the outputs are grouped in jobs (quality.mjs compares the outputs by name)
+ */
+const names = new WeakMap()
+
+/**
  * the transforms of a photo's jobs, grouped as gatsbyImageData groups them: a job per format, or
  * (`byCall`) per call, the index page's and the photo page's
  */
@@ -52,18 +58,23 @@ function jobsOf(width, height, byCall) {
   const aspect = width / height
   const sizes = (widths) => [...new Set(widths.map((w) => Math.min(w, width)))]
   const groups = []
-  for (const format of formats) groups.push({ format, widths: sizes([150, 300, 600, 1200]) })
+  for (const format of formats)
+    groups.push({ page: "index", format, widths: sizes([150, 300, 600, 1200]) })
   for (const format of ["jpg", "webp"].filter((f) => formats.includes(f)))
-    groups.push({ format, widths: sizes([480, 960]) })
-  const jobs = groups.map(({ format, widths }) =>
-    widths.map((w) => ({
-      width: w,
-      height: Math.round(w / aspect),
-      toFormat: format,
-      fit: "cover",
-      cropFocus: ATTENTION,
-      background: "rgba(0,0,0,0)",
-    })),
+    groups.push({ page: "photo", format, widths: sizes([480, 960]) })
+  const jobs = groups.map(({ page, format, widths }) =>
+    widths.map((w) => {
+      const transform = {
+        width: w,
+        height: Math.round(w / aspect),
+        toFormat: format,
+        fit: "cover",
+        cropFocus: ATTENTION,
+        background: "rgba(0,0,0,0)",
+      }
+      names.set(transform, `${page}-${w}.${format}`)
+      return transform
+    }),
   )
   if (!byCall) return jobs
   return [jobs.slice(0, formats.length).flat(), jobs.slice(formats.length).flat()].filter(
@@ -90,8 +101,8 @@ async function sharpImpl() {
         inputPaths: [{ path: file }],
         outputDir: path.join(out, String(index)),
         args: {
-          operations: transforms.map((t, i) => ({
-            outputPath: `${i}-${t.width}.${t.toFormat}`,
+          operations: transforms.map((t) => ({
+            outputPath: names.get(t),
             args: options.healOptions(
               options.getPluginOptions(),
               options.createTransformObject(t),
@@ -121,7 +132,7 @@ async function libvipsImpl() {
         inputPaths: [file],
         outputDir: path.join(out, String(index)),
         args: {
-          operations: transforms.map((t, i) => ({
+          operations: transforms.map((t) => ({
             ...toNativeOperation(
               options.healOptions(
                 options.getPluginOptions(),
@@ -129,7 +140,7 @@ async function libvipsImpl() {
                 "jpg",
               ),
             ),
-            outputPath: `${i}-${t.width}.${t.toFormat}`,
+            outputPath: names.get(t),
           })),
           options: options.nativeOptions(options.getPluginOptions()),
         },
@@ -173,8 +184,8 @@ const used = process.cpuUsage(cpu)
 const byFormat = {}
 let pixels = 0
 for (const job of jobs)
-  for (const [i, t] of job.transforms.entries()) {
-    const file = path.join(out, String(job.index), `${i}-${t.width}.${t.toFormat}`)
+  for (const t of job.transforms) {
+    const file = path.join(out, String(job.index), names.get(t))
     const size = fs.statSync(file).size // (throws when an output is missing)
     byFormat[t.toFormat] ??= { count: 0, bytes: 0 }
     byFormat[t.toFormat].count++
