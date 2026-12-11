@@ -29,7 +29,7 @@ describe("setPluginStatus across runs", () => {
   afterEach(() => fs.rmSync(cacheDir, { recursive: true, force: true }))
 
   /** a "process": fresh modules on the same .cache */
-  async function start(nodesRestored = true) {
+  async function start({ nodesRestored = true, onPreInit = undefined as object | undefined } = {}) {
     vi.resetModules()
     const cache = await import("../src/node/cache")
     cache.setCacheRoot(cacheDir)
@@ -37,6 +37,11 @@ describe("setPluginStatus across runs", () => {
     const { store } = await import("../src/node/redux")
     const { getActionsForApi } = await import("../src/node/actions")
     const { restorePluginStatus } = await import("../src/node/plugin-status")
+    // (onPreInit runs before the cache is initialized and the status restored)
+    if (onPreInit)
+      getActionsForApi("onPreInit", { name: "gatsby-source-test" } as any).setPluginStatus(
+        onPreInit,
+      )
     await restorePluginStatus({ nodesRestored })
     const actions = getActionsForApi("sourceNodes", { name: "gatsby-source-test" } as any)
     return { cache, store, actions }
@@ -71,7 +76,7 @@ describe("setPluginStatus across runs", () => {
     await run.cache.commitCacheRun()
     run.cache.closeCaches()
 
-    run = await start(false)
+    run = await start({ nodesRestored: false })
     expect(run.store.getState().status.plugins).toEqual({})
     run.actions.setPluginStatus({ token: "b" })
     await run.cache.commitCacheRun()
@@ -79,6 +84,23 @@ describe("setPluginStatus across runs", () => {
 
     run = await start()
     expect(run.store.getState().status.plugins["gatsby-source-test"]?.token).toBe("b")
+    run.cache.closeCaches()
+  })
+
+  it("merges a status set in onPreInit over the restored one, and keeps it", async () => {
+    let run = await start()
+    run.actions.setPluginStatus({ token: "a", other: 1 })
+    await run.cache.commitCacheRun()
+    run.cache.closeCaches()
+
+    run = await start({ onPreInit: { token: "early" } })
+    const merged = { "gatsby-source-test": { token: "early", other: 1 } }
+    expect(run.store.getState().status.plugins).toEqual(merged)
+    await run.cache.commitCacheRun()
+    run.cache.closeCaches()
+
+    run = await start()
+    expect(run.store.getState().status.plugins).toEqual(merged)
     run.cache.closeCaches()
   })
 })
