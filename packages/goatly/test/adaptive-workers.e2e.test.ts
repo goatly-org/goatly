@@ -164,23 +164,16 @@ function expectAllPages(dir: string) {
     ).toContain(`<h1>Page <!-- -->${i}</h1>`)
 }
 
-/** the build's own memory (MB) while it plans its workers */
-function ownMemoryMb(dir: string): number {
-  const r = build(dir, { GOATLY_TEST_MEMORY: "0:64000" })
-  expect(r.code, r.out).toBe(0)
-  const own = Number(/this build uses (\d+) MB/.exec(r.out)?.[1])
-  expect(own).toBeGreaterThan(0)
-  return own
-}
-
 describe("adaptive query workers", () => {
   const dir = createSite()
+  /** the build's own memory (MB) while it plans its workers: the tests below leave little beside it */
   let own = 0
 
   it("start as many workers as fit, and keep them while memory is free", () => {
-    own = ownMemoryMb(dir)
     const r = build(dir, { GOATLY_TEST_MEMORY: "0:64000" })
     expect(r.code, r.out).toBe(0)
+    own = Number(/this build uses (\d+) MB/.exec(r.out)?.[1])
+    expect(own, r.out).toBeGreaterThan(0)
     expect(r.out).toMatch(/query workers follow the free memory: 3 of at most 3 to start/)
     expect(Math.min(...r.counts), r.trace).toBe(3)
     expect(r.out, r.trace).not.toMatch(/stopped a query worker/)
