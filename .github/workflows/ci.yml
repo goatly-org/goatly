@@ -232,22 +232,19 @@ jobs:
 
   # @goatly/image's prebuilt glibc and macOS addons (scripts/platform.mjs), which link the libvips of sharp's
   # @img/sharp-libvips-<platform> packages: built and tested on the runners the Publish workflow
-  # builds them on, without a system libvips (the check fails if the addon loads one)
+  # builds them on, without a system libvips (the check fails if the addon loads one).
+  # The macOS ones run on pushes to develop and on manual runs, not on pull requests: macOS runners
+  # are slow to get (a job waited 15 minutes, then GitHub cancelled it), and what they test, linking
+  # and loading on macOS, changes with the build setup only. The Version workflow's run on the
+  # release pull request is a manual run, so they run before every release, and a pull request that
+  # breaks them shows on develop right after its merge.
   image-prebuilt:
     name: Image addon (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x64-gnu
-            os: ubuntu-24.04
-          - target: linux-arm64-gnu
-            os: ubuntu-24.04-arm
-          - target: darwin-arm64
-            os: macos-15
-          - target: darwin-x64
-            os: macos-15-intel
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"}]' || '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"},{"target":"darwin-arm64","os":"macos-15"},{"target":"darwin-x64","os":"macos-15-intel"}]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -280,20 +277,18 @@ jobs:
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
-      # --system-libvips finds the pkg-config files of its keg-only dependencies). Pushes to develop
-      # and manual runs only: on pull requests the macOS runners are the scarce ones, and this keeps
-      # them to one job per platform.
+      # --system-libvips finds the pkg-config files of its keg-only dependencies)
       - name: Install Homebrew's libvips
-        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
+        if: matrix.target == 'darwin-arm64'
         run: brew install vips pkg-config
       - name: Build the addon against Homebrew's libvips
-        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
+        if: matrix.target == 'darwin-arm64'
         run: |
           pnpm --filter @goatly/image build:native --system-libvips -- --locked
           # it links Homebrew's libvips, not sharp's
           otool -L packages/goatly-image/native/goatly-image.darwin-arm64.node | tee /dev/stderr | grep -q "/opt/homebrew/.*libvips"
       - name: Image tests with Homebrew's libvips
-        if: matrix.target == 'darwin-arm64' && github.event_name != 'pull_request'
+        if: matrix.target == 'darwin-arm64'
         run: pnpm vitest run packages/goatly-image $CHANGED
 
   # the musl addons, in Alpine (scripts/musl.sh: the build, the check and the image tests), as the
