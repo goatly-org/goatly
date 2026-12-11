@@ -11,7 +11,9 @@ goatly implements Gatsby 5's **Node, SSR and Browser APIs with the same method s
 lifecycle, actions, node helpers, GraphQL data layer, `gatsby` exports, page creator and File System
 Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites and unmodified npm
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
-on it.
+on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
+with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -134,9 +136,12 @@ Both install prebuilt binaries as optional dependencies, so their scripts need n
 allowBuilds:
   lmdb: false
   msgpackr-extract: false
-peerDependencyRules:
-  allowAny: [gatsby] # the Gatsby plugins' peer dependency (otherwise pnpm warns)
+overrides:
+  "gatsby:peer": "*" # the Gatsby plugins' peer dependency (otherwise pnpm warns)
 ```
+
+(pnpm before 12.17 has no `:peer` overrides: use `peerDependencyRules: { allowAny: [gatsby] }`,
+which pnpm 12.28 and later report as deprecated.)
 
 (pnpm 10 only warns; it reads `allowBuilds` from 10.26 on.) Yarn and Bun need neither: Yarn warns
 about the peer dependency, Bun skips the install scripts (except sharp's, which it trusts by default).
@@ -695,6 +700,12 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+What plugins set with `setPluginStatus` (`store.getState().status.plugins`) is kept between runs,
+like Gatsby's restored redux state: it is stored with the plugin caches, so it becomes permanent with
+the run's nodes, is deleted with the caches and comes back only with the nodes (not for a datastore
+without `load()`). Source plugins keep their sync state there, e.g.
+gatsby-source-contentful's sync token, with which a cached build fetches only what changed, deleted
+entries included.
 Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
 output directory and input file contents resolves with its earlier result without running again
 (e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
@@ -800,6 +811,10 @@ are ignored with a warning.
   plugins).
 - **`/static/` URLs in develop** (files plugins write to `public/static`, e.g. processed images) are
   served before Vite, without its warning about its `publicDir` (the site's `static/`).
+- **Server-rendered pages in develop** go through Vite's `transformIndexHtml` (its client, the
+  plugins' tags) without the page's markup, which is put back afterwards: Vite would reformat its
+  `srcset`s (gatsby-remark-images), turn its inline module scripts into requests (gatsby-plugin-image)
+  and transform its inline styles, and React doesn't repair such differences when it hydrates.
 - **CommonJS dependencies of plugin packages** in develop: Vite doesn't pre-bundle plugin packages (so
   the site and their gatsby-browser files share one copy) and doesn't discover what files in
   node_modules import. So the CommonJS packages that a plugin's browser entry imports (its
@@ -822,6 +837,19 @@ are ignored with a warning.
   between builds (see API compatibility).
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
+- **Gatsby internals that source plugins import**: `gatsby/dist/datastore` (`getDataStore()`
+  with `getTypes`, `getNode`, `countNodes` and `iterateNodes`/`iterateNodesByType`, which return a
+  re-iterable `GatsbyIterable` with `slice`, `map`, `filter`, `concat` and `forEach`, plus
+  `getNodes`/`getNodesByType`) and `gatsby/dist/utils/get-cache` (`getCache`).
+- **The `RemoteFile` interface** (`resize`, `gatsbyImage`, `publicUrl` on the asset types of source
+  plugins, e.g. `ContentfulAsset`): goatly has no Image CDN, so it doesn't report Gatsby's
+  `image-cdn` feature, and gatsby-plugin-utils defines the interface and resolves its fields itself,
+  as on Gatsby without Image CDN: the builds download and transform the images with jobs
+  (`createJobV2` runs the `gatsby-worker` of the `resolve` directory a plugin passes with the job,
+  like Gatsby), and develop serves them from the `/_gatsby/image/` routes the source plugin adds in
+  `onCreateDevServer`. gatsby-source-contentful 8 (the Contentful starters) is tested with a mock
+  of Contentful's APIs (`test/contentful.e2e.test.ts`): rich text, `gatsbyImageData` with Images
+  API urls and placeholders, `resize`, and cached builds with its sync token.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -849,7 +877,8 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
 
 - Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
   move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
-- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN
+  (`RemoteFile` fields are processed locally, see [Compatibility shims](#compatibility-shims)).
 - Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
   The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
