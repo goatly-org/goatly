@@ -8,15 +8,15 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
  * The plugins of gatsby-starter-blog and of the blogs built from it, from npm and unchanged:
  * gatsby-transformer-remark with gatsby-remark-images, -responsive-iframe, -autolink-headers,
  * -prismjs, -copy-linked-files and -smartypants, gatsby-plugin-feed (its `query`/`serialize`
- * options, rss.xml in onPostBuild), gatsby-plugin-google-gtag and gatsby-plugin-catch-links, next
- * to gatsby-plugin-image/sharp. The fixture is test/fixtures/remark-blog, the starter's CommonJS
- * gatsby-config and gatsby-node with those plugins added.
+ * options, rss.xml in onPostBuild) and gatsby-plugin-catch-links, next to gatsby-plugin-image/sharp.
+ * The fixture is test/fixtures/remark-blog, the starter's CommonJS gatsby-config and gatsby-node
+ * with those plugins added. (gatsby-plugin-google-gtag, which these blogs add too, is tested in
+ * utility-plugins.e2e.test.ts, and develop's page markup in develop-page-markup.e2e.test.ts.)
  */
 
 const site = path.resolve(import.meta.dirname, "fixtures/remark-blog")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const PORT = 9435
-const DEV_PORT = 9436
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const head = (page: string) => {
@@ -38,19 +38,13 @@ function clean() {
 
 /**
  * Clicks the in-content link to /other/ (a plain `<a>` in the post's HTML, not a `Link`) and checks
- * that gatsby-plugin-catch-links turned it into a client-side navigation. In a production build,
- * also that gatsby-plugin-google-gtag's onRouteUpdate reported the page view (the plugin does
- * nothing in develop). Requests to Google are answered with an empty script, so the inline `gtag()`
- * stub of its gatsby-ssr only fills `dataLayer`, and the post's YouTube embed gets an empty page.
+ * that gatsby-plugin-catch-links turned it into a client-side navigation. The post's YouTube embed
+ * gets an empty page (no requests to the network).
  */
-async function checkCatchLinks(origin: string, { pageView }: { pageView: boolean }) {
+async function checkCatchLinks(origin: string) {
   const browser = await chromium.launch()
   try {
     const { page, errors } = await newPage(browser)
-    // (no requests to the network: gtag.js and the post's YouTube embed)
-    await page.route("https://www.googletagmanager.com/**", (route: any) =>
-      route.fulfill({ contentType: "text/javascript", body: "" }),
-    )
     await page.route("https://www.youtube.com/**", (route: any) =>
       route.fulfill({ contentType: "text/html", body: "" }),
     )
@@ -59,19 +53,9 @@ async function checkCatchLinks(origin: string, { pageView }: { pageView: boolean
     await page.evaluate(() => ((window as any).__notReloaded = true))
     await page.click('#post-body a[href="/other/"]')
     await page.waitForURL(`${origin}/other/`)
-    // (a cold dev server or a busy machine can take more than expect.poll's default second)
+    // (a busy machine can take more than expect.poll's default second)
     await expect.poll(() => page.textContent("h1"), { timeout: 10_000 }).toBe("The Other Post")
     expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(true)
-    if (!pageView) return expect(errors).toEqual([])
-    // gtag's onRouteUpdate sends the page view after a timeout
-    const pageViews = () =>
-      page.evaluate(() =>
-        ((window as any).dataLayer as IArguments[])
-          .map((args) => Array.from(args))
-          .filter((args) => args[0] === "event" && args[1] === "page_view")
-          .map((args) => (args[2] as { page_path: string }).page_path),
-      )
-    await expect.poll(pageViews, { timeout: 10_000 }).toContain("/other/")
     expect(errors).toEqual([])
   } finally {
     await browser.close()
@@ -155,14 +139,6 @@ describe("e2e: gatsby-starter-blog's plugins", () => {
       )
       expect(body).toContain("“How exciting!” — it’s the best.")
     })
-
-    it("puts the gtag.js script and its config into <head> (gatsby-plugin-google-gtag)", () => {
-      const h = head("hello-world/index.html")
-      expect(h).toContain(
-        '<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-FIXTURE123"></script>',
-      )
-      expect(h).toContain(`gtag('config', 'G-FIXTURE123', {"send_page_view":false});`)
-    })
   })
 
   describe.skipIf(!chromium)("gatsby serve", () => {
@@ -177,31 +153,6 @@ describe("e2e: gatsby-starter-blog's plugins", () => {
     afterAll(() => stopProcess(child))
 
     it("navigates client-side on clicks on links in the markdown (gatsby-plugin-catch-links)", () =>
-      checkCatchLinks(`http://localhost:${PORT}`, { pageView: true }))
-  })
-
-  describe.skipIf(!chromium)("develop", () => {
-    let child: ChildProcess | undefined
-    beforeAll(async () => {
-      clean()
-      child = spawn(process.execPath, [bin, "develop", "-p", String(DEV_PORT)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
-    })
-    afterAll(() => stopProcess(child))
-
-    it("leaves the server-rendered markup as React renders it (no Vite URL rewriting)", async () => {
-      const html = await (await fetch(`http://localhost:${DEV_PORT}/hello-world/`)).text()
-      // gatsby-remark-images' srcset keeps its line breaks, which Vite's transformIndexHtml
-      // would replace (a hydration mismatch, which the browser test below catches as an error)
-      expect(html).toMatch(/srcset="\/static\/[^"]+salty-egg\.png 158w,\n\/static\//)
-      // gatsby-plugin-image's inline module script stays inline
-      expect(html).toContain('<script type="module">const t="undefined"!=typeof HTMLImageElement')
-    })
-
-    it("navigates client-side on clicks on links in the markdown (gatsby-plugin-catch-links)", () =>
-      checkCatchLinks(`http://localhost:${DEV_PORT}`, { pageView: false }))
+      checkCatchLinks(`http://localhost:${PORT}`))
   })
 })

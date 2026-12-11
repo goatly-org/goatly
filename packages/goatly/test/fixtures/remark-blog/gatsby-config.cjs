@@ -1,6 +1,6 @@
 // gatsby-starter-blog's gatsby-config (Gatsby 5), CommonJS like the starter, with the remark
-// plugins, analytics and catch-links that the blogs built from it add (bchiang7/v4,
-// taniarascia.com, leonids, hero-blog). gatsby-plugin-offline is left out: goatly doesn't support it.
+// plugins and catch-links that the blogs built from it add (bchiang7/v4, taniarascia.com, leonids,
+// hero-blog; their analytics plugin, gatsby-plugin-google-gtag, is in the utility-plugins fixture). gatsby-plugin-offline is left out: goatly doesn't support it.
 // test/remark-blog.e2e.test.ts builds it.
 module.exports = {
   siteMetadata: {
@@ -38,10 +38,6 @@ module.exports = {
     },
     `gatsby-transformer-sharp`,
     `gatsby-plugin-sharp`,
-    {
-      resolve: `gatsby-plugin-google-gtag`,
-      options: { trackingIds: [`G-FIXTURE123`], pluginConfig: { head: true } },
-    },
     `gatsby-plugin-catch-links`,
     {
       resolve: `gatsby-plugin-feed`,

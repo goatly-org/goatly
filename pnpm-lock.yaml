@@ -736,9 +736,6 @@ importers:
       gatsby-plugin-feed:
         specifier: ^5.16.0
         version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
-      gatsby-plugin-google-gtag:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-plugin-image:
         specifier: ^3.16.0
         version: 3.16.0(@babel/core@7.29.16(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
@@ -3102,13 +3099,13 @@ packages:
     resolution: {integrity: sha512-+0bJTVIRFc13EOnEq8iPdXKDiCC6BmIBzHDLxzyEpWbfhHwOTnDgAPv51L4X0y7/mSbBLSfq+wDEEhXAyAKH2A==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
 
   gatsby-plugin-feed@5.16.0:
     resolution: {integrity: sha512-oKRmIbZjUS6TRRZJVP3n79jlqY5B99n4ovLxOrdrkWobmyGpIxUBRwUcIx8mrKz/7k9wxci3cdbn7pY9K18p9A==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
@@ -3202,7 +3199,7 @@ packages:
     resolution: {integrity: sha512-o/JUg4a6YF+e4BcA7L0YD/h8uc7EMFXdGBI7yGfVP6Sy5eG11+Bl23iMtlg0tSfNskbKL0Xa02kpwytzhCxr/g==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
@@ -3210,33 +3207,33 @@ packages:
     resolution: {integrity: sha512-jtQDjBLDMwoEcugT9TZp6Hpx08xLkrA3a6WfgOhErZUZBRkxuHS9pArmsE51Cq2F7EsOuAZbcC6c7AZ9btTqNg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
 
   gatsby-remark-images@7.16.0:
     resolution: {integrity: sha512-8BYxFLU4koQrA0SrGwOHpdrh19vsoRYHxDb7o9ISVQU8d+CIc+fatoKkImvrxeMzx22th+ubw0oXvUNZooUeaQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
       gatsby-plugin-sharp: ^5.0.0-next
 
   gatsby-remark-prismjs@7.16.0:
     resolution: {integrity: sha512-VdK1y46U24Cj2MfYxc9JCW8pviMiE0rD9XIVj36jibeUn93FEFR/iF3Nc5QWI45qmbgJS1gDQwtekrKE15mTlg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
       prismjs: ^1.15.0
 
   gatsby-remark-responsive-iframe@6.16.0:
     resolution: {integrity: sha512-AhDSdonkmt1itorM6PCci7V7mCi06UdxTnlsDx3HJXVaP5pinRBmMJtScQWqOkmXI48k1svWaQnc2/lr5krA/w==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
 
   gatsby-remark-smartypants@6.16.0:
     resolution: {integrity: sha512-qzJoQuNKmwebMrGgW2RkRpA1VxyxGDhS1KUGXZH1tDGO2FyYjpVEaL7FPmJRT7Lpsc4072/g+wFY/l26g7Y39w==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
-      gatsby: ^5.0.0-next
+      gatsby: '*'
 
   gatsby-sharp@1.16.0:
     resolution: {integrity: sha512-Xh2MwKtr9UYQnhlv5xpLXADRG6j/9dPgTLf010jNKQmvPsETkwZ3TZwnOpIgbGYJjg50rYzSCQ9RAuYXlqLmMA==}
