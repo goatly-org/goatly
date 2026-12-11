@@ -30,6 +30,15 @@ export function binaryName(platform = process.platform, arch = process.arch) {
  * The addons the package is published with: the Publish workflow builds them (and CI tests them)
  * on these platforms; src/node/native.ts has a copy of the list, for its error message
  */
+/**
+ * The oldest systems the prebuilt addons run on, those of the libvips they link (sharp's): glibc
+ * 2.28 (the oldest that Node 22's own Linux builds run on; scripts/build-native.mjs builds the
+ * glibc addons with cargo-zigbuild for it) and macOS 11 (arm64) and 10.15 (x64). musl addons need
+ * no version: their libvips asks for musl 1.2.5, which their build in Alpine has.
+ */
+export const oldestGlibc = "2.28"
+export const oldestMacos = { arm64: "11.0", x64: "10.15" }
+
 export const prebuilt = [
   "goatly-image.linux-x64-gnu.node",
   "goatly-image.linux-arm64-gnu.node",

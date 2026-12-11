@@ -83,15 +83,18 @@ install the one for the platform only:
 
 | Platform                                                             | libvips                              |
 | -------------------------------------------------------------------- | ------------------------------------ |
-| Linux, glibc 2.34 or later, x64 (Ubuntu 22.04+, Debian 12+, RHEL 9+) | `@img/sharp-libvips-linux-x64`       |
-| Linux, glibc 2.34 or later, arm64                                    | `@img/sharp-libvips-linux-arm64`     |
+| Linux, glibc 2.28 or later, x64 (Ubuntu 20.04+, Debian 10+, RHEL 8+) | `@img/sharp-libvips-linux-x64`       |
+| Linux, glibc 2.28 or later, arm64                                    | `@img/sharp-libvips-linux-arm64`     |
 | Linux, musl 1.2.5 or later, x64 (Alpine 3.20+)                       | `@img/sharp-libvips-linuxmusl-x64`   |
 | Linux, musl 1.2.5 or later, arm64 (Alpine 3.20+)                     | `@img/sharp-libvips-linuxmusl-arm64` |
-| macOS, arm64 (Apple silicon)                                         | `@img/sharp-libvips-darwin-arm64`    |
-| macOS, x64 (Intel)                                                   | `@img/sharp-libvips-darwin-x64`      |
+| macOS 11 or later, arm64 (Apple silicon)                             | `@img/sharp-libvips-darwin-arm64`    |
+| macOS 10.15 or later, x64 (Intel)                                    | `@img/sharp-libvips-darwin-x64`      |
 
-The addon looks for that package in `node_modules`, next to `@goatly/image` or in its own
-`node_modules` (npm, pnpm, Yarn with `nodeLinker: node-modules`, Bun; not Yarn Plug'n'Play). Keep
+These are the systems that libvips runs on, and the addons are built for them (the glibc ones
+with zig, for glibc 2.28). The addon looks for that package in `node_modules`: next to
+`@goatly/image`, in its own `node_modules`, or one `node_modules` up when `@goatly/image` is nested
+in a package's or in an npm workspace's `node_modules` (npm, pnpm, Yarn with
+`nodeLinker: node-modules`, Bun, Deno; not Yarn Plug'n'Play). Keep
 optional dependencies on (not `npm install --omit=optional`), and install `node_modules` on the
 platform that builds the site, not on another one (e.g. not copied from a Mac into a Linux
 container). The packages have no install scripts, so the package managers don't need to allow any.
@@ -133,7 +136,9 @@ platform, the first image fails with a message that says how to build one; witho
 with one that says how to install it.
 
 CI builds and tests the prebuilt addons on their platforms (the macOS ones on `develop`, not in
-pull requests), and addons built from source against the system's libvips on Linux (x64, apt) and
+pull requests): they need no newer glibc or macOS than the table says (and the glibc ones load on
+Debian 11), and load with sharp's libvips where npm, pnpm and npm workspaces put it. It also tests addons built
+from source against the system's libvips on Linux (x64, apt) and
 macOS (arm64, Homebrew; on `develop`). Windows builds use the same code, but CI doesn't build them.
 
 ## Usage

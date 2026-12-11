@@ -53,13 +53,26 @@ fn link_sharp_libvips(dir: &Path) {
   }
   println!("cargo:rustc-link-search=native={}", out.display());
 
-  // where the addon finds the library at runtime: the package next to @goatly/image, in its
-  // node_modules/@img (npm, Yarn and Bun hoist it there; pnpm links it there in its store), or
-  // nested in @goatly/image's own node_modules (npm, when another version is hoisted; this
-  // repository's workspace). The addon is in @goatly/image/native/.
+  // where the addon finds the library at runtime (the addon is in @goatly/image/native/; the first
+  // directory that has the library wins, and its file name holds libvips' version, so a library of
+  // another version is never taken):
+  // - next to @goatly/image, in the same node_modules (npm, Yarn and Bun hoist it there; pnpm, Bun's
+  //   and npm's isolated installs and Deno link it there in their stores)
+  // - in @goatly/image's own node_modules (npm, when another version is hoisted; this repository)
+  // - one node_modules up, where npm hoists it when @goatly/image is nested: in a package's
+  //   node_modules (another version of @goatly/image at the top), unscoped or scoped
+  // - the node_modules of the directory one or two levels up, where npm workspaces hoist it when
+  //   @goatly/image is in a workspace's own node_modules (another version at the root)
   let package = dir.file_name().unwrap().to_string_lossy().into_owned();
   let origin = if cfg!(target_os = "macos") { "@loader_path" } else { "$ORIGIN" };
-  for prefix in ["../../..", "../node_modules"] {
+  for prefix in [
+    "../../..",
+    "../node_modules",
+    "../../../../..",
+    "../../../../../..",
+    "../../../../../node_modules",
+    "../../../../../../node_modules",
+  ] {
     println!("cargo:rustc-cdylib-link-arg=-Wl,-rpath,{origin}/{prefix}/@img/{package}/lib");
   }
 }

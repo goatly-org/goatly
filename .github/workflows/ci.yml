@@ -269,11 +269,28 @@ jobs:
           key: cargo-sharp-libvips-${{ matrix.os }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # zig and cargo-zigbuild (pinned by hash), with which build-native.mjs builds the glibc addons
+      # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
+      - name: Install zig
+        if: endsWith(matrix.target, '-gnu')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - run: pnpm --filter @goatly/image build:native -- --locked
       - name: Check the addon
         env:
           ADDON: goatly-image.${{ matrix.target }}.node
         run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+      # and on an older glibc than the runner's (Debian 11's 2.31), where an addon built by cargo
+      # alone would not load
+      - name: Check the addon on Debian 11
+        if: endsWith(matrix.target, '-gnu')
+        env:
+          ADDON: goatly-image.${{ matrix.target }}.node
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e ADDON
+          node:22-bullseye node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs

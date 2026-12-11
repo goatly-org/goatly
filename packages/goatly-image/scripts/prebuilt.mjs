@@ -6,14 +6,16 @@
 //                                                 the addon is for: it is the one named, it loads
 //                                                 libvips from sharp's @img/sharp-libvips-<platform>
 //                                                 package (not the system's), and resizes an image
+//                                                 (and the checks of verify for this addon)
 //   node scripts/prebuilt.mjs verify              before packing: native/ holds exactly the
-//                                                 prebuilt addons, each built for its platform, and
+//                                                 prebuilt addons, each built for its platform and
+//                                                 the oldest glibc or macOS its libvips runs on, and
 //                                                 each platform's libvips package is an optional
 //                                                 dependency at an exact version
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
-import { binaryName, prebuilt } from "./platform.mjs"
+import { binaryName, oldestGlibc, oldestMacos, prebuilt } from "./platform.mjs"
 
 const root = path.join(import.meta.dirname, "..")
 const nativeDir = path.join(root, "native")
@@ -33,12 +35,12 @@ function fail(message) {
   process.exit(1)
 }
 
-// the shared libraries an ELF64 little-endian file needs (DT_NEEDED in its dynamic section)
-function elfNeeded(data) {
+// the sections of an ELF64 little-endian file
+function elfSections(data) {
   const shoff = Number(data.readBigUInt64LE(0x28))
   const shentsize = data.readUInt16LE(0x3a)
   const shnum = data.readUInt16LE(0x3c)
-  const section = (i) => {
+  return Array.from({ length: shnum }, (_, i) => {
     const at = shoff + i * shentsize
     return {
       type: data.readUInt32LE(at + 4),
@@ -46,21 +48,65 @@ function elfNeeded(data) {
       size: Number(data.readBigUInt64LE(at + 0x20)),
       link: data.readUInt32LE(at + 0x28),
     }
-  }
+  })
+}
+
+const cString = (data, start) => data.toString("latin1", start, data.indexOf(0, start))
+
+// the shared libraries an ELF64 little-endian file needs (DT_NEEDED in its dynamic section)
+function elfNeeded(data) {
+  const sections = elfSections(data)
   const needed = []
-  for (let i = 0; i < shnum; i++) {
-    const dynamic = section(i)
-    if (dynamic.type !== 6) continue // SHT_DYNAMIC
-    const strings = section(dynamic.link)
+  for (const dynamic of sections.filter((s) => s.type === 6)) {
+    // SHT_DYNAMIC
+    const strings = sections[dynamic.link]
     for (let at = dynamic.offset; at + 16 <= dynamic.offset + dynamic.size; at += 16) {
       const tag = data.readBigInt64LE(at)
       if (tag === 0n) break // DT_NULL
       if (tag !== 1n) continue // DT_NEEDED
-      const start = strings.offset + Number(data.readBigUInt64LE(at + 8))
-      needed.push(data.toString("latin1", start, data.indexOf(0, start)))
+      needed.push(cString(data, strings.offset + Number(data.readBigUInt64LE(at + 8))))
     }
   }
   return needed
+}
+
+// the symbol versions an ELF64 little-endian file needs from its libraries (GLIBC_2.28…), from its
+// version needs (SHT_GNU_verneed: Elf64_Verneed entries, each with its Elf64_Vernaux entries)
+function elfVersionsNeeded(data) {
+  const sections = elfSections(data)
+  const versions = []
+  for (const verneed of sections.filter((s) => s.type === 0x6ffffffe)) {
+    const strings = sections[verneed.link]
+    for (let at = verneed.offset, next = 1; next; at += next) {
+      const count = data.readUInt16LE(at + 2)
+      for (let aux = at + data.readUInt32LE(at + 8), i = 0; i < count; i++) {
+        versions.push(cString(data, strings.offset + data.readUInt32LE(aux + 8)))
+        aux += data.readUInt32LE(aux + 12)
+      }
+      next = data.readUInt32LE(at + 12)
+    }
+  }
+  return versions
+}
+
+// the oldest macOS a Mach-O 64-bit file runs on ("11.0"), from LC_BUILD_VERSION or
+// LC_VERSION_MIN_MACOSX
+function machoMinimumMacos(data) {
+  let at = 32
+  for (let i = 0; i < data.readUInt32LE(16); i++) {
+    const cmd = data.readUInt32LE(at)
+    const version =
+      cmd === 0x32 ? data.readUInt32LE(at + 12) : cmd === 0x24 ? data.readUInt32LE(at + 8) : null
+    if (version !== null) return `${version >>> 16}.${(version >> 8) & 0xff}`
+    at += data.readUInt32LE(at + 4)
+  }
+  return null
+}
+
+// "2.34" > "2.28"
+const newer = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number))
+  return x[0] !== y[0] ? x[0] > y[0] : (x[1] ?? 0) > (y[1] ?? 0)
 }
 
 // what the file says it is built for: "linux-x64-gnu", "linux-arm64-musl", "darwin-x64"… or null
@@ -99,6 +145,8 @@ function libvipsPackageOf(name) {
   return `@img/sharp-libvips-${platform === "linux" && abi === "musl" ? "linuxmusl" : platform}-${arch}`
 }
 
+// checks that the addon `name` in native/ is built for its platform, and for the oldest systems
+// its libvips runs on (scripts/platform.mjs); returns its file and what it runs on
 function checkHeader(name) {
   const file = path.join(nativeDir, name)
   if (!fs.existsSync(file)) fail(`${name}: not in ${nativeDir}`)
@@ -106,13 +154,35 @@ function checkHeader(name) {
   if (actual !== platformOf(name)) {
     fail(`${name}: built for ${actual ?? "an unknown platform"}, not ${platformOf(name)}`)
   }
-  return file
+  const data = fs.readFileSync(file)
+  let runsOn = "musl"
+  if (actual.endsWith("-gnu")) {
+    const glibc = elfVersionsNeeded(data)
+      .filter((v) => v.startsWith("GLIBC_2."))
+      .map((v) => v.slice("GLIBC_".length))
+      .reduce((a, b) => (newer(b, a) ? b : a), "2.0")
+    if (newer(glibc, oldestGlibc)) {
+      fail(
+        `${name}: needs glibc ${glibc}, not ${oldestGlibc} as its libvips (build it with cargo-zigbuild installed)`,
+      )
+    }
+    runsOn = `glibc ${glibc}`
+  } else if (actual.startsWith("darwin-")) {
+    const oldest = oldestMacos[actual.slice("darwin-".length)]
+    const minimum = machoMinimumMacos(data)
+    if (!minimum || newer(minimum, oldest)) {
+      fail(`${name}: needs macOS ${minimum ?? "(unknown)"}, not ${oldest} as its libvips`)
+    }
+    runsOn = `macOS ${minimum}`
+  }
+  return { file, runsOn }
 }
 
 async function smoke(name) {
   if (!prebuilt.includes(name)) fail(`${name}: not a prebuilt addon (${prebuilt.join(", ")})`)
   if (binaryName() !== name) fail(`${name}: this machine builds ${binaryName()}`)
-  const native = createRequire(import.meta.url)(checkHeader(name))
+  const { file, runsOn } = checkHeader(name)
+  const native = createRequire(import.meta.url)(file)
   // the libraries the process has loaded: libvips from the package, no other libvips
   const loaded = process.report.getReport().sharedObjects
   const bundled = loaded.find((f) =>
@@ -134,7 +204,7 @@ async function smoke(name) {
     fail(`resizing ${photo} to a 64 px WebP gave ${JSON.stringify({ ...out, data: undefined })}`)
   }
   console.log(
-    `${name}: loads libvips ${info.vips} from ${bundled} (writes ${info.formats.join(", ")}), resizes`,
+    `${name}: ${runsOn}, loads libvips ${info.vips} from ${bundled} (writes ${info.formats.join(", ")}), resizes`,
   )
 }
 
@@ -157,10 +227,8 @@ function verify() {
   const extra = found.filter((f) => !prebuilt.includes(f))
   if (extra.length > 0) fail(`not prebuilt addons, in ${nativeDir}: ${extra.join(", ")}`)
   for (const name of prebuilt) {
-    checkHeader(name)
-    console.log(
-      `${name}: ${platformOf(name)}, ${fs.statSync(path.join(nativeDir, name)).size} bytes`,
-    )
+    const { file, runsOn } = checkHeader(name)
+    console.log(`${name}: ${platformOf(name)}, ${runsOn}, ${fs.statSync(file).size} bytes`)
   }
 }
 
