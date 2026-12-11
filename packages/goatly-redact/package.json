@@ -1,6 +1,6 @@
 {
   "name": "@goatly/redact",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "Render a goatly site with TanStack Redact instead of react-dom: smaller browser bundles and faster hydration (opt-in, experimental)",
   "keywords": [
     "goatly",
@@ -44,8 +44,8 @@
     "@types/react-dom": "^19.2.0",
     "goatly": "workspace:*",
     "rolldown": "^1.4.0",
-    "tsdown": "^0.23.8",
-    "vite": "^8.4.1"
+    "tsdown": "^0.23.9",
+    "vite": "^8.4.2"
   },
   "peerDependencies": {
     "@tanstack/redact": "0.3.1",

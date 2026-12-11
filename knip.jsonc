@@ -46,6 +46,11 @@
       // test/use-id.test.ts loads React from goatly's dependencies
       "ignoreDependencies": ["react", "react-dom"],
     },
+    "packages/goatly-preact": {
+      "tsdown": false,
+      "entry": ["src/index.ts", "src/renderer.ts", "src/runtime/{shared,server,client,refresh}.ts"],
+      "project": ["src/**", "test/**"],
+    },
     "packages/goatly-image": {
       "entry": ["scripts/*.mjs", "bench/*.mjs"],
       // not imported: goatly ("gatsby") is a dependency so that `pnpm -r build` builds it first.
@@ -68,7 +73,20 @@
     },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
-      "gatsby": true,
+      // the Gatsby plugin's files, also as .mjs and .cjs (the fixtures are ES modules)
+      "gatsby": {
+        "config": [
+          "gatsby-{config,node}.{js,mjs,cjs,jsx,ts,tsx}",
+          "plugins/**/gatsby-node.{js,mjs,cjs,jsx,ts,tsx}",
+        ],
+        "entry": [
+          "gatsby-{browser,ssr}.{js,mjs,cjs,jsx,ts,tsx}",
+          "src/api/**/*.{js,ts}",
+          "src/pages/**/*.{js,jsx,ts,tsx}",
+          "src/templates/**/*.{js,jsx,ts,tsx}",
+          "src/html.{js,jsx,ts,tsx}",
+        ],
+      },
       // served by the sites (Script tests)
       "entry": ["static/*.js"],
       // kitchen-sink's local plugin, in its plugins directory

@@ -1,6 +1,6 @@
 {
   "name": "goatly",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "A Gatsby-compatible static site generator built on Vite, Rolldown and React 18/19 – drop-in replacement for Gatsby's Node, SSR and Browser APIs.",
   "keywords": [
     "gatsby",
@@ -76,7 +76,7 @@
     "picomatch": "^4.0.7",
     "sirv": "^3.0.2",
     "tinyglobby": "^0.2.17",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "devDependencies": {
     "@gql.tada/internal": "1.3.0",
@@ -88,7 +88,7 @@
     "pino": "^10.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.8",
+    "tsdown": "^0.23.9",
     "typescript": "^6.0.3",
     "winston": "^3.19.0"
   },

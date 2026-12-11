@@ -1,6 +1,6 @@
 {
   "name": "@goatly/devtools",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "A Vite DevTools panel for goatly develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI for logfile stores saved on disk",
   "keywords": [
     "devtools",
@@ -45,17 +45,17 @@
   "devDependencies": {
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
-    "@vitejs/devtools": "0.8.3",
-    "@vitejs/devtools-kit": "0.8.3",
+    "@vitejs/devtools": "0.9.1",
+    "@vitejs/devtools-kit": "0.9.1",
     "@vitejs/plugin-react": "^6.3.1",
     "goatly": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.8",
-    "vite": "^8.4.1"
+    "tsdown": "^0.23.9",
+    "vite": "^8.4.2"
   },
   "peerDependencies": {
-    "@vitejs/devtools": "~0.8.3",
+    "@vitejs/devtools": "~0.9.1",
     "goatly": "*",
     "vite": ">=8"
   },
