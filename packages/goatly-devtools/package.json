@@ -45,8 +45,8 @@
   "devDependencies": {
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
-    "@vitejs/devtools": "0.8.3",
-    "@vitejs/devtools-kit": "0.8.3",
+    "@vitejs/devtools": "0.9.1",
+    "@vitejs/devtools-kit": "0.9.1",
     "@vitejs/plugin-react": "^6.3.1",
     "goatly": "workspace:*",
     "react": "^19.3.1",
@@ -55,7 +55,7 @@
     "vite": "^8.4.2"
   },
   "peerDependencies": {
-    "@vitejs/devtools": "~0.8.3",
+    "@vitejs/devtools": "~0.9.1",
     "goatly": "*",
     "vite": ">=8"
   },
