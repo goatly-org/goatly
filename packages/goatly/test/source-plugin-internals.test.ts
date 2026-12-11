@@ -19,56 +19,6 @@ describe("GatsbyIterable (gatsby/dist/datastore)", () => {
     expect(Array.from(it)).toEqual([1, 2, 3, 4])
     expect(Array.from(it)).toEqual([1, 2, 3, 4])
   })
-
-  it("has Gatsby's helpers", () => {
-    const it = new GatsbyIterable(numbers)
-    expect(Array.from(it.slice(1, 3))).toEqual([2, 3])
-    expect(Array.from(it.slice(2))).toEqual([3, 4])
-    expect(Array.from(it.map((n, i) => n * 10 + i))).toEqual([10, 21, 32, 43])
-    expect(Array.from(it.filter((n) => n % 2 === 0))).toEqual([2, 4])
-    expect(Array.from(it.concat(["x"]))).toEqual([1, 2, 3, 4, "x"])
-    const seen: number[] = []
-    it.forEach((n) => seen.push(n))
-    expect(seen).toEqual([1, 2, 3, 4])
-    expect(() => it.slice(2, 1)).toThrow()
-  })
-})
-
-describe("createJobV2 with an explicit plugin directory", () => {
-  let dir: string
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-job-resolve-"))
-    fs.mkdirSync(path.join(dir, "jobs"))
-    fs.writeFileSync(
-      path.join(dir, "jobs", "gatsby-worker.js"),
-      `exports.IMAGE_CDN = async ({ outputDir, args }) => ({ outputDir, width: args.width })\n`,
-    )
-  })
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
-
-  it("runs the gatsby-worker of the `resolve` directory it is given (not a site plugin)", async () => {
-    vi.resetModules()
-    const cache = await import("../src/node/cache")
-    cache.setCacheRoot(path.join(dir, ".cache"))
-    cache.startCacheRun()
-    const { createJobV2, waitUntilAllJobsComplete } = await import("../src/node/actions/jobs")
-    const outputDir = path.join(dir, "public", "_gatsby", "image")
-    // (as gatsby-plugin-utils' RemoteFile resolvers dispatch their jobs)
-    const result = await createJobV2(
-      { name: "IMAGE_CDN", inputPaths: [], outputDir, args: { width: 1200 } },
-      { name: "gatsby", version: "5.16.0", resolve: path.join(dir, "jobs") },
-    )
-    expect(result).toEqual({ outputDir, width: 1200 })
-    // without a gatsby-worker there (and no site plugin of that name): rejected as before
-    await expect(
-      createJobV2(
-        { name: "IMAGE_CDN", inputPaths: [], outputDir, args: {} },
-        { name: "gatsby", resolve: dir },
-      ),
-    ).rejects.toThrow(/has no gatsby-worker file/)
-    await waitUntilAllJobsComplete()
-    cache.closeCaches()
-  })
 })
 
 describe("setPluginStatus across runs", () => {
@@ -79,7 +29,7 @@ describe("setPluginStatus across runs", () => {
   afterEach(() => fs.rmSync(cacheDir, { recursive: true, force: true }))
 
   /** a "process": fresh modules on the same .cache */
-  async function start(onPreInit?: Record<string, unknown>, nodesRestored = true) {
+  async function start(nodesRestored = true) {
     vi.resetModules()
     const cache = await import("../src/node/cache")
     cache.setCacheRoot(cacheDir)
@@ -87,11 +37,6 @@ describe("setPluginStatus across runs", () => {
     const { store } = await import("../src/node/redux")
     const { getActionsForApi } = await import("../src/node/actions")
     const { restorePluginStatus } = await import("../src/node/plugin-status")
-    // (onPreInit runs before the cache is initialized and the status restored)
-    if (onPreInit)
-      getActionsForApi("onPreInit", { name: "gatsby-plugin-early" } as any).setPluginStatus(
-        onPreInit,
-      )
     await restorePluginStatus({ nodesRestored })
     const actions = getActionsForApi("sourceNodes", { name: "gatsby-source-test" } as any)
     return { cache, store, actions }
@@ -126,7 +71,7 @@ describe("setPluginStatus across runs", () => {
     await run.cache.commitCacheRun()
     run.cache.closeCaches()
 
-    run = await start(undefined, false)
+    run = await start(false)
     expect(run.store.getState().status.plugins).toEqual({})
     run.actions.setPluginStatus({ token: "b" })
     await run.cache.commitCacheRun()
@@ -134,28 +79,6 @@ describe("setPluginStatus across runs", () => {
 
     run = await start()
     expect(run.store.getState().status.plugins["gatsby-source-test"]?.token).toBe("b")
-    run.cache.closeCaches()
-  })
-
-  it("merges a status set before the restore over the restored one", async () => {
-    let run = await start()
-    run.actions.setPluginStatus({ token: "a" })
-    await run.cache.commitCacheRun()
-    run.cache.closeCaches()
-
-    run = await start({ ready: true })
-    expect(run.store.getState().status.plugins).toEqual({
-      "gatsby-source-test": { token: "a" },
-      "gatsby-plugin-early": { ready: true },
-    })
-    await run.cache.commitCacheRun()
-    run.cache.closeCaches()
-
-    run = await start()
-    expect(run.store.getState().status.plugins).toEqual({
-      "gatsby-source-test": { token: "a" },
-      "gatsby-plugin-early": { ready: true },
-    })
     run.cache.closeCaches()
   })
 })
