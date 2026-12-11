@@ -352,9 +352,10 @@ jobs:
         run: >-
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e ADDON
           node:22-bullseye-slim node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
-      # for the pull requests' runs (a key that is there already stays)
+      # for the pull requests' runs (a key that is there already stays); not the macOS ones, which
+      # don't run on pull requests
       - name: Save the addon
-        if: steps.addon.outputs.cache-hit != 'true'
+        if: steps.addon.outputs.cache-hit != 'true' && !startsWith(matrix.target, 'darwin-')
         uses: actions/cache/save@v5
         with:
           path: packages/goatly-image/native/${{ env.ADDON }}
