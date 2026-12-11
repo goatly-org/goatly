@@ -1,5 +1,5 @@
 import type { GatsbySSR } from "gatsby"
-import { PageWrapper, RootWrapper } from "./src/wrappers"
+import { DeferredRoot, PageWrapper, RootWrapper } from "./src/wrappers"
 
 // like gatsby-plugin-styled-components: per-page state keyed by the pathname wrapRootElement gets,
 // read back in onRenderBody (Gatsby passes the page path to both, also for matchPath pages)
@@ -7,7 +7,11 @@ const wrappedPathnames = new Set<string>()
 
 export const wrapRootElement: GatsbySSR["wrapRootElement"] = ({ element, pathname }) => {
   wrappedPathnames.add(pathname)
-  return <RootWrapper>{element}</RootWrapper>
+  return (
+    <RootWrapper>
+      {pathname === "/deferred-root/" ? <DeferredRoot>{element}</DeferredRoot> : element}
+    </RootWrapper>
+  )
 }
 
 export const wrapPageElement: GatsbySSR["wrapPageElement"] = ({ element, props }) => (

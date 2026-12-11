@@ -85,9 +85,17 @@ async function navigation(path) {
   const link = page.locator('a[href^="/posts/"]').first()
   await link.hover() // like a user: Gatsby prefetches the page on hover
   await page.waitForLoadState("networkidle")
+  // (the first page's onRouteUpdate has set one already)
+  const before = await page.evaluate(
+    () => performance.getEntriesByName("goatly:route-update").length,
+  )
   await page.evaluate(() => performance.mark("goatly:click"))
   await link.click()
-  await waitForMark(page, "goatly:route-update")
+  await page.waitForFunction(
+    (n) => performance.getEntriesByName("goatly:route-update").length > n,
+    before,
+    { timeout: 60_000 },
+  )
   const ms = await page.evaluate(
     () =>
       performance.getEntriesByName("goatly:route-update").at(-1).startTime -
