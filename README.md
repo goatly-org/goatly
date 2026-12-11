@@ -105,7 +105,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.2",
+    "gatsby": "npm:goatly@^0.3.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -118,7 +118,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.3.2) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.3.3) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -145,7 +145,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.3.2`.
+`yarn add gatsby@npm:goatly@^0.3.3`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](examples/blog).)
 
@@ -791,6 +791,12 @@ are ignored with a warning.
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
   site's transforms, like Gatsby compiles the packages that use gatsby).
+- **The error overlay** in develop is Vite's. Besides Vite's own errors it shows uncaught errors in
+  the browser (mapped to the source file), pages that failed to render on the server (which
+  `gatsby build` fails on) and errors in the site's queries, each with a code frame and a link that
+  opens the file in the editor. Further errors are listed below the first, each with its place. A
+  page that crashed starts again once the error is fixed, and a
+  page component whose query has an error keeps its last good query meanwhile, as in Gatsby.
 - **Hydration mismatches** in develop are printed in the terminal (page path, message, component stack),
   not only in the browser console – including React 18's attribute warnings (e.g. `className did not
   match`), which React does not repair: the DOM keeps the server value.

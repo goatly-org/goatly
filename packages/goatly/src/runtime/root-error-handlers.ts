@@ -13,7 +13,11 @@ type Runner = Pick<ReturnType<typeof createApiRunner>, "apiRunner" | "hasApi">
  * with React 19, errors caught by a boundary are not logged and uncaught ones do not reach
  * `reportError` (`window.onerror`). Here sites that do not use the APIs keep React's defaults.
  */
-export function rootErrorHandlers(runner: Runner): {
+export function rootErrorHandlers(
+  runner: Runner,
+  /** develop: an uncaught error that the root option keeps from `window` (see dev-errors.ts) */
+  reportUncaught?: (error: unknown) => void,
+): {
   onCaughtError?: RootErrorHandler
   onUncaughtError?: RootErrorHandler
 } {
@@ -26,6 +30,7 @@ export function rootErrorHandlers(runner: Runner): {
     onUncaughtError: runner.hasApi("onUncaughtError")
       ? (error, errorInfo) => {
           console.error("Uncaught error:", error, errorInfo)
+          reportUncaught?.(error)
           runner.apiRunner("onUncaughtError", { error, errorInfo })
         }
       : undefined,

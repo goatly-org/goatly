@@ -89,5 +89,10 @@ export function createDevSsrRunner(environment: DevEnvironment): ModuleRunner {
   const nullLoader = environment.config.plugins.find((p) => p.name === NULL_LOADER_PLUGIN)
   const api = nullLoader?.api as NullLoaderPluginApi | undefined
   const isNullModule = api && ((file: string) => api.isNullModule("server", file))
-  return createServerModuleRunner(environment, { evaluator: new InteropEvaluator(isNullModule) })
+  return createServerModuleRunner(environment, {
+    evaluator: new InteropEvaluator(isNullModule),
+    // (Vite's default relies on process.setSourceMapsEnabled, which Bun has but does not apply to
+    // the runner's code: this maps the stacks of errors on both)
+    sourcemapInterceptor: "prepareStackTrace",
+  })
 }
