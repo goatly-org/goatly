@@ -70,5 +70,10 @@ class InteropEvaluator extends ESModulesEvaluator {
 
 /** Module runner for dev SSR: Vite's default runner, plus CommonJS default-import interop for externals. */
 export function createDevSsrRunner(environment: DevEnvironment): ModuleRunner {
-  return createServerModuleRunner(environment, { evaluator: new InteropEvaluator() })
+  return createServerModuleRunner(environment, {
+    evaluator: new InteropEvaluator(),
+    // (Vite's default relies on process.setSourceMapsEnabled, which Bun has but does not apply to
+    // the runner's code: this maps the stacks of errors on both)
+    sourcemapInterceptor: "prepareStackTrace",
+  })
 }
