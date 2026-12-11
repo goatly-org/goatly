@@ -44,8 +44,8 @@ npm install --save-dev @types/react @types/react-dom   # TypeScript only
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.2",
-    "@goatly/preact": "^0.3.2",
+    "gatsby": "npm:goatly@^0.3.3",
+    "@goatly/preact": "^0.3.3",
     "preact": "^11.3.0",
     "preact-render-to-string": "^6.8.4"
   },
@@ -154,14 +154,15 @@ the build with a list of the valid ones.
   (`GOATLY_RENDER_TIMEOUT=<seconds>`, `0` turns it off) and the page fails with an explanation.
   Create the promise at module level or in a component above the boundary.
 - **Effects run after the next frame.** Preact runs `useEffect` callbacks once the browser has
-  painted the next frame (up to a frame later than React), and goatly's `onRouteUpdate` with them.
-  A navigation that starts before the previous one's `onRouteUpdate` ran replaces its history entry,
+  painted the next frame (up to a frame later than React), and goatly's `onInitialClientRender` with
+  them. A navigation that starts before the previous one's effects ran replaces its history entry,
   as a redirect from a page's effect does.
 - **Context updates render in a later pass.** Preact re-renders the consumers of a context that
-  changed after the component that provides it, not in the same pass. goatly's runtime waits for
-  the new page before it restores the scroll position and calls `onRouteUpdate`, so navigations
-  behave as with react-dom; code of the site that relies on React's order of effects across a
-  context change may see a different order.
+  changed after the component that provides it, not in the same pass. goatly restores the scroll
+  position and calls `onRouteUpdate` from the component that renders the page (inside
+  `wrapRootElement`, as Gatsby does), once the new page is in the document, and moves the focus to
+  the new page after its effects, so navigations behave as with react-dom; code of the site that
+  relies on React's order of effects across a context change may see a different order.
 - **`React.version`** is the React version `preact/compat` implements (`19.0.0` with Preact 11).
 
 ## Benchmarks
@@ -211,10 +212,11 @@ renderer that alternated. "Hydrated" is the time from the start of the navigatio
 | `/posts/post-1/`: hydrated                     | 165.1 ms | 125.0 ms | 133.6 ms |        **−19%** |
 | `/posts/post-1/`: main-thread script time      |  53.2 ms |  14.8 ms |  16.9 ms |        **−68%** |
 | `/posts/post-1/`: main-thread tasks            | 160.2 ms | 138.6 ms | 131.0 ms |            −18% |
-| Client-side navigation `/` → post (prefetched) |  82.5 ms |  70.1 ms |  78.6 ms |             −5% |
+| Client-side navigation `/` → post (prefetched) |  68.2 ms |  67.9 ms |  66.2 ms |             −3% |
 
-The navigation is timed from the click to `onRouteUpdate`, which goatly runs with the effects of the
-new page, so it includes when each renderer runs effects (Preact: after the next frame).
+The navigation is timed from the click to `onRouteUpdate`, which goatly runs in the commit of the
+new page (measured at commit `35c4dd7`, which moved it there from the page's effects; the other rows
+at `8649fc1`).
 
 ### Server rendering
 

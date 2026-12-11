@@ -119,9 +119,10 @@ export const C = () => useStaticQuery(graphql(\`{ site { id } }\`))`
       const result = extractFromSource("/s/src/c.ts", code)
       expect(result.error).toBeUndefined()
       expect(result.callErrors).toHaveLength(2)
-      expect(result.callErrors![0]).toMatch(
+      expect(result.callErrors![0]!.message).toMatch(
         /^\/s\/src\/c\.ts:2:11: the first argument of graphql\(\) must be a string literal/,
       )
+      expect(result.callErrors![0]).toMatchObject({ line: 2, column: 11 })
       expect(result.tags.map((t) => [t.kind, t.text])).toEqual([["static", "{ site { id } }"]])
     })
     it("finds static queries in variables declared after their use", () => {
