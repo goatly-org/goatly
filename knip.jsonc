@@ -58,6 +58,11 @@
       // (in examples/gallery)
       "ignoreDependencies": ["gatsby", "sharp"],
       "ignoreUnresolved": ["./plugin-options.js", "./gatsby-worker.js"],
+      // the types of scripts/platform.mjs, which the tests import
+      "ignore": ["scripts/platform.d.mts"],
+      // scripts/build-native.mjs asks Homebrew where its libvips' dependencies are, on macOS, and
+      // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
+      "ignoreBinaries": ["brew", "cargo-zigbuild"],
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},

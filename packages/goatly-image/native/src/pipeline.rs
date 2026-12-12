@@ -1,7 +1,7 @@
 //! What gatsby-plugin-sharp does with sharp, with libvips: load an image once, then resize, crop,
 //! transform and encode it for each requested output.
 
-use crate::vips::{has_profile, take_error, thumbnail_image, to_srgb8, trim_box, Ctx, Shared, VResult};
+use crate::vips::{has_profile, one_thread, take_error, thumbnail_image, to_srgb8, trim_box, Ctx, Shared, VResult};
 use libvips::ops::{self, CompassDirection, Extend, Interesting, Interpretation, Size};
 use libvips::{VipsImage, VipsInterpolate};
 use rayon::prelude::*;
@@ -125,7 +125,7 @@ pub fn load(path: &str, fail_on: &str) -> VResult<Loaded> {
   let bytes = std::fs::read(path).map_err(|e| format!("Could not read {path}: {e}"))?;
   let image = VipsImage::new_from_buffer(&bytes, &format!("fail-on={fail_on}"))
     .ctx(&format!("Could not load {path}"))?;
-  Ok(Loaded { image, _bytes: bytes })
+  Ok(Loaded { image: one_thread(image), _bytes: bytes })
 }
 
 impl Loaded {
@@ -149,7 +149,23 @@ impl Loaded {
     drop(image);
     let image = VipsImage::new_from_buffer(&_bytes, &format!("fail-on={fail_on},shrink={shrink}"))
       .ctx(&format!("Could not load {path}"))?;
-    Ok(Loaded { image, _bytes })
+    Ok(Loaded { image: one_thread(image), _bytes })
+  }
+
+  /// The image decoded into memory, `shrink` times smaller when it is a JPEG (see `shrunk`). It is
+  /// read from the top down (`access=sequential`), so the decoding runs in the pipeline that
+  /// copies it to memory, on one libvips worker (see `one_thread`): with random access, libvips'
+  /// loader would decode it into an image of its own first, on as many workers as libvips has
+  /// threads (one per CPU), which only take turns for the decoder.
+  fn decoded(self, path: &str, fail_on: &str, shrink: i32) -> VResult<VipsImage> {
+    let shrink = if shrink > 1 && loader_format(&self.image) == "jpeg" { shrink } else { 1 };
+    let Loaded { image, _bytes } = self;
+    drop(image);
+    let shrink = if shrink > 1 { format!(",shrink={shrink}") } else { String::new() };
+    let image =
+      VipsImage::new_from_buffer(&_bytes, &format!("fail-on={fail_on},access=sequential{shrink}"))
+        .ctx(&format!("Could not load {path}"))?;
+    VipsImage::image_copy_memory(one_thread(image)).ctx(&format!("Could not decode {path}"))
   }
 }
 
@@ -190,18 +206,23 @@ pub fn process(path: &str, operations: &[Operation], options: &Options) -> VResu
   let loaded = load(path, &options.fail_on)?;
   let (width, height) = loaded.upright_size();
   let shrink = shrink_for(width, height, operations);
-  let loaded = loaded.shrunk(path, &options.fail_on, shrink)?;
-  let image = upright(&loaded)?;
+  // decoded once for all of them
+  let decoded = loaded.decoded(path, &options.fail_on, shrink)?;
+  let rotated = decoded.get_orientation() > 1;
+  let image = ops::autorot(&decoded).ctx("autorot")?;
   // the sizes of the outputs are those for the image as it is, not as it was decoded
   let size = if shrink > 1 { Some((width, height)) } else { None };
   if operations.len() == 1 {
-    // (streamed from the file's pixels as they're decoded)
     return Ok(vec![run(&image, &operations[0], options, size)
       .map_err(|e| format!("Processing {path} failed: {e}"))?]);
   }
-  // decoded once for all of them
-  let image =
-    Shared(VipsImage::image_copy_memory(image).ctx(&format!("Could not decode {path}"))?);
+  // (turned upright once for all of them too)
+  let image = if rotated {
+    VipsImage::image_copy_memory(image).ctx(&format!("Could not decode {path}"))?
+  } else {
+    image
+  };
+  let image = Shared(image);
   operations
     .par_iter()
     .map(|operation| run(image.get(), operation, options, size))
@@ -569,6 +590,8 @@ pub struct Metadata {
   pub pages: u32,
   /// when asked for (see `dominant_color`)
   pub dominant_color: Option<[u8; 3]>,
+  /// when asked for (see `is_opaque`)
+  pub opaque: Option<bool>,
 }
 
 /// The format of an image from the loader libvips picked ("jpegload_buffer" → "jpeg")
@@ -594,7 +617,12 @@ fn loader_format(image: &VipsImage) -> String {
 /// Header fields only (libvips reads the pixels when an operation needs them), and the dominant
 /// colour when asked for. Width and height are those of the upright image: swapped for EXIF
 /// orientations 5–8.
-pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult<Metadata> {
+pub fn metadata(
+  path: &str,
+  fail_on: &str,
+  with_dominant_color: bool,
+  with_opaque: bool,
+) -> VResult<Metadata> {
   let loaded = load(path, fail_on)?;
   let image = &loaded.image;
   let orientation = image.get_orientation().clamp(1, 8) as u32;
@@ -610,6 +638,7 @@ pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult
   let xres = image.get_xres();
   let format = loader_format(image);
   let has_alpha = image.image_hasalpha();
+  let opaque = if with_opaque { Some(!has_alpha || is_opaque(image)?) } else { None };
   Ok(Metadata {
     width,
     height,
@@ -628,7 +657,21 @@ pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult
     } else {
       None
     },
+    opaque,
   })
+}
+
+/// sharp's `stats().isOpaque` of an image with an alpha channel: every pixel's alpha is the
+/// largest value of the image's interpretation (decodes the image)
+fn is_opaque(image: &VipsImage) -> VResult<bool> {
+  let alpha = ops::extract_band(image, image.get_bands() - 1).ctx("extract_band")?;
+  let min = ops::min(&alpha).ctx("min")?;
+  let max_alpha = match image.get_interpretation() {
+    Ok(Interpretation::Rgb16 | Interpretation::Grey16) => 65535.0,
+    Ok(Interpretation::Scrgb) => 1.0,
+    _ => 255.0,
+  };
+  Ok(min >= max_alpha)
 }
 
 /// sharp's `stats().dominant` of the image made to fit 200 × 200 (gatsby-plugin-sharp's way): the

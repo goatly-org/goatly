@@ -797,6 +797,16 @@ are ignored with a warning.
   (`src/gatsby-plugin-theme-ui/index.js`). A new shadowing directory takes effect after a restart of
   develop. Tested with gatsby-plugin-theme-ui and gatsby-plugin-emotion (`test/theme-ui.e2e.test.ts`,
   `test/emotion.e2e.test.ts`).
+- **Plugins that replace other packages** list them in their package.json, with the modules that
+  other plugins get instead:
+  `"goatly": { "replaces": { "gatsby-plugin-sharp": { ".": "./sharp", "./plugin-options": "./sharp/plugin-options" } } }`
+  (the keys are the replaced package's modules, the values subpaths of the plugin's `exports`).
+  While the plugin is in gatsby-config, a `require` or `import` of the replaced package in Node
+  loads the plugin's module, a module of it that the plugin has no equivalent of fails with an error
+  that names it, and the replaced package is listed in `flattenedPlugins` (without APIs) for the
+  plugins that check that it is configured. The replaced package's own requires, when it is
+  installed, and its `package.json` are left alone. On Bun, only `require` is redirected.
+  [`@goatly/image`](packages/goatly-image) uses it for gatsby-plugin-sharp and gatsby-plugin-image.
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -949,7 +959,7 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
-  gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
+  gatsby-transformer-sharp without sharp: libvips through a Rust addon),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
