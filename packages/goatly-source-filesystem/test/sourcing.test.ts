@@ -3,9 +3,11 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { setFieldsOnGraphQLNodeType, sourceNodes } from "../src/gatsby-node"
+import { createFileNode } from "../src/create-file-node"
+import { onPreInit, setFieldsOnGraphQLNodeType, sourceNodes } from "../src/gatsby-node"
 import { createIgnoreMatcher, DEFAULT_IGNORES, type Matcher } from "../src/ignore"
 import { walk } from "../src/walk"
+import { digestOf } from "./e2e-helpers"
 
 /** the watchers that develop starts, closed after each test */
 const watchers = vi.hoisted(() => [] as Array<{ close(): Promise<void> }>)
@@ -115,6 +117,7 @@ describe("sourceNodes", () => {
       set(key: string, value: unknown): Promise<unknown>
     },
     dir = root,
+    options = {},
   ) {
     const nodes: any[] = []
     await sourceNodes(
@@ -125,7 +128,7 @@ describe("sourceNodes", () => {
         cache,
         reporter,
       },
-      { name: "test", path: dir },
+      { name: "test", path: dir, ...options },
     )
     return Object.fromEntries(
       nodes
@@ -168,6 +171,41 @@ describe("sourceNodes", () => {
     // without the cache, every file is hashed
     const fresh = await digests({ get: async () => undefined, set: async () => undefined })
     expect(fresh["same.txt"]).not.toBe(first["same.txt"])
+  })
+
+  it("hashes the content with SHA-256, with or without fastHash (which it says it ignores)", async () => {
+    const infos: string[] = []
+    const say = { reporter: { ...reporter, info: (text: string) => void infos.push(text) } }
+    onPreInit(say, { name: "assets", fastHash: true })
+    onPreInit(say, { name: "content" })
+    expect(infos).toEqual([
+      `@goatly/source-filesystem ignores the "fastHash" option of "assets": it hashes only the files that changed since the last build. You can remove the option.`,
+    ])
+    const file = path.join(root, "a.txt")
+    fs.writeFileSync(file, "a")
+    const noCache = { get: async () => undefined, set: async () => undefined }
+    for (const fastHash of [false, true]) {
+      expect(await digests(noCache, root, { fastHash })).toEqual({ "a.txt": digestOf("a") })
+      const node = await createFileNode(file, createNodeId, { fastHash })
+      expect(node.internal.contentDigest).toBe(digestOf("a"))
+    }
+  })
+
+  it("does not reuse the MD5 digests that the cache holds under earlier keys", async () => {
+    const file = path.join(root, "a.txt")
+    fs.writeFileSync(file, "a")
+    const { mtimeMs, ino, size } = fs.statSync(file)
+    const values = new Map<string, unknown>([
+      [`digests:${root}`, [[file, [mtimeMs, ino, size, "md5"]]]],
+      [mtimeMs.toString() + ino.toString(), "md5"],
+    ])
+    const cache = {
+      get: async (key: string) => values.get(key),
+      set: async (key: string, value: unknown) => void values.set(key, value),
+    }
+    expect(await digests(cache)).toEqual({ "a.txt": digestOf("a") })
+    const node = await createFileNode(file, createNodeId, {}, cache)
+    expect(node.internal.contentDigest).toBe(digestOf("a"))
   })
 
   it("keeps the digests of each directory, in the cache that the plugin's instances share", async () => {

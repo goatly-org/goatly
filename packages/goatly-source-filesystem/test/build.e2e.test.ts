@@ -3,12 +3,12 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createNodeId } from "gatsby/utils"
-import { copyFixture, originalDir, removeSite, RUNTIMES } from "./e2e-helpers"
+import { copyFixture, digestOf, originalDir, removeSite, RUNTIMES } from "./e2e-helpers"
 import { startServer } from "./remote-server"
 
 /**
- * A site with two @goatly/source-filesystem sources (one with `fastHash`, one with an `ignore`
- * option) and gatsby-transformer-remark, built cold and again after its files changed, with Node
+ * A site with two @goatly/source-filesystem sources (one with `fastHash`, which it ignores, one
+ * with an `ignore` option) and gatsby-transformer-remark, built cold and again after its files changed, with Node
  * and with Bun (where it is installed). The fixture is copied to a temporary directory, so that
  * the test can change its files.
  */
@@ -51,7 +51,7 @@ for (const r of RUNTIMES)
     afterAll(() => removeSite(site))
 
     it("sources the files and directories that are not ignored", async () => {
-      await build()
+      const output = await build()
       expect(files()).toEqual([
         "assets:logo.svg",
         "assets:nested/data.txt",
@@ -66,9 +66,12 @@ for (const r of RUNTIMES)
       expect(data).toMatchObject({ relativeDirectory: "nested", name: "data" })
       expect(data.internal.mediaType).toBe("text/plain")
       expect(hello.internal.mediaType).toBe("text/markdown")
-      // MD5 of the content, and with fastHash modification time and inode
-      expect(hello.internal.contentDigest).toMatch(/^[0-9a-f]{32}$/)
-      expect(logo.internal.contentDigest).toMatch(/^\d+(\.\d+)?\d+$/)
+      // the SHA-256 of the content, with fastHash too (said once)
+      for (const file of [logo, hello])
+        expect(file.internal.contentDigest).toBe(
+          digestOf(fs.readFileSync(path.join(site, file.sourceInstanceName, file.relativePath))),
+        )
+      expect(output.split(`ignores the "fastHash" option of "assets"`)).toHaveLength(2)
       // the nodes of gatsby-source-filesystem, which the package runs as (its package.json), with
       // the same ids; also those of the package installed as gatsby-source-filesystem (fixtures/site)
       for (const file of index().allFile.nodes) {

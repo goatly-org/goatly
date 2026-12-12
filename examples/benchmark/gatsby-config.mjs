@@ -37,11 +37,12 @@ const config = {
         process.env.SOURCE_FILESYSTEM === "goatly"
           ? "@goatly/source-filesystem"
           : "gatsby-source-filesystem",
-      // FAST_HASH=1 skips md5 hashing of files (Gatsby 5 stalls hashing 20k files with hash-wasm, see README)
+      // FAST_HASH=1 skips gatsby-source-filesystem's md5 hashing of files (Gatsby 5 stalls hashing
+      // 20k files with hash-wasm, see README); @goatly/source-filesystem ignores it
       options: {
         name: "posts",
         path: path.join(__dirname, "content"),
-        fastHash: process.env.FAST_HASH === "1",
+        ...(process.env.FAST_HASH === "1" && { fastHash: true }),
       },
     },
     "gatsby-transformer-remark",

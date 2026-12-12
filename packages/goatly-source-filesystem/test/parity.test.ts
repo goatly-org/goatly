@@ -10,6 +10,7 @@ import { createFilePath } from "../src/index"
 import { mediaType } from "../src/media-type"
 import { prettyBytes } from "../src/pretty-bytes"
 import {
+  digestOf,
   memoryCache,
   originalDir,
   removeSite,
@@ -20,7 +21,8 @@ import {
 
 /**
  * The same nodes and helpers as gatsby-source-filesystem 5.16 itself (installed for examples/blog),
- * and the same files sourced as its chokidar 3 watcher reports, `ignore` option included.
+ * and the same files sourced as its chokidar 3 watcher reports, `ignore` option included. Only the
+ * content digest of files differs: SHA-256 here, MD5 there.
  */
 const requireFromOriginal = originalDir
   ? createRequire(path.join(originalDir, "package.json"))
@@ -37,6 +39,13 @@ const createNodeId = (input: string) => `id:${input}`
 const withoutAccessTimes = (node: Record<string, any>) => {
   const { atime: _a, atimeMs: _b, accessTime: _c, ...rest } = node
   return rest
+}
+/** a node without access times, and a File node's content digest checked and left out */
+function comparable(node: Record<string, any>, ours: boolean) {
+  const rest = withoutAccessTimes(node)
+  if (node.internal.type !== "File") return rest
+  if (ours) expect(node.internal.contentDigest).toBe(digestOf(fs.readFileSync(node.absolutePath)))
+  return { ...rest, internal: { ...rest.internal, contentDigest: "(content)" } }
 }
 
 let tmp: string
@@ -98,22 +107,13 @@ describe.skipIf(!original)("gatsby-source-filesystem's nodes", () => {
       ...(links ? ["link.md", "linked-dir/clip.mts"] : []),
     ].map((f) => path.join(root, f))
 
-  it("creates the same File nodes, with the MD5 of the content as digest", async () => {
+  it("creates the same File nodes, with the SHA-256 of the content as digest", async () => {
     for (const file of files()) {
-      const options = { name: "test", path: root }
-      const ours = await createFileNode(file, createNodeId, options, memoryCache())
-      const theirs = await original!.createFileNode(file, createNodeId, options, memoryCache())
-      expect(withoutAccessTimes(ours), file).toEqual(withoutAccessTimes(theirs))
-      expect(Object.keys(ours)).toEqual(Object.keys(theirs))
-    }
-  })
-
-  it("creates the same File nodes with fastHash and without options", async () => {
-    for (const file of files()) {
-      for (const options of [{ name: "test", path: root, fastHash: true }, undefined]) {
-        const ours = await createFileNode(file, createNodeId, options)
-        const theirs = await original!.createFileNode(file, createNodeId, options)
-        expect(withoutAccessTimes(ours), file).toEqual(withoutAccessTimes(theirs))
+      for (const options of [{ name: "test", path: root }, undefined]) {
+        const ours = await createFileNode(file, createNodeId, options, memoryCache())
+        const theirs = await original!.createFileNode(file, createNodeId, options, memoryCache())
+        expect(comparable(ours, true), file).toEqual(comparable(theirs, false))
+        expect(Object.keys(ours)).toEqual(Object.keys(theirs))
       }
     }
   })
@@ -185,48 +185,47 @@ describe.skipIf(!original)("gatsby-source-filesystem's nodes", () => {
 
 describe.skipIf(!original)("sourceNodes", () => {
   /** the nodes that sourceNodes creates */
-  async function ours(fastHash: boolean, dir = root) {
+  async function ours(dir = root) {
     const nodes: any[] = []
-    await sourceNodes(sourceArgs(nodes), sourceOptions(dir, fastHash))
-    return nodes
+    await sourceNodes(sourceArgs(nodes), sourceOptions(dir))
+    return sorted(nodes, true)
   }
-  const theirs = (fastHash: boolean, dir = root): Promise<any[]> =>
-    runOriginal("sourceNodes", [dir, fastHash ? "fastHash" : ""])
+  const theirs = async (dir = root) =>
+    sorted((await runOriginal("sourceNodes", [dir])) as any[], false)
   // (a Directory's digest is that of its stats, access time included, which listing it changes)
-  const comparable = (nodes: any[]) =>
+  const sorted = (nodes: any[], isOurs: boolean) =>
     nodes
       .map((node) => {
-        const rest = withoutAccessTimes(node)
+        const rest = comparable(node, isOurs)
         if (node.internal.type === "Directory")
           return { ...rest, internal: { ...rest.internal, contentDigest: "(stats)" } }
         return rest
       })
       .sort((a, b) => a.absolutePath.localeCompare(b.absolutePath))
 
-  for (const fastHash of [false, true])
-    it(`sources the same files and directories as chokidar 3 reports${fastHash ? ", with fastHash" : ""}`, async () => {
-      const expected = comparable(await theirs(fastHash))
-      const actual = comparable(await ours(fastHash))
-      expect(actual.map((n) => n.relativePath)).toEqual(expected.map((n) => n.relativePath))
-      expect(actual).toEqual(expected)
-      // (the ignored files are not there)
-      const paths = actual.map((n) => n.relativePath)
-      for (const ignored of [
-        "node_modules/pkg/index.js",
-        ".DS_Store",
-        "yarn.lock",
-        "nested/skip.txt",
-      ])
-        expect(paths).not.toContain(ignored)
-      for (const ignored of ["ignored-dir", "regex-skip.log", "fn-skip.tmp", "notes.draft.md"])
-        expect(paths).not.toContain(ignored)
-    })
+  it("sources the same files and directories as chokidar 3 reports", async () => {
+    const expected = await theirs()
+    const actual = await ours()
+    expect(actual.map((n) => n.relativePath)).toEqual(expected.map((n) => n.relativePath))
+    expect(actual).toEqual(expected)
+    // (the ignored files are not there)
+    const paths = actual.map((n) => n.relativePath)
+    for (const ignored of [
+      "node_modules/pkg/index.js",
+      ".DS_Store",
+      "yarn.lock",
+      "nested/skip.txt",
+    ])
+      expect(paths).not.toContain(ignored)
+    for (const ignored of ["ignored-dir", "regex-skip.log", "fn-skip.tmp", "notes.draft.md"])
+      expect(paths).not.toContain(ignored)
+  })
 
   it("gives the directory the path that chokidar 3 reports for a path that is not normalized", async () => {
     // (with a trailing separator, which chokidar keeps)
     const dir = `${root}${path.sep}nested${path.sep}..${path.sep}`
-    const expected = comparable(await theirs(true, dir))
-    const actual = comparable(await ours(true, dir))
+    const expected = await theirs(dir)
+    const actual = await ours(dir)
     const isRoot = (node: any) => node.relativePath === ""
     expect(actual.find(isRoot)?.absolutePath).toBe(expected.find(isRoot)?.absolutePath)
     expect(actual).toEqual(expected)

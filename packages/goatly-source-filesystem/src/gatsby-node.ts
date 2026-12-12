@@ -3,10 +3,10 @@ import path from "node:path"
 import { createFileNode } from "./create-file-node"
 import {
   buildFileNode,
+  DIGEST_ALGORITHM,
+  hashFile,
+  hashSmallFileSync,
   isSmallFile,
-  md5File,
-  md5SmallFileSync,
-  statsKey,
   type Cache,
   type CreateNodeId,
   type FileNodeOptions,
@@ -48,11 +48,11 @@ interface Reporter {
 }
 
 /**
- * The cache entry with the MD5 digests of the last sourcing of a directory: path -> [mtimeMs, ino,
- * size, md5]. One per directory, as all instances of the plugin share its cache.
+ * The cache entry with the content digests of the last sourcing of a directory: path -> [mtimeMs,
+ * ino, size, digest]. One per directory, as all instances of the plugin share its cache.
  */
-const digestsKey = (root: string) => `digests:${root}`
-type Digest = [mtimeMs: number, ino: number, size: number, md5: string]
+const digestsKey = (root: string) => `digests:${DIGEST_ALGORITHM}:${root}`
+type Digest = [mtimeMs: number, ino: number, size: number, contentDigest: string]
 type Digests = Array<[path: string, digest: Digest]>
 
 /** files sourced between two yields to the event loop (sourcing is synchronous otherwise) */
@@ -60,15 +60,22 @@ const CHUNK = 1000
 /** large files (streamed) hashed at the same time */
 const CONCURRENT_LARGE = 16
 
-export function onPreInit({ reporter }: { reporter: Reporter }) {
+export function onPreInit({ reporter }: { reporter: Reporter }, pluginOptions?: FileNodeOptions) {
   reporter.setErrorMap?.(ERROR_MAP)
+  if (pluginOptions?.fastHash !== undefined) {
+    const of = pluginOptions.name ? ` of "${pluginOptions.name}"` : ``
+    reporter.info(
+      `@goatly/source-filesystem ignores the "fastHash" option${of}: it hashes only the files that changed since the last build. You can remove the option.`,
+    )
+  }
 }
 
 export function pluginOptionsSchema({ Joi }: { Joi: any }) {
   return Joi.object({
     name: Joi.string(),
     path: Joi.string(),
-    fastHash: Joi.boolean().default(false),
+    // (accepted for compatibility, and ignored)
+    fastHash: Joi.boolean(),
     ignore: Joi.array().items(Joi.string(), Joi.object().regex(), Joi.function()),
   })
 }
@@ -97,9 +104,7 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
       : undefined
 
   const previous = new Map<string, Digest>(
-    pluginOptions.fastHash
-      ? []
-      : (((await cache.get(digestsKey(root))) as Digests | undefined) ?? []),
+    ((await cache.get(digestsKey(root))) as Digests | undefined) ?? [],
   )
   const digests: Digests = []
   /** whether a small file was hashed (or deleted while sourcing) */
@@ -113,11 +118,11 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
     digests.push([entry.path, digest])
     create(entry, digest[3])
   }
-  const digest = ({ stats }: Entry, md5: string): Digest => [
+  const digest = ({ stats }: Entry, contentDigest: string): Digest => [
     stats.mtimeMs,
     stats.ino,
     stats.size,
-    md5,
+    contentDigest,
   ]
 
   const entries = walk(root, isIgnored)
@@ -125,43 +130,43 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
     if (i > 0 && i % CHUNK === 0) await new Promise((resolve) => setImmediate(resolve))
     const entry = entries[i]!
     const { stats } = entry
-    if (stats.isDirectory()) create(entry)
-    else if (pluginOptions.fastHash) create(entry, statsKey(stats))
-    else {
-      const known = previous.get(entry.path)
-      if (known && known[0] === stats.mtimeMs && known[1] === stats.ino && known[2] === stats.size)
-        add(entry, known)
-      else if (isSmallFile(stats)) {
-        hashed = true
-        let md5: string
-        try {
-          md5 = md5SmallFileSync(entry.path)
-        } catch (e) {
-          if (!deleted(e)) throw e
-          continue
-        }
-        add(entry, digest(entry, md5))
-      } else large.push(entry)
+    if (stats.isDirectory()) {
+      create(entry)
+      continue
     }
+    const known = previous.get(entry.path)
+    if (known && known[0] === stats.mtimeMs && known[1] === stats.ino && known[2] === stats.size)
+      add(entry, known)
+    else if (isSmallFile(stats)) {
+      hashed = true
+      let hash: string
+      try {
+        hash = hashSmallFileSync(entry.path)
+      } catch (e) {
+        if (!deleted(e)) throw e
+        continue
+      }
+      add(entry, digest(entry, hash))
+    } else large.push(entry)
   }
   const limit = semaphore(CONCURRENT_LARGE)
   await Promise.all(
     large.map((entry) =>
       limit(async () => {
-        let md5: string
+        let hash: string
         try {
-          md5 = await md5File(entry.path, entry.stats.size)
+          hash = await hashFile(entry.path, entry.stats.size)
         } catch (e) {
           if (!deleted(e)) throw e
           return
         }
-        add(entry, digest(entry, md5))
+        add(entry, digest(entry, hash))
       }),
     ),
   )
   // (written only when they changed: a file hashed, deleted or added)
   const changed = hashed || large.length > 0 || digests.length !== previous.size
-  if (!pluginOptions.fastHash && changed) await cache.set(digestsKey(root), digests)
+  if (changed) await cache.set(digestsKey(root), digests)
   await watcher?.flush()
 }
 

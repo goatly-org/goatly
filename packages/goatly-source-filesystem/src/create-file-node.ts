@@ -3,7 +3,7 @@ import { slash } from "gatsby/utils"
 import {
   buildFileNode,
   limitOpenFiles,
-  md5File,
+  hashFile,
   statsKey,
   type Cache,
   type CreateNodeId,
@@ -11,8 +11,8 @@ import {
 } from "./file-node"
 
 /**
- * gatsby-source-filesystem's `createFileNode`: the node of a file or directory. Without `fastHash`
- * the digest is the MD5 of the file, kept in `cache` (if given) by modification time and inode.
+ * gatsby-source-filesystem's `createFileNode`: the node of a file or directory. A file's digest is
+ * kept in `cache` (if given) by modification time, inode and size.
  */
 export async function createFileNode(
   pathToFile: string,
@@ -24,13 +24,10 @@ export async function createFileNode(
   let contentDigest: string | undefined
   if (!stats.isDirectory()) {
     const key = statsKey(stats)
-    if (pluginOptions.fastHash) contentDigest = key
-    else {
-      contentDigest = (cache && (await cache.get(key))) || undefined
-      if (!contentDigest) {
-        contentDigest = await limitOpenFiles(() => md5File(slash(pathToFile), stats.size))
-        if (cache) await cache.set(key, contentDigest)
-      }
+    contentDigest = (cache && (await cache.get(key))) || undefined
+    if (!contentDigest) {
+      contentDigest = await limitOpenFiles(() => hashFile(slash(pathToFile), stats.size))
+      if (cache) await cache.set(key, contentDigest)
     }
   }
   return buildFileNode(pathToFile, stats, contentDigest, createNodeId, pluginOptions)

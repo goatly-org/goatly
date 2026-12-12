@@ -128,7 +128,10 @@ export interface FileSystemOptions {
   name?: string
   /** the directory to source, absolute or relative to the site */
   path: string
-  /** a digest from each file's modification time and inode instead of its content's MD5 */
+  /**
+   * @deprecated accepted for compatibility with gatsby-source-filesystem, and ignored: a file's
+   * digest is the SHA-256 of its content, computed again only when the file changed
+   */
   fastHash?: boolean
   /** globs, paths, regular expressions or functions of paths not to source */
   ignore?: Array<string | RegExp | ((path: string, stats?: import("node:fs").Stats) => boolean)>

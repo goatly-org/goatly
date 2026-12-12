@@ -1,7 +1,7 @@
 // Runs gatsby-source-filesystem 5.16's own code in a child process of the tests, and prints what it
 // made as JSON:
 //
-//   node run-original.cjs sourceNodes <its directory> <directory to source> [fastHash]
+//   node run-original.cjs sourceNodes <its directory> <directory to source>
 //     the nodes that its sourceNodes creates (test/parity.test.ts; its chokidar 3 watcher never
 //     closes)
 //   node run-original.cjs helpers <its directory> <cache directory> <calls>
@@ -56,12 +56,7 @@ function sourceArgs(nodes) {
 }
 
 /** the options of sourceNodes */
-const sourceOptions = (root, fastHash) => ({
-  name: "test",
-  path: root,
-  fastHash,
-  ignore: ignoreFor(root),
-})
+const sourceOptions = (root) => ({ name: "test", path: root, ignore: ignoreFor(root) })
 
 /** makes the calls with these createRemoteFileNode and createFileNodeFromBuffer, one at a time */
 async function runCalls({ createRemoteFileNode, createFileNodeFromBuffer }, cache, calls) {
@@ -99,10 +94,10 @@ if (require.main === module) {
   const [command, packageDir, ...rest] = process.argv.slice(2)
   const run = async () => {
     if (command === "sourceNodes") {
-      const [root, fastHash] = rest
+      const [root] = rest
       const { sourceNodes } = require(path.join(packageDir, "gatsby-node.js"))
       const nodes = []
-      await sourceNodes(sourceArgs(nodes), sourceOptions(root, fastHash === "fastHash"))
+      await sourceNodes(sourceArgs(nodes), sourceOptions(root))
       return nodes
     }
     const [cacheDir, calls] = rest

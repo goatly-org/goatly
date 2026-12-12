@@ -104,7 +104,7 @@ The options of gatsby-source-filesystem, with the same defaults:
 | `path`     | The directory to source (required). A relative path is relative to the site.                                                                                                    |
 | `name`     | The nodes' `sourceInstanceName` (default `__PROGRAMMATIC__`).                                                                                                                   |
 | `ignore`   | More files and directories to skip: globs (`**/*.draft.md`), paths (which also skip what is in them), regular expressions or functions of the path, as chokidar 3 matches them. |
-| `fastHash` | `true`: the content digest of a file is made of its modification time and inode instead of the MD5 of its content (default `false`).                                            |
+| `fastHash` | Accepted, and ignored (goatly says so when it starts): a file's digest is always that of its content, computed again only when the file changed.                                |
 
 What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_components`,
 `.DS_Store`, `.gitignore`, `.npmignore`, `.babelrc`, `yarn.lock` and `*.un~`, and what its chokidar 3
@@ -139,10 +139,12 @@ gatsby-source-filesystem's CommonJS modules gives, and the subpaths can end in `
   are hashed as they are read; larger ones are streamed, 16 at a time. gatsby-source-filesystem
   scans with chokidar 3, queues each file through an xstate machine until chokidar is ready, and
   then creates all the nodes at once, each with its own `stat`, read and cache entry.
-- **The MD5 digests** of the last sourcing are kept in one cache entry per sourced directory, by
-  path, with the file's modification time, inode and size: a warm build reads no unchanged file and
-  one cache entry per directory, and writes none if nothing changed. gatsby-source-filesystem reads
-  a cache entry per file.
+- **Content digests** are the SHA-256 of the files (its first 32 hex characters), which Node and
+  Bun compute about twice as fast as gatsby-source-filesystem's MD5 on CPUs with SHA instructions
+  (AMD since Zen, Intel since Ice Lake, Apple silicon). Those of the last sourcing are
+  kept in one cache entry per sourced directory, by path, with the file's modification time, inode
+  and size: a warm build reads no unchanged file and one cache entry per directory, and writes none
+  if nothing changed. gatsby-source-filesystem reads a cache entry per file.
 - **In develop**, a chokidar 5 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
   `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It is
   ready before the directory is sourced, and what it sees meanwhile is handled after, in order, so
@@ -185,6 +187,9 @@ either plugin) varies more than the difference. To reproduce:
 
 - **The plugin's name** in goatly's output (timings, errors) is gatsby-source-filesystem, and it
   uses gatsby-source-filesystem's plugin cache.
+- **Content digests** of files are SHA-256, not MD5, and `fastHash` is ignored: a site that
+  switches plugins gets new digests once (new `publicURL`s, and transformers that cache by digest
+  work once more). Downloaded and written files keep their paths.
 - **Media types**: `internal.mediaType` comes from mime 4, with mime 3's type where the two differ (13
   extensions, such as `js`, `mjs` and `sql`): the same type for every extension that
   gatsby-source-filesystem knows. The 69 extensions that only mime 4 knows (such as `avci`, `jxl` and

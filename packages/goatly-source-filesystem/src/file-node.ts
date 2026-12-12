@@ -11,7 +11,7 @@ export interface FileNodeOptions {
   name?: string
   /** the directory that `relativePath` and `relativeDirectory` are relative to */
   path?: string
-  /** a digest from the file's modification time and inode instead of its content's MD5 */
+  /** accepted for compatibility with gatsby-source-filesystem, and ignored */
   fastHash?: boolean
   [option: string]: unknown
 }
@@ -33,28 +33,37 @@ export const limitOpenFiles = semaphore(64)
 /** files up to this size are read and hashed at once (larger ones are streamed) */
 const WHOLE_FILE_MAX = 64 * 1024
 
-const md5Hex: (data: Buffer) => string =
+/**
+ * The algorithm of File nodes' content digests: gatsby-source-filesystem's MD5 takes twice as long
+ * on CPUs with SHA instructions. It versions the cache entries that keep digests: a new algorithm
+ * never reads another's.
+ */
+export const DIGEST_ALGORITHM = "sha256"
+/** hex characters of a digest that are kept: 128 bits, as long as an MD5 */
+const DIGEST_LENGTH = 32
+
+const hashHex: (data: Buffer) => string =
   typeof crypto.hash === "function"
-    ? (data) => crypto.hash("md5", data)
-    : (data) => crypto.createHash("md5").update(data).digest("hex")
+    ? (data) => crypto.hash(DIGEST_ALGORITHM, data)
+    : (data) => crypto.createHash(DIGEST_ALGORITHM).update(data).digest("hex")
+const digestOf = (data: Buffer) => hashHex(data).slice(0, DIGEST_LENGTH)
 
-/** the MD5 of a file's content, like gatsby-core-utils' md5File */
-export async function md5File(file: string, size: number): Promise<string> {
-  if (size <= WHOLE_FILE_MAX) return md5Hex(await fs.promises.readFile(file))
-  const hash = crypto.createHash("md5")
+/** the content digest of a file */
+export async function hashFile(file: string, size: number): Promise<string> {
+  if (size <= WHOLE_FILE_MAX) return digestOf(await fs.promises.readFile(file))
+  const hash = crypto.createHash(DIGEST_ALGORITHM)
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk as Buffer)
-  return hash.digest("hex")
+  return hash.digest("hex").slice(0, DIGEST_LENGTH)
 }
 
-/** the MD5 of a small file, read synchronously: no thread pool round trips */
-export function md5SmallFileSync(file: string): string {
-  return md5Hex(fs.readFileSync(file))
-}
+/** the content digest of a small file, read synchronously: no thread pool round trips */
+export const hashSmallFileSync = (file: string): string => digestOf(fs.readFileSync(file))
 
 export const isSmallFile = (stats: fs.Stats) => stats.isFile() && stats.size <= WHOLE_FILE_MAX
 
-/** what `fastHash` uses as the digest, and the key of the MD5 in the cache otherwise */
-export const statsKey = (stats: fs.Stats) => stats.mtimeMs.toString() + stats.ino.toString()
+/** the cache key of a file's content digest */
+export const statsKey = (stats: fs.Stats) =>
+  `${DIGEST_ALGORITHM}:${stats.mtimeMs}:${stats.ino}:${stats.size}`
 
 /** a Directory node's content digest */
 const directoryDigest = (stats: fs.Stats, absolutePath: string) =>

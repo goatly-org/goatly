@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
@@ -21,6 +22,10 @@ export const originalDir = (() => {
   }
 })()
 
+/** the content digest of this package's File nodes: SHA-256, 32 hex characters */
+export const digestOf = (content: string | Buffer) =>
+  crypto.createHash("sha256").update(content).digest("hex").slice(0, 32)
+
 /** a call of createRemoteFileNode or createFileNodeFromBuffer (a buffer as base64) */
 export type Call = { kind: "remote" | "buffer"; args: Record<string, any> }
 
@@ -30,7 +35,7 @@ export const { memoryCache, sourceArgs, sourceOptions, runCalls } = createRequir
 ) as {
   memoryCache(directory?: string): RemoteFileCache
   sourceArgs(nodes: any[]): Parameters<typeof sourceNodes>[0]
-  sourceOptions(root: string, fastHash: boolean): PluginOptions
+  sourceOptions(root: string): PluginOptions
   runCalls(
     helpers: {
       createRemoteFileNode: typeof createRemoteFileNode

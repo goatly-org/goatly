@@ -7,6 +7,7 @@ import { createRemoteFileNode } from "../src/create-remote-file-node"
 import { createFetcher, limitsFromEnv } from "../src/fetch-remote-file"
 import { isWebUri } from "../src/remote-file-names"
 import {
+  digestOf,
   memoryCache,
   originalDir,
   removeSite,
@@ -124,7 +125,8 @@ function comparable(result: any, cacheDir: string) {
         "parent",
       ].map((key) => [key, node[key]]),
     ),
-    internal: { ...node.internal, owner: undefined },
+    // (the content digest is the SHA-256 of the file here, its MD5 there)
+    internal: { ...node.internal, owner: undefined, contentDigest: undefined },
   }
 }
 
@@ -172,6 +174,8 @@ describe.skipIf(!originalDir)(
         ]),
       )
       expect(fs.readFileSync(byBase["gzip.txt"].absolutePath, "utf8")).toBe("unzipped")
+      for (const { node } of ourResults.filter((r) => r.node))
+        expect(node.internal.contentDigest).toBe(digestOf(fs.readFileSync(node.absolutePath)))
       const echoes = ourResults.filter((r) => r.node?.base === "echo.txt")
       expect(echoes.map((r) => fs.readFileSync(r.node.absolutePath, "utf8"))).toEqual([
         "from the headers",
