@@ -624,6 +624,73 @@ importers:
       vite:
         specifier: ^8.4.2
         version: 8.4.2(@types/node@22.18.13)(@vitejs/devtools@0.9.1)(jiti@2.7.0)(yaml@2.9.1)
+    optionalDependencies:
+      '@img/sharp-libvips-darwin-arm64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-libvips-darwin-x64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-libvips-linux-arm64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-libvips-linux-x64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-libvips-linuxmusl-arm64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-libvips-linuxmusl-x64':
+        specifier: 1.3.5
+        version: 1.3.5
+      '@img/sharp-win32-arm64':
+        specifier: 0.35.6
+        version: 0.35.6
+      '@img/sharp-win32-x64':
+        specifier: 0.35.6
+        version: 0.35.6
+
+  packages/goatly-image/test/fixtures/contentful:
+    dependencies:
+      '@goatly/image':
+        specifier: workspace:*
+        version: link:../../..
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../../../../goatly
+      gatsby-source-contentful:
+        specifier: ^8.17.0
+        version: 8.17.0(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.0(@babel/core@7.29.16(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+
+  packages/goatly-image/test/fixtures/remark:
+    dependencies:
+      '@goatly/image':
+        specifier: workspace:*
+        version: link:../../..
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../../../../goatly
+      gatsby-remark-images:
+        specifier: ^7.16.0
+        version: 7.16.0(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
+      gatsby-source-filesystem:
+        specifier: ^5.16.0
+        version: 5.16.0(patch_hash=8b7172ee7b26807881b1ce93ea49116a80f799693b167d9ca2c91d9cb317dacc)(gatsby@packages+goatly)(supports-color@7.2.0)
+      gatsby-transformer-remark:
+        specifier: ^6.16.0
+        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
 
   packages/goatly-preact:
     dependencies:
