@@ -791,6 +791,13 @@ are ignored with a warning.
   plugins that check that it is configured. The replaced package's own requires, when it is
   installed, and its `package.json` are left alone. On Bun, only `require` is redirected.
   [`@goatly/image`](packages/goatly-image) uses it for gatsby-plugin-sharp and gatsby-plugin-image.
+- **A plugin can run as a Gatsby plugin**, under its name:
+  `"goatly": { "runsAs": "gatsby-source-filesystem" }` in its package.json. Its nodes get the Gatsby
+  plugin's `internal.owner` and ids (`createNodeId`), node types that other plugins create under that
+  name are shared with it (File nodes from gatsby-source-filesystem's `createRemoteFileNode`), and it
+  uses that plugin's cache. A build that lists the Gatsby plugin too, or two plugins that run as it,
+  stops with what to remove. [`@goatly/source-filesystem`](packages/goatly-source-filesystem) runs
+  as gatsby-source-filesystem and also replaces it (`goatly.replaces`, above).
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -944,6 +951,8 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon),
+  [`@goatly/source-filesystem`](packages/goatly-source-filesystem) (gatsby-source-filesystem
+  without chokidar 3, xstate, fs-extra, got and gatsby-core-utils; not published yet),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),

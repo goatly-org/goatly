@@ -1,0 +1,84 @@
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import path from "node:path"
+// (installed under the old name, see package.json)
+import {
+  createFileNodeFromBuffer,
+  createFilePath,
+  createRemoteFileNode,
+} from "gatsby-source-filesystem"
+import { createFileNode } from "gatsby-source-filesystem/create-file-node"
+
+// test/build.e2e.test.ts sets
+//   REMOTE_URL: a file to download with the package's createRemoteFileNode (and a buffer for its
+//   createFileNodeFromBuffer)
+//   ORIGINAL_SOURCE_FILESYSTEM: the directory of gatsby-source-filesystem 5.16, whose
+//   createFileNodeFromBuffer creates a File node, as source plugins create them; and next to which
+//   a plugin that depends on it requires it (required.json: whether it got this package's modules)
+export const sourceNodes = async ({ actions: { createNode }, createNodeId, getCache }) => {
+  if (process.env.REMOTE_URL) {
+    await createRemoteFileNode({ url: process.env.REMOTE_URL, createNode, createNodeId, getCache })
+    await createFileNodeFromBuffer({
+      buffer: Buffer.from("Ours, from a buffer.\n"),
+      name: "our-buffer",
+      ext: ".txt",
+      createNode,
+      createNodeId,
+      getCache,
+    })
+  }
+  if (process.env.ORIGINAL_SOURCE_FILESYSTEM) {
+    // (as gatsby-source-contentful and gatsby-plugin-image require them)
+    const dependent = createRequire(
+      path.join(process.env.ORIGINAL_SOURCE_FILESYSTEM, "../dependent.js"),
+    )
+    fs.writeFileSync(
+      path.join(import.meta.dirname, "required.json"),
+      JSON.stringify({
+        ".": dependent("gatsby-source-filesystem").createRemoteFileNode === createRemoteFileNode,
+        "./create-file-node":
+          dependent("gatsby-source-filesystem/create-file-node").createFileNode === createFileNode,
+      }),
+    )
+    // (by its path, which isn't redirected)
+    const original = createRequire(import.meta.url)(process.env.ORIGINAL_SOURCE_FILESYSTEM)
+    await original.createFileNodeFromBuffer({
+      buffer: Buffer.from("From a buffer.\n"),
+      name: "from-buffer",
+      ext: ".txt",
+      createNode,
+      createNodeId,
+      getCache,
+    })
+  }
+}
+
+export const onCreateNode = ({ node, getNode, actions }) => {
+  if (node.internal.type === "MarkdownRemark")
+    actions.createNodeField({
+      node,
+      name: "slug",
+      value: createFilePath({ node, getNode, basePath: "content" }),
+    })
+}
+
+export const createPages = async ({ graphql, actions }) => {
+  const { data } = await graphql(`
+    {
+      allMarkdownRemark {
+        nodes {
+          id
+          fields {
+            slug
+          }
+        }
+      }
+    }
+  `)
+  for (const post of data.allMarkdownRemark.nodes)
+    actions.createPage({
+      path: post.fields.slug,
+      component: path.resolve("src/templates/post.js"),
+      context: { id: post.id },
+    })
+}

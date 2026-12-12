@@ -66,6 +66,16 @@
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    "packages/goatly-source-filesystem": {
+      "tsdown": false,
+      "entry": [
+        // the package's exports (gatsby-node.js loads dist/gatsby-node.js)
+        "src/{index,create-file-node,gatsby-node}.ts",
+        // the tests run it in child processes (and test/e2e-helpers.ts requires it)
+        "test/run-original.cjs",
+      ],
+      "project": ["src/**", "test/**"],
+    },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
       // the Gatsby plugin's files, also as .mjs and .cjs (the fixtures are ES modules)
@@ -90,6 +100,12 @@
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
       "entry": ["*.mjs"],
+    },
+    "examples/benchmark": {
+      // the benchmark scripts, as in examples/*
+      "entry": ["*.mjs"],
+      // the plugin that gatsby-config uses with SOURCE_FILESYSTEM=goatly
+      "ignoreDependencies": ["@goatly/source-filesystem"],
     },
     "examples/gallery-libvips": {
       // @goatly/image: imports of gatsby-plugin-image resolve to it

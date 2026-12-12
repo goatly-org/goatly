@@ -36,7 +36,14 @@ export type PluginRef = string | PluginRefObject
 
 export interface FlattenedPlugin {
   id: string
+  /** the plugin's name, which its nodes, cache and API runs go by */
   name: string
+  /**
+   * the name of its package, as the site installs and imports it: not `name` for a package that
+   * runs as a Gatsby plugin (`goatly.runsAs`, see plugins/resolve-plugin.ts). Not set for goatly's
+   * internal plugins.
+   */
+  packageName?: string
   version: string
   /** Absolute directory of the plugin */
   resolve: string

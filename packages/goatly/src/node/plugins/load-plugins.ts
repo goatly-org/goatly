@@ -9,6 +9,7 @@ import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
 import Joi from "joi"
 import {
   createPluginId,
+  runsAs,
   resolvePlugin,
   resolvePluginModulePath,
   type ResolvedPluginInfo,
@@ -269,8 +270,44 @@ function checkShadowing(refs: ResolvedPluginRef[], rootDir: string) {
   }
 }
 
+/**
+ * A package can run under a Gatsby plugin's name (`runsAs`): listed together, the two would share
+ * their node ids, node types and cache, and overwrite each other's nodes. The build stops instead,
+ * with what to remove.
+ */
+function checkRunsAs(refs: ResolvedPluginRef[]) {
+  /** plugin name → its packages (by package name: two copies of one package are one plugin) */
+  const byName = new Map<string, Map<string, ResolvedPluginInfo>>()
+  for (const { info } of refs) {
+    const packages = byName.get(info.name) ?? new Map<string, ResolvedPluginInfo>()
+    byName.set(info.name, packages)
+    packages.set(info.packageName, info)
+  }
+  for (const [name, packages] of byName) {
+    if (packages.size < 2) continue
+    const standIns = [...packages.keys()].filter(
+      (pkg) => runsAs(packages.get(pkg)!.packageJson) === name,
+    )
+    if (!standIns.length) continue
+    const quoted = standIns.map((pkg) => `"${pkg}"`).join(" and ")
+    const shared = `they would have the same node ids, node types and cache, and overwrite each other's nodes`
+    reporter.panic(
+      packages.size > standIns.length
+        ? `${quoted} ${standIns.length > 1 ? "each run" : "runs"} as "${name}", which is in your plugins too: ${shared}. Remove "${name}" from your plugins (in gatsby-config, or in the theme that adds it).`
+        : `${quoted} each run as "${name}": in your plugins together, ${shared}. Keep one of them.`,
+    )
+  }
+}
+
 function builtInInfo(name: string): ResolvedPluginInfo {
-  return { name, resolve: name, version: "built-in", id: createPluginId(name), packageJson: {} }
+  return {
+    name,
+    packageName: name,
+    resolve: name,
+    version: "built-in",
+    id: createPluginId(name),
+    packageJson: {},
+  }
 }
 
 async function loadGatsbyNode(file: string | undefined): Promise<Record<string, any>> {
@@ -459,6 +496,7 @@ async function loadPlugin(
   const plugin: FlattenedPlugin = {
     id: createPluginId(info.name, ref),
     name: info.name,
+    packageName: info.packageName,
     version: info.version,
     resolve: info.resolve,
     pluginOptions: options as FlattenedPlugin["pluginOptions"],
@@ -555,6 +593,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
+  checkRunsAs(refs)
   // (before any plugin's gatsby-node is loaded: it may require a replaced package)
   const replacements = packageReplacements(refs.map((ref) => ref.info.resolve))
   setPackageReplacements(replacements)

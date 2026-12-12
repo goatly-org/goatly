@@ -32,7 +32,11 @@ const config = {
   },
   plugins: [
     {
-      resolve: "gatsby-source-filesystem",
+      // SOURCE_FILESYSTEM=goatly: @goatly/source-filesystem instead of gatsby-source-filesystem
+      resolve:
+        process.env.SOURCE_FILESYSTEM === "goatly"
+          ? "@goatly/source-filesystem"
+          : "gatsby-source-filesystem",
       // FAST_HASH=1 skips md5 hashing of files (Gatsby 5 stalls hashing 20k files with hash-wasm, see README)
       options: {
         name: "posts",
