@@ -1,4 +1,5 @@
 // A small history implementation compatible with @reach/router's `globalHistory`
+import type { ViewTransitionOption } from "../view-transitions"
 
 export interface HistoryLocation {
   pathname: string
@@ -17,6 +18,11 @@ export interface HistoryLocation {
 export interface NavigateOptions<TState = any> {
   state?: TState
   replace?: boolean
+  /**
+   * goatly: run the navigation in a view transition (the site's history only, see
+   * view-transitions.ts); the history itself ignores it
+   */
+  viewTransition?: ViewTransitionOption
 }
 
 export interface HistorySource {

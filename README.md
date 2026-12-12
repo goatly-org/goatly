@@ -58,6 +58,7 @@ How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size)
 | `<Link>` prefetching            | Visible links (page-data, JS/CSS) and the whole page on `mouseenter`, right away; nothing on keyboard focus or touch; turned off only by a plugin (`disableCorePrefetching`) | The same by default, plus focus and press (touch screens), and hover after 50 ms. **`prefetch: "viewport" \| "intent" \| false`** in gatsby-config and as a `<Link>` prop; the page-data request of a page whose last link scrolls out of view is cancelled |
 | `<Link>` customization          | Only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed                                                                     | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>` (see [Customizing `Link`](#customizing-link))                                                                                  |
 | GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                                                  |
+| Page transitions                | Only with plugins that animate the pages themselves (e.g. gatsby-plugin-transition-link)                                                                                     | **View transitions** built in (`viewTransitions: true`): the browser animates client-side navigations, styled with CSS, with `forward`/`back` types and a `viewTransition` option per link (see [View transitions](#view-transitions))                      |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                                                 |
 
 ## Performance
@@ -229,6 +230,7 @@ const config: GatsbyConfig = {
   gqlTada: undefined, // types for graphql() and QueryResult<"Name">: by default for TypeScript sites using them (see below)
   notFoundPages: ["/de", "/fr"], // 404 pages of site sections (see "Multiple 404 pages")
   prefetch: "viewport", // when <Link> prefetches pages: "viewport" (default, like Gatsby), "intent" or false
+  viewTransitions: true, // client-side navigations run in a view transition (default: false; see "View transitions")
   reactCompiler: true, // React Compiler without Babel (Oxc's port, experimental; see "React Compiler")
 }
 export default config
@@ -350,6 +352,129 @@ export const wrapRootElement: GatsbyBrowser["wrapRootElement"] = ({ element }) =
 A provider's `prefetch` overrides gatsby-config's `prefetch` for the links below it. Providers can be nested (the inner one overrides the values it sets), e.g. `prefetch={false}` for a
 long list of links. A link's own props win over the provider's defaults. `useLinkConfig()` returns
 the merged configuration. `navigate()` is not affected by `LinkProvider`.
+
+### View transitions
+
+With `viewTransitions: true`, client-side navigations run in a
+[view transition](https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API)
+(`document.startViewTransition`): the browser keeps the old page on screen until the new one has
+rendered, then animates from one to the other, by default with a cross-fade. This holds for every
+navigation to another page: `<Link>`, `navigate()`, back and forward. Two kinds of navigation are
+not animated. A link to a fragment of the same page (`#section`) gets none. Neither does back or
+forward that the browser has already animated itself, such as a swipe gesture
+(`hasUAVisualTransition`). Browsers without the API, and hidden tabs, swap the page as before.
+
+```ts
+// gatsby-config.ts
+viewTransitions: true, // default: false
+```
+
+The page and its code are loaded before the transition starts, so the old page stays interactive
+while they load (`onPreRouteUpdate` and `onRouteUpdateDelayed` run then, as before). The browser
+captures the new page once it is rendered, scrolled (saved position, hash target or top) and
+`onRouteUpdate` has run. It works the same with react-dom 18 and 19, Preact and Redact: goatly
+starts the transitions itself, without React's `<ViewTransition>` component.
+
+**Styling.** The animations are CSS. Elements with the same `view-transition-name` on the old and on
+the new page morph into each other, for example a post's image in a list into the image on the
+post's page. Everything else cross-fades. A name must be unique on a page: the browser skips the
+transition when two elements share one.
+
+```tsx
+// in the list and on the post's page
+<img src={post.image} style={{ viewTransitionName: `post-image-${post.slug}` }} />
+```
+
+Each transition has the type `forward` or `back` (back or forward to an earlier history entry).
+CSS can tell them apart with `:active-view-transition-type()`:
+
+```css
+@keyframes slide-from-right {
+  from {
+    translate: 100% 0;
+  }
+}
+@keyframes slide-to-left {
+  to {
+    translate: -100% 0;
+  }
+}
+@keyframes slide-from-left {
+  from {
+    translate: -100% 0;
+  }
+}
+@keyframes slide-to-right {
+  to {
+    translate: 100% 0;
+  }
+}
+
+/* (the cross-fade stays for visitors who prefer reduced motion) */
+@media (prefers-reduced-motion: no-preference) {
+  html:active-view-transition-type(forward)::view-transition-old(root) {
+    animation: 0.3s ease both slide-to-left;
+  }
+  html:active-view-transition-type(forward)::view-transition-new(root) {
+    animation: 0.3s ease both slide-from-right;
+  }
+  html:active-view-transition-type(back)::view-transition-old(root) {
+    animation: 0.3s ease both slide-to-right;
+  }
+  html:active-view-transition-type(back)::view-transition-new(root) {
+    animation: 0.3s ease both slide-from-left;
+  }
+}
+```
+
+goatly does not turn the transitions off for `prefers-reduced-motion`: put animations that move
+things in `@media (prefers-reduced-motion: no-preference)`, as above.
+
+**Per link and per navigation.** `viewTransition` on a `<Link>`, in `useLink()` and in the options of
+`navigate()` overrides gatsby-config's option for that navigation. A `LinkProvider` sets it for the
+links below it. It is `true`, `false` or `{ types }`: the types are added next to the direction,
+and a `forward` or `back` among them replaces it.
+
+```tsx
+<Link to="/settings/" viewTransition={false}>Settings</Link>              {/* swapped without animation */}
+<Link to={next} viewTransition={{ types: ["slide"] }}>Next</Link>          {/* "slide" and "forward" */}
+<Link to="/blog/" viewTransition={{ types: ["back"] }}>All posts</Link>    {/* animates like going back */}
+```
+
+```ts
+navigate("/search/?q=goats", { viewTransition: true }) // also when viewTransitions is off
+```
+
+**`onViewTransition`** (goatly's Browser API) runs when a navigation starts a transition. It runs
+before the browser captures the old page, which is still in the document. The plugin can add types,
+name elements of the old page (for example the image of the link that was clicked), or animate the
+pseudo-elements with the Web Animations API once `viewTransition.ready` resolves. It can also skip the
+animation with `viewTransition.skipTransition()`, and the new page is then shown without one:
+
+```ts
+// gatsby-browser.ts
+import type { GatsbyBrowser } from "gatsby"
+
+export const onViewTransition: GatsbyBrowser["onViewTransition"] = ({
+  viewTransition, // the browser's ViewTransition
+  location, // the page that is rendered
+  prevLocation, // the page on screen
+  direction, // "forward" or "back"
+}) => {
+  if (location.pathname.startsWith("/docs/") && prevLocation?.pathname.startsWith("/docs/"))
+    viewTransition.types.add("docs")
+}
+```
+
+**Full page loads.** Navigations that load a new document are not client-side: plain `<a>` links,
+links with a `target`, and the full page load goatly falls back to, for example after a deploy.
+Browsers that support cross-document view transitions animate those too when the site's CSS opts in:
+
+```css
+@view-transition {
+  navigation: auto;
+}
+```
 
 ### React Compiler
 
