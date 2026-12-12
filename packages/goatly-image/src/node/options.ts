@@ -181,7 +181,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === `object` && !Array.isArray(value)
 }
 
-function mergeWith(base: Record<string, any>, over: Record<string, any>): Record<string, any> {
+export function mergeWith(
+  base: Record<string, any>,
+  over: Record<string, any>,
+): Record<string, any> {
   const out: Record<string, any> = { ...base }
   for (const [key, value] of Object.entries(over)) {
     if (value === undefined) continue

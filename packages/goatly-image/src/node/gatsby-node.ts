@@ -171,24 +171,34 @@ export function createSchemaCustomization({
 }
 
 export function createResolvers(
-  { createResolvers, reporter }: { createResolvers: (r: unknown) => void; reporter: Reporter },
+  {
+    createResolvers,
+    reporter,
+  }: {
+    createResolvers: (r: unknown, options?: { ignoreNonexistentTypes?: boolean }) => void
+    reporter: Reporter
+  },
   pluginOptions: Record<string, any> = {},
 ) {
   const { checkSupportedExtensions = true } = pluginOptions
-  createResolvers({
-    File: {
-      childImageSharp: {
-        resolve: (parent: any, args: unknown, context: any, info: any) => {
-          if (!supportedExtensions[parent.extension] && checkSupportedExtensions) {
-            reporter.warn(
-              `You can't use childImageSharp together with ${parent.name}.${parent.extension} — use publicURL instead. The childImageSharp portion of the query in this file will return null:\n${context.componentPath}`,
-            )
-          }
-          return info.originalResolver(parent, args, context, info)
+  createResolvers(
+    {
+      File: {
+        childImageSharp: {
+          resolve: (parent: any, args: unknown, context: any, info: any) => {
+            if (!supportedExtensions[parent.extension] && checkSupportedExtensions) {
+              reporter.warn(
+                `You can't use childImageSharp together with ${parent.name}.${parent.extension} — use publicURL instead. The childImageSharp portion of the query in this file will return null:\n${context.componentPath}`,
+              )
+            }
+            return info.originalResolver(parent, args, context, info)
+          },
         },
       },
+      // (a site without File nodes, e.g. images only from Contentful: nothing to warn about)
     },
-  })
+    { ignoreNonexistentTypes: true },
+  )
 }
 
 /** the package's root, from dist/node/ or src/node/ (gatsby-plugin-image imports resolve to it) */

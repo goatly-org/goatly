@@ -1,5 +1,7 @@
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import path from "node:path"
+import { setPackageReplacements, type PackageReplacement } from "../compat/module-hooks"
 import { importModule, normalizeModuleExports, resolveApiFile } from "../loader/import-module"
 import { reporter } from "../reporter"
 import type { FlattenedPlugin, PluginRef } from "../types"
@@ -144,6 +146,83 @@ async function resolvePluginRefs(
     dedup.set(key, p)
   }
   return [...dedup.values()]
+}
+
+/**
+ * The packages that the plugins replace: a plugin's package.json may list them in
+ * `goatly.replaces`, each with the modules of the plugin (subpaths of its `exports`) that plugins
+ * requiring the replaced package or a module of it get instead, e.g.
+ * `{ "gatsby-plugin-sharp": { ".": "./sharp", "./plugin-options": "./sharp/plugin-options" } }`.
+ * Only while the replacing plugin is in gatsby-config (see `mapReplacedSpecifier`).
+ */
+export function packageReplacements(pluginDirs: string[]): Map<string, PackageReplacement> {
+  const out = new Map<string, PackageReplacement>()
+  for (const dir of new Set(pluginDirs)) {
+    let pkg: { name?: string; goatly?: { replaces?: Record<string, Record<string, string>> } }
+    try {
+      pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"))
+    } catch {
+      continue
+    }
+    const replaces = pkg.goatly?.replaces
+    if (!pkg.name || !replaces || typeof replaces !== "object") continue
+    const require = createRequire(path.join(dir, "package.json"))
+    for (const [name, subpaths] of Object.entries(replaces)) {
+      const other = out.get(name)
+      if (other && other.root !== fs.realpathSync(dir))
+        reporter.panic(`${other.by} and ${pkg.name} both replace ${name}: keep only one of them.`)
+      const modules: Record<string, string> = {}
+      for (const [subpath, target] of Object.entries(subpaths ?? {})) {
+        const specifier = target === "." ? pkg.name : `${pkg.name}/${target.replace(/^\.\//, "")}`
+        try {
+          modules[subpath] = require.resolve(specifier)
+        } catch (e) {
+          reporter.panic(
+            `${pkg.name} replaces ${name}'s "${subpath}" with "${target}", which can't be resolved: ${(e as Error).message}`,
+          )
+        }
+      }
+      // (the real path: Node gives modules theirs, as parents)
+      out.set(name, { by: pkg.name, root: fs.realpathSync(dir), modules })
+    }
+  }
+  return out
+}
+
+/**
+ * The packages a plugin replaces, as plugins without APIs after it: plugins that check that one
+ * of them is in gatsby-config (gatsby-source-contentful: `flattenedPlugins.find(p => p.name ===
+ * "gatsby-plugin-image")`) find it. Not when the site lists the replaced plugin itself (the
+ * replacing plugin may stop the build for that).
+ */
+function pushReplacedPlugins(
+  plugin: FlattenedPlugin,
+  replacements: Map<string, PackageReplacement>,
+  configuredNames: Set<string>,
+  flattened: FlattenedPlugin[],
+) {
+  if (replacements.size === 0) return
+  let root: string
+  try {
+    root = fs.realpathSync(plugin.resolve)
+  } catch {
+    return
+  }
+  for (const [name, replacement] of replacements) {
+    if (replacement.root !== root || configuredNames.has(name)) continue
+    if (flattened.some((p) => p.name === name)) continue
+    flattened.push({
+      id: createPluginId(name),
+      name,
+      version: plugin.version,
+      resolve: plugin.resolve,
+      pluginOptions: { plugins: [] },
+      nodeAPIs: [],
+      browserAPIs: [],
+      ssrAPIs: [],
+      pluginFilepath: plugin.resolve,
+    })
+  }
 }
 
 async function expandTheme(
@@ -515,6 +594,10 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
   checkReplacements(refs)
+  // (before any plugin's gatsby-node is loaded: it may require a replaced package)
+  const replacements = packageReplacements(refs.map((ref) => ref.info.resolve))
+  setPackageReplacements(replacements)
+  const configuredNames = new Set(refs.map((ref) => ref.info.name))
   const isPageCreator = (ref: ResolvedPluginRef) =>
     ref.info.name === "gatsby-plugin-page-creator" && ref.info.version === "built-in"
 
@@ -568,6 +651,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
     }
     const plugin = await loadPlugin(ref, rootDir, flattened)
     flattened.push(plugin)
+    pushReplacedPlugins(plugin, replacements, configuredNames, flattened)
   }
 
   // pages directories of themes and the site itself
