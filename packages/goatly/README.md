@@ -863,10 +863,15 @@ URL changed, with its old and new URL:
   src/pages/blog/{Post.title}.tsx: /blog/don-t-panic/ → /blog/dont-panic/
 ```
 
+goatly doesn't run slugify 1.x for this: it works out the old URL of contractions and plural
+acronyms itself. The old URL of a value with one of the changed letters or signs can't be worked out
+that way, so a second warning lists those pages (at most 5) with their new URL, as pages that _may_
+have another URL than in Gatsby.
+
 To keep the old URLs working, create a redirect from each of them (`createRedirect` in
-`gatsby-node`), or give the nodes a slug field and use it in the file name. The warning leaves out
-old URLs that have a page or a redirect. The page creator's `slugify` option still goes to slugify,
-as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale` and others).
+`gatsby-node`), or give the nodes a slug field and use it in the file name. The first warning leaves
+out old URLs that have a page or a redirect. The page creator's `slugify` option still goes to
+slugify, as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale` and others).
 
 ### Not supported
 

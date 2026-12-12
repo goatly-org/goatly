@@ -57,21 +57,27 @@ describe("page creator (src/pages)", () => {
 
   // goatly slugifies with @sindresorhus/slugify 4.x. The Gatsby values come from Gatsby 5.16's own
   // derive-path.js (gatsby-plugin-page-creator@5.16.0, which uses @sindresorhus/slugify 1.x):
-  // derivePath(..., gatsby = true) gives them, for the warning about changed URLs
-  it("slugifies collection values with slugify 4.x, and like Gatsby (1.x) on request", () => {
-    // value, goatly, Gatsby
-    const cases: [unknown, string, string][] = [
+  // derivePath(..., gatsby = true) gives them where it can (`exact`), for the warning about changed URLs
+  it("slugifies collection values with slugify 4.x, and knows Gatsby's (1.x) URL where it can", () => {
+    // value, goatly, Gatsby (undefined: not known without slugify 1.x)
+    const cases: [unknown, string, string | undefined][] = [
       ["Don't Panic", "dont-panic", "don-t-panic"],
       ["the 90's", "the-90s", "the-90-s"],
+      ["It's 5 o'clock", "its-5-o-clock", "it-s-5-o-clock"],
+      ["rock'n'roll", "rock-n-roll", "rock-n-roll"],
       ["a`b", "a-b", "a-b"],
       ["Don’t Panic", "dont-panic", "don-t-panic"],
       ["REST APIs", "rest-apis", "rest-ap-is"],
       ["URLs and URIs", "urls-and-uris", "ur-ls-and-ur-is"],
+      ["PDFs2go", "pdfs2go", "pd-fs2go"],
+      ["iPhone XS's battery", "i-phone-xss-battery", "i-phone-xs-s-battery"],
       ["Œuvre", "oeuvre", "oeuvre"],
-      ["Щука и ёж", "schuka-i-yozh", "shhuka-i-yozh"],
-      ["€100 deals", "e100-deals", "100-deals"],
       ["Über Größe", "ueber-groesse", "ueber-groesse"],
+      ["Łódź", "lodz", "lodz"],
       ["C++ & Rust", "c-and-rust", "c-and-rust"],
+      ["Щука и ёж", "schuka-i-yozh", undefined], // 1.x: shhuka-i-yozh
+      ["€100 deals", "e100-deals", undefined], // 1.x: 100-deals
+      ["ÜBERall", "uebe-rall", undefined], // 1.x: ue-be-rall
       ["你好", "index", "index"],
       [42, "42", "42"],
     ]
@@ -79,13 +85,19 @@ describe("page creator (src/pages)", () => {
       const derive = (g: boolean) =>
         derivePath("{Post.title}.tsx", { title }, undefined, undefined, g)
       expect(derive(false).derivedPath, String(title)).toBe(current)
-      expect(derive(true).derivedPath, `${String(title)} (Gatsby)`).toBe(gatsby)
+      const { derivedPath, exact } = derive(true)
+      expect(exact ? derivedPath : undefined, `${String(title)} (Gatsby)`).toBe(gatsby)
     }
     const slug = (s: string, g = false) =>
       derivePath("blog/{Post.fields__slug}.tsx", { fields: { slug: s } }, undefined, undefined, g)
     expect(slug("/Don't/Stop/").derivedPath).toBe("blog/dont/stop/")
     expect(slug("/Don't/Stop/", true).derivedPath).toBe("blog/don-t/stop/")
     expect(slug("/2020/REST APIs/").derivedPath).toBe("blog/2020/rest-apis/")
+    // with the slugify option, as Gatsby passes it to 1.x
+    const options = (o: object, title: string) =>
+      derivePath("{Post.title}.tsx", { title }, o as any, undefined, true).derivedPath
+    expect(options({ separator: "_", lowercase: false }, "Don't Panic")).toBe("Don_t_Panic")
+    expect(options({ decamelize: false }, "REST APIs")).toBe("rest-apis")
   })
 
   it("passes the slugify plugin option to slugify, like Gatsby", () => {
@@ -166,7 +178,7 @@ describe("collection route URLs that differ from Gatsby's", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-slug-changes-"))
     fs.writeFileSync(path.join(dir, "{Post.title}.tsx"), "export default () => null\n")
     store.dispatch({ type: "SET_PROGRAM", payload: { directory: path.dirname(dir) } })
-    const titles = ["Don't Panic", "Hello", "REST APIs", "URLs"]
+    const titles = ["Don't Panic", "Hello", "REST APIs", "URLs", "Хорошо"]
     const graphql = async () => ({
       data: { allPost: { nodes: titles.map((title, i) => ({ id: String(i), title })) } },
     })
@@ -183,16 +195,20 @@ describe("collection route URLs that differ from Gatsby's", () => {
     createPage({ path: "/ur-ls/", component: path.join(dir, "{Post.title}.tsx"), context: {} })
     expect(reporter.warn).not.toHaveBeenCalled()
     await plugin.module.createPagesStatefully({ actions: { createPage }, reporter })
-    expect(reporter.warn).toHaveBeenCalledTimes(1)
+    expect(reporter.warn).toHaveBeenCalledTimes(2)
     const message: string = reporter.warn.mock.calls[0][0]
     expect(message).toMatch(/^1 collection route page has another URL than in Gatsby:\n/)
     expect(message).toContain(
       `  ${path.basename(dir)}/{Post.title}.tsx: /don-t-panic/ → /dont-panic/\n`,
     )
-    expect(message).not.toMatch(/hello|rest-ap|ur-ls/)
+    expect(message).not.toMatch(/hello|rest-ap|ur-ls|khorosho/)
+    // a value with letters that 4.x transliterates otherwise: the old URL is not known
+    const unknown: string = reporter.warn.mock.calls[1][0]
+    expect(unknown).toMatch(/^1 collection route page may have another URL than in Gatsby:\n/)
+    expect(unknown).toContain(`  ${path.basename(dir)}/{Post.title}.tsx: /khorosho/\n`)
     // develop runs createPages again: a URL is reported once
     await plugin.module.createPages({ actions: { createPage }, graphql, reporter })
-    expect(reporter.warn).toHaveBeenCalledTimes(1)
+    expect(reporter.warn).toHaveBeenCalledTimes(2)
     fs.rmSync(dir, { recursive: true, force: true })
     freshState()
   })

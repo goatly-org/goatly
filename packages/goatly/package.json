@@ -94,7 +94,6 @@
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.7",
     "sirv": "^3.0.2",
-    "slugify-1": "npm:@sindresorhus/slugify@^1.1.2",
     "tinyglobby": "^0.2.17",
     "vite": "^8.4.2"
   },
