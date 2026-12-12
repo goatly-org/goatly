@@ -26,7 +26,7 @@ export const createSchemaCustomization = ({ actions, createContentDigest }) => {
   record("createSchemaCustomization")
 }
 export const sourceNodes = ({ actions, createContentDigest }) => {
-  record("sourceNodes", { typesDefined })
+  record("sourceNodes", { typesDefined, command: process.env.gatsby_executing_command })
   const data = { title: "one" }
   actions.createNode({ id: "item-1", ...data, internal: { type: "Item", contentDigest: createContentDigest(data) } })
 }
@@ -42,7 +42,7 @@ describe("e2e: bootstrap order", () => {
   const site = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-bootstrap-order-"))
   afterAll(() => removeSite(site))
 
-  it("runs createSchemaCustomization before sourceNodes, like Gatsby", () => {
+  it("runs createSchemaCustomization before sourceNodes, like Gatsby, and sets gatsby_executing_command", () => {
     fs.writeFileSync(
       path.join(site, "package.json"),
       JSON.stringify({ name: "bootstrap-order-site", private: true, type: "module" }),
@@ -63,14 +63,19 @@ process.exit(0)`,
       {
         cwd: site,
         stdio: "pipe",
-        env: { ...process.env, NODE_ENV: "development", GOATLY_SILENT: "1" },
+        env: {
+          ...process.env,
+          NODE_ENV: "development",
+          GOATLY_SILENT: "1",
+          gatsby_executing_command: undefined,
+        },
       },
     )
     const calls = JSON.parse(fs.readFileSync(path.join(site, "api-order.json"), "utf8"))
     expect(calls).toEqual([
       { api: "onPreBootstrap" },
       { api: "createSchemaCustomization" },
-      { api: "sourceNodes", typesDefined: true },
+      { api: "sourceNodes", typesDefined: true, command: "develop" },
       { api: "onCreateNode", typesDefined: true },
       { api: "createResolvers" },
       { api: "onPostBootstrap", items: ["item-0", "item-1"] },

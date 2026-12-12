@@ -3,6 +3,7 @@ import Module, { createRequire } from "node:module"
 import * as nodeModule from "node:module"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { reporter } from "../reporter"
 import { isBun } from "../utils/runtime"
 import { slash } from "../utils/paths"
 import { parseSync } from "../utils/parser"
@@ -96,6 +97,7 @@ let replacements = new Map<string, PackageReplacement>()
 /** Sets the replaced packages of the site's plugins (see `packageReplacements` in load-plugins). */
 export function setPackageReplacements(next: Map<string, PackageReplacement>) {
   replacements = next
+  if (isBun) registerBunReplacedModules()
 }
 
 /** `@scope/name/sub` → [`@scope/name`, `./sub`]; `name` → [`name`, `.`] */
@@ -141,6 +143,45 @@ export function mapReplacedSpecifier(
   )
 }
 
+/** the installed copies of replaced packages whose own code was used, each reported once */
+const reportedCopies = new Set<string>()
+
+/**
+ * Warns (once per installed copy) when a module resolves a file of a replaced package itself
+ * instead of its replacement: by path, before the replacements were set, or (Bun) by an import of a
+ * module that the replacement has no equivalent of. The package then runs next to its replacement,
+ * and what the two make can differ (gatsby-source-filesystem's File nodes get other digests than
+ * @goatly/source-filesystem's).
+ */
+export function noteReplacedPackageUse(fileOrUrl: string, parent: string | undefined) {
+  if (replacements.size === 0) return
+  const file = fileOrUrl.startsWith("file:") ? fileURLToPath(fileOrUrl) : fileOrUrl
+  if (!path.isAbsolute(file) || file.endsWith(".json")) return
+  const from = parent?.startsWith("file:") ? fileURLToPath(parent) : parent
+  for (const [name, replacement] of replacements) {
+    const segment = `${path.sep}node_modules${path.sep}${name.split("/").join(path.sep)}${path.sep}`
+    const at = file.lastIndexOf(segment)
+    if (at === -1 || file.startsWith(replacement.root + path.sep)) continue
+    const copy = file.slice(0, at + segment.length - 1)
+    // (the package's own modules, which it loads once it runs)
+    if (from?.startsWith(copy + path.sep) || reportedCopies.has(copy)) return
+    reportedCopies.add(copy)
+    reporter.warn(
+      `${replacement.by} replaces ${name}, but ${from ?? "a module"} loads ${name}'s own code (${copy}): both run in this build, and what they make can differ. Require or import "${name}" by its name to get ${replacement.by}.`,
+    )
+    return
+  }
+}
+
+/** Warns about the modules of replaced packages loaded where the hooks don't see it (see above). */
+export function checkReplacedPackagesLoaded() {
+  for (const [file, mod] of Object.entries(packageRequire.cache))
+    noteReplacedPackageUse(
+      file,
+      (mod as { parent?: { filename?: string } } | undefined)?.parent?.filename,
+    )
+}
+
 let registered = false
 
 /**
@@ -160,7 +201,8 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
   const registerHooks = (nodeModule as any).registerHooks as
     | typeof import("node:module").registerHooks
     | undefined
-  if (!isBun && typeof registerHooks === "function") {
+  const hooked = !isBun && typeof registerHooks === "function"
+  if (hooked) {
     registerHooks({
       resolve(specifier, context, nextResolve) {
         const replaced = mapReplacedSpecifier(specifier, context.parentURL)
@@ -176,23 +218,29 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
             format: mapped.endsWith(".json") ? "json" : "module",
           }
         }
-        return nextResolve(specifier, context)
+        const resolved = nextResolve(specifier, context)
+        noteReplacedPackageUse(resolved.url, context.parentURL)
+        return resolved
       },
     })
-    return
   }
+  // (with the hooks: require.resolve, which they don't see; without them: require too)
   const M = Module as any
   const original = M._resolveFilename
   if (typeof original !== "function") return
   M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
-    const parent = rest[0] as { filename?: string } | undefined
+    const parent = (rest[0] as { filename?: string } | undefined)?.filename
     const mapped =
-      mapReplacedSpecifier(request, parent?.filename) ??
-      mapGatsbySpecifier(request) ??
-      mapInternalSpecifier(request, parent?.filename) ??
-      mapWatcherSpecifier(request, parent?.filename)
+      mapReplacedSpecifier(request, parent) ??
+      (hooked
+        ? undefined
+        : (mapGatsbySpecifier(request) ??
+          mapInternalSpecifier(request, parent) ??
+          mapWatcherSpecifier(request, parent)))
     if (mapped) return mapped
-    return original.call(this, request, ...rest)
+    const file = original.call(this, request, ...rest)
+    noteReplacedPackageUse(file, parent)
+    return file
   }
 }
 
@@ -312,17 +360,54 @@ function registerBunRendererPlugin(hooks: RendererNodeHooks) {
         build.module(specifier, () => {
           const file = rendererHooks?.resolve?.(specifier)
           if (!file) throw new Error(`The renderer no longer maps "${specifier}"`)
-          const exports = packageRequire(file)
-          // an ES module: its namespace, default export included
-          if (Object.prototype.toString.call(exports) === "[object Module]")
-            return { exports, loader: "object" }
-          // CommonJS: Bun's own interop (default is module.exports, plus its named exports)
-          const q = JSON.stringify(file)
-          return {
-            contents: `import m from ${q}\nexport default m\nexport * from ${q}\n`,
-            loader: "js",
-          }
+          return bunModule(file)
         })
+    },
+  })
+}
+
+/** Bun: a `build.module` that re-exports a file */
+function bunModule(file: string) {
+  const exports = packageRequire(file)
+  // an ES module: its namespace, default export included
+  if (Object.prototype.toString.call(exports) === "[object Module]")
+    return { exports, loader: "object" }
+  // CommonJS: Bun's own interop (default is module.exports, plus its named exports)
+  const q = JSON.stringify(file)
+  return {
+    contents: `import m from ${q}\nexport default m\nexport * from ${q}\n`,
+    loader: "js",
+  }
+}
+
+/** Bun: the specifiers of replaced packages registered as modules (it can't remove them) */
+const bunReplaced = new Set<string>()
+
+/**
+ * Bun: `import`s of replaced packages, which `Module._resolveFilename` doesn't see. Each specifier
+ * that a replacement maps becomes a module that re-exports the replacing one (`build.module` takes
+ * precedence over node_modules), for every importer: the replaced packages don't import themselves
+ * by name. A specifier no longer replaced (a later build in the process) gets the installed package.
+ */
+function registerBunReplacedModules() {
+  const Bun = (globalThis as any).Bun
+  const specifiers = [...replacements]
+    .flatMap(([name, { modules }]) =>
+      Object.keys(modules).map((sub) => (sub === "." ? name : `${name}/${sub.slice(2)}`)),
+    )
+    .filter((specifier) => !bunReplaced.has(specifier))
+  if (!Bun?.plugin || specifiers.length === 0) return
+  for (const specifier of specifiers) bunReplaced.add(specifier)
+  Bun.plugin({
+    name: "goatly:replaces",
+    setup(build: any) {
+      for (const specifier of specifiers)
+        build.module(specifier, () =>
+          bunModule(
+            mapReplacedSpecifier(specifier, undefined) ??
+              createRequire(path.join(process.cwd(), "package.json")).resolve(specifier),
+          ),
+        )
     },
   })
 }

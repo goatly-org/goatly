@@ -12,6 +12,7 @@
     "@goatly/datastore-sqlite": "workspace:*",
     "@goatly/preact": "workspace:*",
     "@goatly/redact": "workspace:*",
+    "@goatly/source-filesystem": "workspace:*",
     "@tanstack/redact": "0.3.1",
     "gatsby": "workspace:goatly@*",
     "gatsby-source-filesystem": "^5.16.0",
