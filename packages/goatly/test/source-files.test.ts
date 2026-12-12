@@ -6,6 +6,7 @@ import {
   isSourceFile,
   nodeModulesPluginDirs,
   nodeModulesPluginNames,
+  nodeModulesPlugins,
   nonSourceNodeModulesRe,
 } from "../src/node/vite/source-files"
 import { slash } from "../src/node/utils/paths"
@@ -80,6 +81,23 @@ describe("nodeModulesPluginDirs", () => {
       expect(nodeModulesPluginDirs()).toEqual([...forms, ...forms])
       // develop renders them through Vite and doesn't pre-bundle them
       expect(nodeModulesPluginNames()).toEqual(["a", "local-link"])
+    } finally {
+      freshState()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("names a package that runs as a Gatsby plugin after itself, as the site imports it", () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-plugin-dirs-")))
+    try {
+      const dir = path.join(tmp, "node_modules/@goatly/source-x")
+      fs.mkdirSync(dir, { recursive: true })
+      // (the plugin runs as "gatsby-source-x", the name in goatly.runsAs)
+      freshState([
+        { name: "gatsby-source-x", packageName: "@goatly/source-x", resolve: slash(dir) },
+      ])
+      expect(nodeModulesPluginNames()).toEqual(["@goatly/source-x"])
+      expect(nodeModulesPlugins()).toEqual([{ name: "@goatly/source-x", dir: slash(dir) }])
     } finally {
       freshState()
       fs.rmSync(tmp, { recursive: true, force: true })
