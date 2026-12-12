@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import { store } from "../redux"
+import type { FlattenedPlugin } from "../types"
 import { slash } from "../utils/paths"
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -45,6 +46,9 @@ export function nodeModulesPluginDirs(): string[] {
     .filter((dir) => dir.includes("/node_modules/"))
 }
 
+/** The name a plugin's package is installed and imported under (not the replaced Gatsby plugin's) */
+const packageName = (plugin: FlattenedPlugin) => plugin.packageName ?? plugin.name
+
 /** The site's plugins installed in node_modules: package name and (real, slashed) directory. */
 export function nodeModulesPlugins(): { name: string; dir: string }[] {
   const plugins = new Map<string, string>()
@@ -52,7 +56,7 @@ export function nodeModulesPlugins(): { name: string; dir: string }[] {
     if (typeof plugin.resolve !== "string") continue
     // (the fs.realpathSync form: plugin-deps.ts compares it with the realpath of what the site resolves)
     const dir = realDirs(plugin.resolve)[0]!
-    if (dir.includes("/node_modules/")) plugins.set(plugin.name, dir)
+    if (dir.includes("/node_modules/")) plugins.set(packageName(plugin), dir)
   }
   return [...plugins].map(([name, dir]) => ({ name, dir }))
 }
@@ -71,7 +75,7 @@ export function nodeModulesPluginNames(): string[] {
       typeof plugin.resolve === "string" &&
       realDirs(plugin.resolve).some((dir) => dir.includes("/node_modules/"))
     )
-      names.add(plugin.name)
+      names.add(packageName(plugin))
   return [...names]
 }
 
