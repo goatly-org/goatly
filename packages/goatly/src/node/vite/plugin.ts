@@ -263,6 +263,16 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
   const pluginDirs = nodeModulesPluginDirs()
   const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
+  // Modules of the site's other page extensions (`resolvableExtensions`, e.g. `.mdx`) get the same
+  // transforms as JavaScript (their `graphql` tags, for one), as webpack's JavaScript loader runs
+  // after gatsby-plugin-mdx's loader in Gatsby: the plugin that adds the extension compiles them to
+  // JavaScript first, in its `load` hook (e.g. @goatly/compat-mdx).
+  // (not the JavaScript ones, nor .json and .wasm, which are resolvable but not page files)
+  const otherExtensions = (program().extensions ?? [])
+    .filter((ext) => /^\.[\w-]+$/.test(ext) && !/^\.((m|c)?[jt]sx?|json|wasm)$/.test(ext))
+    .map((ext) => `|${ext.slice(1)}`)
+    .join("")
+  const transformedIdRe = new RegExp(`\\.(?:(m|c)?[jt]sx?${otherExtensions})(\\?.*)?$`)
 
   let isServe = false
   // Vite's `define` (with the definitions of onCreateWebpackConfig), for `require(DEFINED)`
@@ -398,7 +408,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
       return null
     },
     transform: {
-      filter: { id: /\.(m|c)?[jt]sx?(\?.*)?$/ },
+      filter: { id: transformedIdRe },
       async handler(code, id) {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!

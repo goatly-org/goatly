@@ -13,7 +13,8 @@ Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
 with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
--smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links. `gatsby-plugin-mdx` needs
+[`@goatly/compat-mdx`](packages/goatly-compat-mdx) installed next to it, which goatly then loads in its place.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -770,6 +771,10 @@ are ignored with a warning.
   `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
   `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+- **`gatsby-plugin-mdx`** compiles MDX with webpack loaders. When [`@goatly/compat-mdx`](packages/goatly-compat-mdx)
+  is installed, goatly loads it wherever `gatsby-plugin-mdx` is listed (also in a theme's gatsby-config),
+  with the same options: gatsby-plugin-mdx's own Node APIs, plus a Vite plugin that compiles `.mdx` files
+  and the `template?__contentFilePath=file.mdx` page components. Without it, goatly warns.
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
@@ -942,6 +947,7 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite),
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
+  [`@goatly/compat-mdx`](packages/goatly-compat-mdx) (gatsby-plugin-mdx with Vite),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows

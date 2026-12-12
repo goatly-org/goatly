@@ -9,6 +9,7 @@ import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
 import Joi from "joi"
 import {
   createPluginId,
+  findInstalledPackageDir,
   resolvePlugin,
   resolvePluginModulePath,
   type ResolvedPluginInfo,
@@ -52,6 +53,54 @@ To migrate, remove it from your plugins:
   - To keep offline support, generate public/sw.js yourself after the build (e.g. with workbox-build in onPostBuild of your gatsby-node) and export \`registerServiceWorker = () => true\` from gatsby-browser.`,
   ],
 ])
+
+/**
+ * npm Gatsby plugins that have a drop-in replacement for goatly in a separate package, and why the
+ * original doesn't work. When the replacement is installed, it takes the plugin's place wherever
+ * the plugin is listed (with the same options), also in the gatsby-config of a theme, which the
+ * site cannot edit. Otherwise the original is loaded as it is, with a warning that names the
+ * package to install.
+ */
+const COMPAT_PACKAGES = new Map<string, { name: string; reason: string }>([
+  [
+    "gatsby-plugin-mdx",
+    {
+      name: "@goatly/compat-mdx",
+      reason:
+        "it compiles .mdx files and the `?__contentFilePath=` page templates with webpack loaders, which goatly doesn't run",
+    },
+  ],
+])
+
+/** the plugins whose missing replacement was reported (once per process, not per theme) */
+const reportedMissingCompat = new Set<string>()
+
+/**
+ * The plugin reference with its compat package (`COMPAT_PACKAGES`) in place of the plugin, when the
+ * site, or the theme that lists the plugin, has it installed (in a node_modules folder).
+ */
+function withCompatPackage<T extends { resolve: string; parentDir?: string }>(
+  ref: T,
+  rootDir: string,
+): T {
+  const compat = COMPAT_PACKAGES.get(ref.resolve)
+  // (a local plugin of that name, in plugins/, is the site's own, maybe adapted, copy)
+  if (!compat || fs.existsSync(path.join(ref.parentDir ?? rootDir, "plugins", ref.resolve)))
+    return ref
+  // (a theme's own dependencies first, as its plugins are resolved from it; then the site's)
+  const fromParent = ref.parentDir ? findInstalledPackageDir(compat.name, ref.parentDir) : undefined
+  if (fromParent || findInstalledPackageDir(compat.name, rootDir)) {
+    reporter.verbose(`Loading "${compat.name}" in place of "${ref.resolve}"`)
+    return { ...ref, resolve: compat.name, parentDir: fromParent ? ref.parentDir : undefined }
+  }
+  if (!reportedMissingCompat.has(ref.resolve)) {
+    reportedMissingCompat.add(ref.resolve)
+    reporter.warn(
+      `"${ref.resolve}" needs "${compat.name}" with goatly: ${compat.reason}. Install "${compat.name}" next to it and goatly loads it in its place, with the same options.`,
+    )
+  }
+  return ref
+}
 
 function normalizeRef(ref: PluginRef): {
   resolve: string
@@ -117,7 +166,7 @@ async function resolvePluginRefs(
 ): Promise<ResolvedPluginRef[]> {
   const out: ResolvedPluginRef[] = []
   for (const raw of plugins) {
-    const ref = normalizeRef(raw)
+    const ref = withCompatPackage(normalizeRef(raw), rootDir)
     const unsupported = UNSUPPORTED_PLUGINS.get(ref.resolve)
     if (unsupported) reporter.panic(unsupported)
     if (BUILT_IN_REPLACEMENTS.has(ref.resolve)) {

@@ -66,6 +66,10 @@
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    // the compat packages: goatly is a devDependency so that `pnpm -r build` builds it first
+    "packages/goatly-compat-*": {
+      "ignoreDependencies": ["goatly"],
+    },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
       // the Gatsby plugin's files, also as .mjs and .cjs (the fixtures are ES modules)
@@ -86,6 +90,16 @@
       "entry": ["static/*.js"],
       // kitchen-sink's local plugin, in its plugins directory
       "ignoreUnresolved": ["local-products"],
+    },
+    "packages/goatly-compat-mdx/test/fixtures/mdx-blog": {
+      "gatsby": true,
+      // the site's local remark plugin, in its plugins directory
+      "entry": ["plugins/*/index.js"],
+      "ignoreUnresolved": ["gatsby-remark-shout"],
+      // the MDX content and the component it imports: knip does not compile MDX
+      "ignore": ["**/*.mdx", "src/components/counter.tsx"],
+      // listed in gatsby-config's plugins
+      "ignoreDependencies": ["@goatly/compat-mdx"],
     },
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)
