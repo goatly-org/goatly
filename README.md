@@ -59,6 +59,7 @@ How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size)
 | `<Link>` customization          | Only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed                                                                     | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>` (see [Customizing `Link`](#customizing-link))                                                                                  |
 | GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                                                  |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                                                 |
+| Collection route URLs           | `{Post.title}` slugified with `@sindresorhus/slugify` 1.x                                                                                                                    | **slugify 4.x**: a few URLs differ (`dont-panic`, not `don-t-panic`), and the build lists them (see [Collection route URLs](#collection-route-urls))                                                                                                        |
 
 ## Performance
 
@@ -891,6 +892,44 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
 - `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
   peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
   peer dependency warning).
+
+### Collection route URLs
+
+goatly slugifies the values in collection route file names (`src/pages/{Post.title}.tsx`) with
+`@sindresorhus/slugify` 4.x. Gatsby uses 1.x, so some pages get another URL than in Gatsby:
+
+| Value         | Gatsby (1.x)    | goatly (4.x)   |
+| ------------- | --------------- | -------------- |
+| `Don't Panic` | `/don-t-panic/` | `/dont-panic/` |
+| `the 90's`    | `/the-90-s/`    | `/the-90s/`    |
+| `REST APIs`   | `/rest-ap-is/`  | `/rest-apis/`  |
+| `Щука`        | `/shhuka/`      | `/schuka/`     |
+| `€100 deals`  | `/100-deals/`   | `/e100-deals/` |
+
+The changes are contractions, acronyms with a plural "s", some Cyrillic letters (`й`, `х`, `ц`,
+`щ`, `ъ`, `ь`, and Serbian and Macedonian letters such as `ђ` and `ј`) and currency signs (`€`,
+`£`, `¥`, `₹`, and others). Most values are not affected. Values from slug fields
+(`{Post.fields__slug}`) change only where they contain these characters, and pages created with
+`createPage` keep their paths.
+
+Links from `gatsbyPath` have the new URLs. Links written by hand, bookmarks and links from other
+sites to the old URLs get a 404. The build (and `develop`) shows a warning that lists each page whose
+URL changed, with its old and new URL:
+
+```
+1 collection route page has another URL than in Gatsby:
+  src/pages/blog/{Post.title}.tsx: /blog/don-t-panic/ → /blog/dont-panic/
+```
+
+goatly doesn't run slugify 1.x for this: it works out the old URL of contractions and plural
+acronyms itself. The old URL of a value with one of the changed letters or signs can't be worked out
+that way, so a second warning lists those pages (at most 5) with their new URL, as pages that _may_
+have another URL than in Gatsby.
+
+To keep the old URLs working, create a redirect from each of them (`createRedirect` in
+`gatsby-node`), or give the nodes a slug field and use it in the file name. The first warning leaves
+out old URLs that have a page or a redirect. The page creator's `slugify` option still goes to
+slugify, as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale` and others).
 
 ### Not supported
 
