@@ -168,20 +168,19 @@ gatsby-source-filesystem's CommonJS modules gives, and the subpaths can end in `
 On the 20,000 Markdown posts of [`examples/benchmark`](../../examples/benchmark) (21,022 pages, with
 gatsby-transformer-remark), on Node 22 on a 4-core Linux VM, medians of 3 builds in seconds:
 
-|                                             | gatsby-source-filesystem | @goatly/source-filesystem |
-| ------------------------------------------- | -----------------------: | ------------------------: |
-| source and transform nodes, cold build      |                     7.96 |                      7.30 |
-| source and transform nodes, warm build      |                     2.00 |                      0.71 |
-| warm build                                  |                     4.40 |                      3.17 |
-| with `fastHash`: source and transform, cold |                     7.62 |                      6.83 |
-| with `fastHash`: source and transform, warm |                     1.63 |                      0.55 |
-| with `fastHash`: warm build                 |                     4.29 |                      3.14 |
+|                                        | gatsby-source-filesystem | gatsby-source-filesystem with `fastHash` | @goatly/source-filesystem |
+| -------------------------------------- | -----------------------: | ---------------------------------------: | ------------------------: |
+| source and transform nodes, cold build |                     7.81 |                                     6.56 |                      6.46 |
+| source and transform nodes, warm build |                     1.88 |                                     1.85 |                      0.54 |
+| warm build                             |                     4.03 |                                     4.11 |                      2.60 |
 
-A warm build, where nothing changed, is 1.4× faster: it reads no file and one cache entry. In a
-cold build most of the step is gatsby-transformer-remark's, and the whole build (49–56 s with
-either plugin) varies more than the difference. To reproduce:
+A warm build, where nothing changed, is 1.5× faster: it reads no file and one cache entry. A cold
+build hashes every file's content as fast as gatsby-source-filesystem with `fastHash` makes its
+digests from modification times. Most of that step is gatsby-transformer-remark's, and the whole
+cold build (45–56 s with either plugin) varies more than the difference. To reproduce:
 `cd examples/benchmark && node generate.mjs 20000 && SOURCE_FILESYSTEM=goatly pnpm build`
-(`FAST_HASH=1` for `fastHash`), and `pnpm build` again for a warm build.
+(without `SOURCE_FILESYSTEM` for gatsby-source-filesystem, with `FAST_HASH=1` for its `fastHash`),
+and `pnpm build` again for a warm build.
 
 ## Differences to gatsby-source-filesystem
 
