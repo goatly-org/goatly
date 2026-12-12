@@ -48,8 +48,8 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental. On Linux (glibc and musl, x64 and arm64) and macOS (Apple silicon and Intel)
-it installs ready to use:
+It is experimental. On Linux (glibc and musl, x64 and arm64), macOS (Apple silicon and Intel) and
+Windows (x64 and arm64) it installs ready to use:
 the addon is prebuilt, with libvips from sharp's own prebuilt packages (see
 [Installation](#installation)).
 [`examples/gallery-libvips`](../../examples/gallery-libvips) is a site that uses it.
@@ -89,6 +89,8 @@ install the one for the platform only:
 | Linux, musl 1.2.5 or later, arm64 (Alpine 3.20+)                     | `@img/sharp-libvips-linuxmusl-arm64` |
 | macOS 11 or later, arm64 (Apple silicon)                             | `@img/sharp-libvips-darwin-arm64`    |
 | macOS 10.15 or later, x64 (Intel)                                    | `@img/sharp-libvips-darwin-x64`      |
+| Windows, x64                                                         | `@img/sharp-win32-x64`               |
+| Windows, arm64                                                       | `@img/sharp-win32-arm64`             |
 
 These are the systems that libvips runs on, and the addons are built for them (the glibc ones
 with zig, for glibc 2.28). The addon looks for that package in `node_modules`: next to
@@ -99,12 +101,17 @@ optional dependencies on (not `npm install --omit=optional`), and install `node_
 platform that builds the site, not on another one (e.g. not copied from a Mac into a Linux
 container). The packages have no install scripts, so the package managers don't need to allow any.
 
+On Windows, the package is sharp's own for the platform: it has libvips (`libvips-42.dll`) next to
+sharp's addon, which isn't used (sharp's libvips-only packages for Windows don't say which
+platform they are for, so package managers would install them on every platform). Windows has no
+rpath: the addon looks for the DLL in the same places itself, and loads it on its first image.
+
 sharp's libvips packages are LGPL-3.0-or-later; the addon links them dynamically, as sharp does
 (their source and licences: [sharp-libvips](https://github.com/lovell/sharp-libvips)).
 
 ### Building the addon
 
-Elsewhere (Windows, other architectures, an older glibc or musl), build the addon
+Elsewhere (other architectures, an older glibc or musl), build the addon
 from source in the installed package, and again after a reinstall or an update replaces the
 package. It needs [Rust](https://rustup.rs) and the system's libvips 8.15 or later with its
 development files, which the addon then links (the machine that builds the site needs libvips, not
@@ -143,7 +150,12 @@ Markdown and benchmarks), the libvips example, the dependencies or the CI workfl
 addon built from the same sources by an earlier run; on `develop` it builds them every time. The
 Publish workflow builds the published addons without caches. It also tests addons built
 from source against the system's libvips on Linux (x64, apt) and
-macOS (arm64, Homebrew; on `develop`). Windows builds use the same code, but CI doesn't build them.
+macOS (arm64, Homebrew; on `develop`), but not on Windows.
+
+The libvips crate's bindings are generated on Linux, where C's `long` is 64-bit, and don't compile
+for Windows: there, `build-native.mjs` builds with a copy of the locked crates (`cargo vendor`, in
+`native/target`) whose bindings have the types of 64-bit Windows (`scripts/libvips-windows.mjs`).
+It needs Visual Studio's C++ build tools, as Rust's MSVC toolchain does.
 
 ## Usage
 

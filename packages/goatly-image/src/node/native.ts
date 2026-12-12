@@ -112,10 +112,13 @@ export const PREBUILT = [
   "goatly-image.linux-arm64-musl.node",
   "goatly-image.darwin-arm64.node",
   "goatly-image.darwin-x64.node",
+  "goatly-image.win32-x64-msvc.node",
+  "goatly-image.win32-arm64-msvc.node",
 ]
 
 /** sharp's prebuilt libvips for this platform (see scripts/platform.mjs) */
 function sharpLibvipsPackage(): string {
+  if (process.platform === "win32") return `@img/sharp-win32-${process.arch}`
   const os = process.platform === "linux" && linuxLibc() === "musl" ? "linuxmusl" : process.platform
   return `@img/sharp-libvips-${os}-${process.arch}`
 }
@@ -151,7 +154,11 @@ export function loadNative(): NativeBinding {
     ? path.resolve(process.env.GOATLY_IMAGE_NATIVE)
     : path.join(NATIVE_DIR, binaryName())
   try {
-    binding = createRequire(import.meta.url)(file) as NativeBinding
+    const loaded = createRequire(import.meta.url)(file) as NativeBinding
+    // On Windows, the prebuilt addon loads libvips-42.dll itself, on its first call into libvips
+    // (Windows has no rpath; native/src/vips.rs): this call does, so that a missing DLL fails here
+    if (process.platform === "win32") loaded.info()
+    binding = loaded
     return binding
   } catch (e) {
     const missing = !fs.existsSync(file)
@@ -162,7 +169,7 @@ export function loadNative(): NativeBinding {
             `the package comes with one for ${platforms.join(", ")} only. ` +
             `Build it with "node ${path.join(NATIVE_DIR, "..", "scripts", "build-native.mjs")}" (needs Rust and libvips 8.15 or later with its development files), ` +
             `or set GOATLY_IMAGE_NATIVE to the path of a built addon.`
-        : /libvips-cpp/.test((e as Error).message)
+        : /libvips-cpp|libvips-42\.dll/.test((e as Error).message)
           ? `@goatly/image: could not load the image processing addon ${file}: ${(e as Error).message}. ` +
             `It loads libvips from ${bundledLibvips()}, an optional dependency of @goatly/image for this platform: ` +
             `install it (optional dependencies were left out, e.g. "npm install --omit=optional", or node_modules was installed on another platform).`

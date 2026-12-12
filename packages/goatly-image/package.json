@@ -27,6 +27,7 @@
     "native/build.rs",
     "native/src",
     "scripts/build-native.mjs",
+    "scripts/libvips-windows.mjs",
     "scripts/platform.mjs"
   ],
   "type": "module",
@@ -86,7 +87,9 @@
     "@img/sharp-libvips-linux-arm64": "1.3.5",
     "@img/sharp-libvips-linux-x64": "1.3.5",
     "@img/sharp-libvips-linuxmusl-arm64": "1.3.5",
-    "@img/sharp-libvips-linuxmusl-x64": "1.3.5"
+    "@img/sharp-libvips-linuxmusl-x64": "1.3.5",
+    "@img/sharp-win32-arm64": "0.35.6",
+    "@img/sharp-win32-x64": "0.35.6"
   },
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"

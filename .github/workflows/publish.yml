@@ -103,8 +103,8 @@ jobs:
 
   # the addons @goatly/image is published with (prebuilt in packages/goatly-image/scripts/platform.mjs),
   # on the runners CI tests them on (the image-prebuilt job in ci.yml). Each links the libvips of
-  # its platform's @img/sharp-libvips-* package (an optional dependency of @goatly/image, installed
-  # from the lockfile); no system libvips is installed.
+  # its platform's @img/sharp-libvips-* package (on Windows, @img/sharp-win32-*: an optional
+  # dependency of @goatly/image, installed from the lockfile); no system libvips is installed.
   addon:
     name: Build the image addon (${{ matrix.target }})
     needs: plan
@@ -123,6 +123,14 @@ jobs:
             os: macos-15
           - target: darwin-x64
             os: macos-15-intel
+          - target: win32-x64-msvc
+            os: windows-2025
+          - target: win32-arm64-msvc
+            os: windows-11-arm
+    # (Git Bash on Windows)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:

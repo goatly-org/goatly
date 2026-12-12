@@ -10,7 +10,8 @@
 //   node scripts/prebuilt.mjs verify              before packing: native/ holds exactly the
 //                                                 prebuilt addons, each built for its platform and
 //                                                 the oldest glibc or macOS its libvips runs on, and
-//                                                 each platform's libvips package is an optional
+//                                                 each platform's libvips package (on Windows,
+//                                                 sharp's @img/sharp-win32-<arch>) is an optional
 //                                                 dependency at an exact version
 import fs from "node:fs"
 import { createRequire } from "node:module"
@@ -132,6 +133,14 @@ function builtFor(file) {
     const arch = { 0x0100000c: "arm64", 0x01000007: "x64" }[data.readUInt32LE(4)]
     return arch ? `darwin-${arch}` : null
   }
+  // PE (Windows), x64 or arm64, a DLL (IMAGE_FILE_DLL): built with MSVC, Rust's toolchain there
+  if (data.toString("latin1", 0, 2) === "MZ") {
+    const pe = data.readUInt32LE(0x3c)
+    if (data.toString("latin1", pe, pe + 4) !== "PE\0\0") return null
+    const arch = { 0x8664: "x64", 0xaa64: "arm64" }[data.readUInt16LE(pe + 4)]
+    const dll = (data.readUInt16LE(pe + 22) & 0x2000) !== 0
+    return arch && dll ? `win32-${arch}-msvc` : null
+  }
   return null
 }
 
@@ -139,9 +148,11 @@ function builtFor(file) {
 const platformOf = (name) => /^goatly-image\.(.+)\.node$/.exec(name)?.[1]
 
 // "goatly-image.linux-x64-gnu.node" -> "@img/sharp-libvips-linux-x64" (scripts/platform.mjs)
+// (on Windows, sharp's own package, which has libvips-42.dll)
 function libvipsPackageOf(name) {
   const [, platform, arch, abi] =
     /^goatly-image\.([a-z0-9]+)-([a-z0-9]+)(?:-([a-z]+))?\.node$/.exec(name)
+  if (platform === "win32") return `@img/sharp-win32-${arch}`
   return `@img/sharp-libvips-${platform === "linux" && abi === "musl" ? "linuxmusl" : platform}-${arch}`
 }
 
@@ -156,6 +167,11 @@ function checkHeader(name) {
   }
   const data = fs.readFileSync(file)
   let runsOn = "musl"
+  if (actual.startsWith("win32-")) {
+    // (it loads the DLL itself, with delay loading: native/build.rs)
+    if (!data.includes("libvips-42.dll")) fail(`${name}: doesn't link libvips-42.dll`)
+    return { file, runsOn: "Windows" }
+  }
   if (actual.endsWith("-gnu")) {
     const glibc = elfVersionsNeeded(data)
       .filter((v) => v.startsWith("GLIBC_2."))
@@ -183,15 +199,19 @@ async function smoke(name) {
   if (binaryName() !== name) fail(`${name}: this machine builds ${binaryName()}`)
   const { file, runsOn } = checkHeader(name)
   const native = createRequire(import.meta.url)(file)
+  // (on Windows, the addon loads libvips on its first call into it)
+  const info = native.info()
   // the libraries the process has loaded: libvips from the package, no other libvips
   const loaded = process.report.getReport().sharedObjects
-  const bundled = loaded.find((f) =>
-    /[\\/]@img[\\/]sharp-libvips-[^\\/]+[\\/]lib[\\/]libvips-cpp\./.test(f),
+  const fromPackage = (f) =>
+    /[\\/]@img[\\/]sharp-libvips-[^\\/]+[\\/]lib[\\/]libvips-cpp\./.test(f) ||
+    /[\\/]@img[\\/]sharp-win32-[^\\/]+[\\/]lib[\\/]libvips-42\.dll$/i.test(f)
+  const bundled = loaded.find(fromPackage)
+  if (!bundled) fail(`${name}: loaded no libvips from an @img/sharp-libvips-* or -win32-* package`)
+  const system = loaded.filter(
+    (f) => /libvips\.so\.42|libvips\.42\.dylib|libvips-42\.dll$/i.test(f) && !fromPackage(f),
   )
-  if (!bundled) fail(`${name}: loaded no libvips-cpp from an @img/sharp-libvips-* package`)
-  const system = loaded.filter((f) => /libvips\.so\.42|libvips\.42\.dylib/.test(f))
-  if (system.length > 0) fail(`${name}: also loaded the system's libvips: ${system.join(", ")}`)
-  const info = native.info()
+  if (system.length > 0) fail(`${name}: also loaded another libvips: ${system.join(", ")}`)
   const [major, minor] = info.vips.split(".").map(Number)
   if (!(major > 8 || (major === 8 && minor >= 15))) fail(`libvips ${info.vips}: 8.15 or later`)
   for (const format of ["jpg", "png", "webp"]) {
@@ -212,7 +232,8 @@ function verify() {
   const { optionalDependencies = {} } = JSON.parse(
     fs.readFileSync(path.join(root, "package.json"), "utf8"),
   )
-  const versions = new Set()
+  // the libvips packages' versions, and sharp's Windows packages' versions
+  const versions = { libvips: new Set(), win32: new Set() }
   for (const name of prebuilt) {
     const pkg = libvipsPackageOf(name)
     const version = optionalDependencies[pkg]
@@ -220,9 +241,10 @@ function verify() {
     if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) {
       fail(`package.json: optionalDependencies needs "${pkg}" at an exact version, for ${name}`)
     }
-    versions.add(version)
+    versions[pkg.startsWith("@img/sharp-win32-") ? "win32" : "libvips"].add(version)
   }
-  if (versions.size > 1) fail(`package.json: the @img/sharp-libvips-* versions differ`)
+  if (versions.libvips.size > 1) fail(`package.json: the @img/sharp-libvips-* versions differ`)
+  if (versions.win32.size > 1) fail(`package.json: the @img/sharp-win32-* versions differ`)
   const found = fs.readdirSync(nativeDir).filter((f) => f.endsWith(".node"))
   const extra = found.filter((f) => !prebuilt.includes(f))
   if (extra.length > 0) fail(`not prebuilt addons, in ${nativeDir}: ${extra.join(", ")}`)

@@ -585,6 +585,12 @@ importers:
       '@img/sharp-libvips-linuxmusl-x64':
         specifier: 1.3.5
         version: 1.3.5
+      '@img/sharp-win32-arm64':
+        specifier: 0.35.6
+        version: 0.35.6
+      '@img/sharp-win32-x64':
+        specifier: 0.35.6
+        version: 0.35.6
 
   packages/goatly-preact:
     dependencies:

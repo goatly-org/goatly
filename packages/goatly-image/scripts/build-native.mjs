@@ -4,9 +4,12 @@
 //
 //   node scripts/build-native.mjs [--debug] [--system-libvips] [-- <cargo args>]
 //
-// Needs Rust (cargo). It links the libvips of sharp's @img/sharp-libvips-<platform> package when
-// that is installed (an optional dependency of the package on the platforms with a prebuilt
-// addon), as the published addons do: the addon then needs nothing else. With glibc, it then
+// Needs Rust (cargo). It links the libvips of sharp's @img/sharp-libvips-<platform> package (on
+// Windows, the libvips-42.dll of @img/sharp-win32-<arch>, which has sharp's own addon next to it)
+// when that is installed (an optional dependency of the package on the platforms with a prebuilt
+// addon), as the published addons do: the addon then needs nothing else. On Windows, that needs
+// Visual Studio's C++ build tools (Rust's MSVC toolchain), and the build patches the libvips
+// crate's bindings (scripts/libvips-windows.mjs). With glibc, it then
 // builds for glibc 2.28 when cargo-zigbuild is installed (pip install cargo-zigbuild; the
 // published addons are built so: see scripts/zig-requirements.txt), and else for the glibc it
 // runs on; on macOS, for the oldest macOS sharp's libvips runs on. Otherwise, or with
@@ -18,6 +21,7 @@ import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
+import { vendorForWindows } from "./libvips-windows.mjs"
 import { binaryName, oldestGlibc, oldestMacos, sharpLibvipsPackage } from "./platform.mjs"
 
 const root = path.join(import.meta.dirname, "..")
@@ -27,7 +31,12 @@ const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
 const debug = options.includes("--debug")
 const extra = args.includes("--") ? args.slice(args.indexOf("--") + 1) : []
 
-// the directory of the @img/sharp-libvips-<platform> package, or undefined
+const targetDir = process.env.CARGO_TARGET_DIR
+  ? path.resolve(process.env.CARGO_TARGET_DIR)
+  : path.join(root, "native", "target")
+
+// the directory of the @img/sharp-libvips-<platform> package (@img/sharp-win32-<arch>), or
+// undefined
 function sharpLibvips() {
   if (options.includes("--system-libvips")) return undefined
   try {
@@ -100,10 +109,15 @@ function homebrewPkgConfigDirs() {
     .filter((dir) => fs.existsSync(dir))
 }
 
+// (any Windows build: the libvips crate doesn't compile for Windows as it is published)
+const sources =
+  process.platform === "win32" ? vendorForWindows(manifest, path.join(targetDir, "vendor")) : []
+
 const cargo = spawnSync(
   "cargo",
   [
     ...build,
+    ...sources,
     "--manifest-path",
     manifest,
     ...(target ? ["--target", `${target}.${oldestGlibc}`] : []),
@@ -118,9 +132,6 @@ if (cargo.error) {
 }
 if (cargo.status !== 0) process.exit(cargo.status ?? 1)
 
-const targetDir = process.env.CARGO_TARGET_DIR
-  ? path.resolve(process.env.CARGO_TARGET_DIR)
-  : path.join(root, "native", "target")
 const library =
   {
     win32: "goatly_image.dll",

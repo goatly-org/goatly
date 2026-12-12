@@ -265,9 +265,10 @@ jobs:
             test -s "public$url" || { echo "missing: $url"; exit 1; }
           done
 
-  # @goatly/image's prebuilt glibc and macOS addons (scripts/platform.mjs), which link the libvips of sharp's
-  # @img/sharp-libvips-<platform> packages: built and tested on the runners the Publish workflow
-  # builds them on, without a system libvips (the check fails if the addon loads one).
+  # @goatly/image's prebuilt glibc, Windows and macOS addons (scripts/platform.mjs), which link the
+  # libvips of sharp's @img/sharp-libvips-<platform> packages (on Windows, @img/sharp-win32-<arch>):
+  # built and tested on the runners the Publish workflow builds them on, without a system libvips
+  # (the check fails if the addon loads one).
   # The macOS ones run on pushes to develop and on manual runs, not on pull requests: macOS runners
   # are slow to get (a job waited 15 minutes, then GitHub cancelled it), and what they test, linking
   # and loading on macOS, changes with the build setup only. The Version workflow's run on the
@@ -281,9 +282,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"}]' || '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"},{"target":"darwin-arm64","os":"macos-15"},{"target":"darwin-x64","os":"macos-15-intel"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"},{"target":"win32-x64-msvc","os":"windows-2025"},{"target":"win32-arm64-msvc","os":"windows-11-arm"}]' || '[{"target":"linux-x64-gnu","os":"ubuntu-24.04"},{"target":"linux-arm64-gnu","os":"ubuntu-24.04-arm"},{"target":"win32-x64-msvc","os":"windows-2025"},{"target":"win32-arm64-msvc","os":"windows-11-arm"},{"target":"darwin-arm64","os":"macos-15"},{"target":"darwin-x64","os":"macos-15-intel"}]') }}
     env:
       ADDON: goatly-image.${{ matrix.target }}.node
+    # (Git Bash on Windows)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -304,7 +309,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: packages/goatly-image/native/${{ env.ADDON }}
-          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Install Rust
         id: rust
         if: steps.addon.outputs.cache-hit != 'true'
@@ -359,7 +364,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: packages/goatly-image/native/${{ env.ADDON }}
-          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Image tests
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
@@ -404,7 +409,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
-          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
       - name: Build and test in Alpine
         env:
           TARGET: ${{ matrix.target }}
@@ -418,7 +423,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
-          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
+          key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
 
   bun:
     name: Bun (${{ matrix.name }})

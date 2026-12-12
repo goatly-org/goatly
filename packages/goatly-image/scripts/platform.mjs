@@ -15,8 +15,14 @@ function linuxLibc() {
   }
 }
 
-/** sharp's prebuilt libvips for a platform: @img/sharp-libvips-linux-x64, -linuxmusl-arm64, -darwin-arm64… */
+/**
+ * sharp's prebuilt libvips for a platform: @img/sharp-libvips-linux-x64, -linuxmusl-arm64,
+ * -darwin-arm64…; on Windows, sharp's own package of the platform, @img/sharp-win32-x64 or -arm64,
+ * which has libvips-42.dll (sharp's @img/sharp-libvips-win32-* packages say no platform in their
+ * package.json: package managers would install them everywhere)
+ */
 export function sharpLibvipsPackage(platform = process.platform, arch = process.arch) {
+  if (platform === "win32") return `@img/sharp-win32-${arch}`
   const os = platform === "linux" && linuxLibc() === "musl" ? "linuxmusl" : platform
   return `@img/sharp-libvips-${os}-${arch}`
 }
@@ -46,4 +52,6 @@ export const prebuilt = [
   "goatly-image.linux-arm64-musl.node",
   "goatly-image.darwin-arm64.node",
   "goatly-image.darwin-x64.node",
+  "goatly-image.win32-x64-msvc.node",
+  "goatly-image.win32-arm64-msvc.node",
 ]

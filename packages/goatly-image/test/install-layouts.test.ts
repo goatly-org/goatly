@@ -9,8 +9,9 @@ import { sharpLibvipsPackage } from "../scripts/platform.mjs"
 
 /**
  * The prebuilt addon finds sharp's libvips where package managers put it, by the search paths it is
- * linked with (native/build.rs): a copy of the addon in each layout, with the libvips package
- * linked where that layout has it, loads in a process of its own. Runs where the addon of this
+ * linked with, or on Windows looks in itself (native/build.rs): a copy of the addon in each layout,
+ * with the libvips package linked where that layout has it, loads in a process of its own (and on
+ * Windows loads libvips: info() is its first call into it). Runs where the addon of this
  * platform is built against sharp's libvips (scripts/build-native.mjs), as the published ones are.
  */
 const root = path.resolve(import.meta.dirname, "..")
@@ -29,7 +30,7 @@ const linksSharpLibvips =
   PREBUILT.includes(binaryName()) &&
   !!libvips &&
   fs.existsSync(addon) &&
-  fs.readFileSync(addon).includes("libvips-cpp.")
+  /libvips-cpp\.|libvips-42\.dll/.test(fs.readFileSync(addon).toString("latin1"))
 
 const image = "node_modules/@goatly/image"
 const vips = `node_modules/${sharpLibvipsPackage()}`
@@ -71,7 +72,12 @@ describe.skipIf(!linksSharpLibvips)("the prebuilt addon in package managers' lay
     fs.copyFileSync(addon, path.join(native, binaryName()))
     if (lib) {
       fs.mkdirSync(path.dirname(path.join(siteDir, lib)), { recursive: true })
-      fs.symlinkSync(libvips!, path.join(siteDir, lib), "dir")
+      // (a junction on Windows: no rights needed)
+      fs.symlinkSync(
+        libvips!,
+        path.join(siteDir, lib),
+        process.platform === "win32" ? "junction" : "dir",
+      )
     }
     return path.join(native, binaryName())
   }
@@ -83,6 +89,6 @@ describe.skipIf(!linksSharpLibvips)("the prebuilt addon in package managers' lay
   })
 
   it("doesn't load without the libvips package (it isn't the system's)", () => {
-    expect(load(install(image)).error).toMatch(/libvips-cpp/)
+    expect(load(install(image)).error).toMatch(/libvips-cpp|libvips-42\.dll/)
   })
 })
