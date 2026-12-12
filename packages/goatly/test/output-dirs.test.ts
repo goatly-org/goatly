@@ -422,7 +422,7 @@ describe("output directories made ahead by the main thread", () => {
   it("gives the main thread back after a slice", () => {
     const publicDir = freshDir()
     const items = itemsOf(600)
-    // (0.04 ms a mkdir: a slice of 0.5 ms makes about 12, 6 items)
+    // (0.04 ms a mkdir: a slice of 0.5 ms asks for 8 items' directories at a time, and ends after them)
     const clock = manual(0.04)
     const mkdir = vi.spyOn(fs.promises, "mkdir")
     const ahead = createDirectoriesAhead(publicDir, items, {
@@ -433,8 +433,7 @@ describe("output directories made ahead by the main thread", () => {
     ahead.handedOut(0)
     clock.slices.shift()!()
     const last = items.findLastIndex((item) => item.dirsMade)
-    expect(last).toBeGreaterThanOrEqual(4)
-    expect(last).toBeLessThanOrEqual(8)
+    expect(last).toBe(7)
     // the next slice was scheduled; meanwhile pages were handed out
     expect(clock.slices).toHaveLength(1)
     ahead.handedOut(100)
@@ -477,12 +476,59 @@ describe("output directories made ahead by the main thread", () => {
       ...clock,
     })
     ahead.handedOut(0)
-    clock.drain()
-    await vi.waitFor(() =>
-      expect(items.every((item) => (item.dirsMade === true) === !item.built)).toBe(true),
-    )
+    await vi.waitFor(() => {
+      clock.drain()
+      expect(items.every((item) => (item.dirsMade === true) === !item.built)).toBe(true)
+    })
     expect(mkdir).toHaveBeenCalled()
     for (let i = 0; i < items.length; i++) expect(exists(publicDir, i)).toBe(!items[i]!.built)
+  })
+
+  it("makes no more directories while those through the thread pool are made", async () => {
+    const publicDir = freshDir()
+    const items = itemsOf(1200)
+    const real = fs.promises.mkdir.bind(fs.promises)
+    let active = 0
+    vi.spyOn(fs.promises, "mkdir").mockImplementation(async (...args) => {
+      active++
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        return await real(...args)
+      } finally {
+        active--
+      }
+    })
+    // (a slow disk: 2 ms a synchronous mkdir; the pool's mkdirs in flight at each one)
+    const clock = manual(2)
+    const meanwhile: number[] = []
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+      mkdirSync: (dir, options) => {
+        meanwhile.push(active)
+        return clock.mkdirSync(dir, options)
+      },
+    })
+    ahead.handedOut(0)
+    clock.drain()
+    // (waiting for the pool: pages handed out meanwhile don't start a slice)
+    expect(active).toBeGreaterThan(0)
+    ahead.handedOut(10)
+    expect(clock.slices).toHaveLength(0)
+    ahead.handedOut(600)
+    await vi.waitFor(
+      () => {
+        clock.drain()
+        expect(
+          items.slice(600, 1112).every((item) => (item.dirsMade === true) === !item.built),
+        ).toBe(true)
+      },
+      { timeout: 10_000, interval: 1 },
+    )
+    // the disk was tried again (synchronously) after 1,024 directories, while none was being made
+    expect(meanwhile.length).toBeGreaterThan(8)
+    expect(meanwhile.every((n) => n === 0)).toBe(true)
   })
 
   it("a page whose directories it made renders without making them, to the same files", async () => {

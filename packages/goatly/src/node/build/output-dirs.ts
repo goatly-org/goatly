@@ -210,9 +210,14 @@ const AHEAD_ITEMS = 512
 /**
  * the main thread makes directories until this long (ms) has passed, then other work gets a turn:
  * a worker has one batch at a time, and one that finishes it meanwhile waits for the next (with 2
- * ms, builds on 2 CPUs and of large pages were no faster than with the workers' own mkdirs)
+ * ms, builds of large pages were no faster than with the workers' own mkdirs)
  */
 const AHEAD_SLICE_MS = 0.5
+/**
+ * the items whose directories are asked for at a time: through the thread pool, they are made
+ * together (MKDIR_CONCURRENCY at a time), and the next ones wait for them
+ */
+const AHEAD_CHUNK = 8
 
 /**
  * Creates the output directories of the pages query workers are about to build, in the main
@@ -230,7 +235,12 @@ const AHEAD_SLICE_MS = 0.5
  * worker that renders it doesn't make them. An item handed out before is not told, and its worker
  * makes them as before. Synchronous mkdirs while the disk is fast; on a slow one through the
  * thread pool, as createDirectoryMaker does it (and a directory it can't create is left to the
- * renderer: it creates missing directories when a write fails).
+ * renderer: it creates missing directories when a write fails). Then the next directories wait
+ * until those are made: the maker tries the disk again with synchronous mkdirs now and then, and
+ * one that waits for the parent directory's lock behind the pool's own mkdirs is slow – the main
+ * thread, which loses its CPU to the workers on a machine with few cores (and then finds mkdirs
+ * slow), kept making them through the pool (2 CPUs: a fifth of a site's directories, against a
+ * tenth when the slices were 2 ms long).
  */
 export function createDirectoriesAhead<T>(
   root: string,
@@ -253,34 +263,50 @@ export function createDirectoriesAhead<T>(
   let until = 0
   let scheduled = false
   let stopped = false
+  /** directories are being made through the thread pool: the next ones wait for them */
+  let waiting = false
+  const next = () => {
+    if (at < until && !scheduled && !waiting && !stopped) {
+      scheduled = true
+      schedule(step)
+    }
+  }
   const step = () => {
     scheduled = false
     if (stopped) return
     const deadline = now() + AHEAD_SLICE_MS
     while (at < until) {
-      const item = items[at++]!
-      const dirs = options.dirsOf(item)
-      if (dirs?.length) {
-        const pending = maker.ensure(dirs)
-        if (!pending) options.made(item)
-        else void pending.then(() => stopped || options.made(item))
+      const chunk: T[] = []
+      const dirs: string[] = []
+      for (const end = Math.min(until, at + AHEAD_CHUNK); at < end;) {
+        const item = items[at++]!
+        const of = options.dirsOf(item)
+        if (!of?.length) continue
+        chunk.push(item)
+        dirs.push(...of)
       }
+      const pending = dirs.length ? maker.ensure(dirs) : undefined
+      if (pending) {
+        waiting = true
+        void pending.then(() => {
+          waiting = false
+          if (stopped) return
+          for (const item of chunk) options.made(item)
+          next()
+        })
+        return
+      }
+      for (const item of chunk) options.made(item)
       if (now() >= deadline) break
     }
-    if (at < until) {
-      scheduled = true
-      schedule(step)
-    }
+    next()
   }
   return {
-    handedOut(next: number) {
+    handedOut(handed: number) {
       // (those handed out already are their workers' to make)
-      at = Math.max(at, next)
-      until = Math.max(until, Math.min(items.length, next + AHEAD_ITEMS))
-      if (at < until && !scheduled && !stopped) {
-        scheduled = true
-        schedule(step)
-      }
+      at = Math.max(at, handed)
+      until = Math.max(until, Math.min(items.length, handed + AHEAD_ITEMS))
+      next()
     },
     /** no more directories are made (the run ended) */
     stop() {
