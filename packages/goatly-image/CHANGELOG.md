@@ -1,0 +1,11 @@
+# @goatly/image
+
+## 0.4.0
+
+### Patch Changes
+
+- [#233](https://github.com/goatly-org/goatly/pull/233) [`f3eb1f2`](https://github.com/goatly-org/goatly/commit/f3eb1f29503eb07416da8639ab996e5b274c92f2) Thanks [@Pyrax](https://github.com/Pyrax)! - Process images faster: the outputs of a `gatsbyImageData` call, in all of its formats, are one job (the source decoded once for them), more of them run at a time, and AVIF is encoded on several threads again with libvips 8.16 and later, as in the prebuilt addons. `GOATLY_IMAGE_THREADS` now defaults to four per CPU.
+
+- [#233](https://github.com/goatly-org/goatly/pull/233) [`f3eb1f2`](https://github.com/goatly-org/goatly/commit/f3eb1f29503eb07416da8639ab996e5b274c92f2) Thanks [@Pyrax](https://github.com/Pyrax)! - Publish `@goatly/image` to npm: gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp for goatly, with images processed by libvips through a Rust addon instead of sharp. On Linux (glibc 2.28 or later and musl 1.2.5 or later, x64 and arm64) macOS (11 or later on Apple silicon, 10.15 or later on Intel) and Windows (x64 and arm64) it installs ready to use: the addon is prebuilt, and libvips comes from sharp's prebuilt `@img/sharp-libvips-*` packages (on Windows, `@img/sharp-win32-*`), an optional dependency. Elsewhere, build the addon from source against the system's libvips (see its README).
+
+- [#233](https://github.com/goatly-org/goatly/pull/233) [`f3eb1f2`](https://github.com/goatly-org/goatly/commit/f3eb1f29503eb07416da8639ab996e5b274c92f2) Thanks [@Pyrax](https://github.com/Pyrax)! - Plugins can replace other packages for the plugins that require them: a plugin lists them in its package.json (`"goatly": { "replaces": { … } }`), and while it is in gatsby-config, a `require` of a replaced package in Node loads the plugin's module instead, and the replaced package counts as configured for plugins that check for it. `@goatly/image` uses it for gatsby-plugin-sharp, gatsby-plugin-sharp/plugin-options, gatsby-plugin-image and gatsby-plugin-image/graphql-utils, so gatsby-remark-images and gatsby-source-contentful work with it unchanged. `@goatly/image/sharp` adds `stats` (gatsby-remark-images' `disableBgImageOnAlpha`), and `@goatly/image/sharp/plugin-options` is new.
