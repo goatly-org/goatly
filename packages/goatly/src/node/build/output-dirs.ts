@@ -207,8 +207,12 @@ export function createDirectoryMaker(
 
 /** items whose directories are made ahead of the next one handed out to the query workers */
 const AHEAD_ITEMS = 512
-/** the main thread makes directories until this long (ms) has passed, then other work gets a turn */
-const AHEAD_SLICE_MS = 2
+/**
+ * the main thread makes directories until this long (ms) has passed, then other work gets a turn:
+ * a worker has one batch at a time, and one that finishes it meanwhile waits for the next (with 2
+ * ms, builds on 2 CPUs and of large pages were no faster than with the workers' own mkdirs)
+ */
+const AHEAD_SLICE_MS = 0.5
 
 /**
  * Creates the output directories of the pages query workers are about to build, in the main

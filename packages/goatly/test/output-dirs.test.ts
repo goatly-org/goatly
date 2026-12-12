@@ -422,7 +422,7 @@ describe("output directories made ahead by the main thread", () => {
   it("gives the main thread back after a slice", () => {
     const publicDir = freshDir()
     const items = itemsOf(600)
-    // (0.04 ms a mkdir: a slice of 2 ms makes about 50, 25 items)
+    // (0.04 ms a mkdir: a slice of 0.5 ms makes about 12, 6 items)
     const clock = manual(0.04)
     const mkdir = vi.spyOn(fs.promises, "mkdir")
     const ahead = createDirectoriesAhead(publicDir, items, {
@@ -433,8 +433,8 @@ describe("output directories made ahead by the main thread", () => {
     ahead.handedOut(0)
     clock.slices.shift()!()
     const last = items.findLastIndex((item) => item.dirsMade)
-    expect(last).toBeGreaterThanOrEqual(20)
-    expect(last).toBeLessThanOrEqual(30)
+    expect(last).toBeGreaterThanOrEqual(4)
+    expect(last).toBeLessThanOrEqual(8)
     // the next slice was scheduled; meanwhile pages were handed out
     expect(clock.slices).toHaveLength(1)
     ahead.handedOut(100)

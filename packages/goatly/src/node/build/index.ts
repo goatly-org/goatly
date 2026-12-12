@@ -82,14 +82,13 @@ import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { clearQueryEngineCaches, clearSlimNodes, setSlimNodesHeap } from "../schema/query-engine"
+import { clearQueryEngineCaches, clearSlimNodes } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
   DEFAULT_WORKER_NEED_MB,
   followHeapGrowing,
-  mainHeapMb,
   setHeapGrowing,
   type HeapGrowingFollower,
   heapText,
@@ -230,11 +229,6 @@ async function runBuild(
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   configureBuildHeap()
-  // (createPages' queries – and the page queries, unless workers run them – read slim nodes up to a
-  // tenth of the heap, as query workers do: at 128 MB a large type was decoded twice, once in the
-  // scan of a view and once for each node of the results. The main thread drops them before query
-  // workers start, see runWorkers.)
-  setSlimNodesHeap(mainHeapMb())
   const { phases } = await bootstrap({
     directory: options.directory,
     command: "build",

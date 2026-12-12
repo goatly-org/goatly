@@ -5,7 +5,6 @@ import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import v8 from "node:v8"
 import vm from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 import { execFile } from "./exec"
@@ -30,7 +29,6 @@ import {
   heapRatio,
   heapReleaseAt,
   heapText,
-  mainHeapMb,
   maxOldSpaceSizeArg,
   nodeDefaultHeapMb,
   outOfMemoryHint,
@@ -623,16 +621,6 @@ describe("worker heap limits", () => {
     const formula = nodeDefaultHeapMb({ GOATLY_RESPAWNED: "1" }, [])
     expect(formula).toBeGreaterThanOrEqual(524)
     expect(formula).toBeLessThanOrEqual(4144)
-  })
-
-  it("the heap of the main thread: its limit, on Bun the one chosen or the bin's share", () => {
-    expect(mainHeapMb("node")).toBe(
-      Math.round(v8.getHeapStatistics().heap_size_limit / (1024 * 1024)),
-    )
-    expect(mainHeapMb("bun", { GOATLY_HEAP_LIMIT: "3000" }, 8000)).toBe(3000)
-    // (V8's flags don't apply to Bun)
-    expect(mainHeapMb("bun", { NODE_OPTIONS: "--max-old-space-size=3000" }, 8000)).toBe(6000)
-    expect(mainHeapMb("bun", {}, 8000)).toBe(6000)
   })
 
   it("sizes the young generation of workers by their share of the free memory", () => {

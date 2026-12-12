@@ -38,7 +38,7 @@ to keep that cheap:
   React schedules a callback per render that holds the page, and without a turn every page
   rendered in the main thread (one worker, e.g. on 2 CPUs) would stay in memory until the end.
 - **The main thread creates the pages' directories**, those of the next 512 pages it hands out to
-  the query workers, in slices of about 2 ms between handing out batches: it mostly waits for
+  the query workers, in slices of about 0.5 ms between handing out batches: it mostly waits for
   the workers meanwhile. A mkdir holds its parent directory's lock, and a large site's pages are in
   a few parents (`posts/`, `page-data/posts/`): on ext4 a mkdir took 17–19 µs of CPU from one
   thread and 31–35 µs from three at the same time, and slow ones made the workers hand theirs to
