@@ -44,8 +44,8 @@ npm install --save-dev @types/react @types/react-dom   # TypeScript only
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.3",
-    "@goatly/preact": "^0.3.3",
+    "gatsby": "npm:goatly@^0.4.0",
+    "@goatly/preact": "^0.4.0",
     "preact": "^11.3.0",
     "preact-render-to-string": "^6.8.4"
   },
