@@ -1,14 +1,89 @@
 import crypto, { createHash, type Hash } from "node:crypto"
-import objectHash from "node-object-hash"
 import { isBun } from "./runtime"
 
-// Same hasher configuration as `gatsby-core-utils` so digests are byte-for-byte compatible.
-const hasher = objectHash({
-  coerce: false,
-  alg: "md5",
-  enc: "hex",
-  sort: { map: true, object: true, array: false, set: false },
-})
+// gatsby-core-utils hashes the string that node-object-hash 2 writes for a value (with
+// `coerce: false`, and objects' keys and maps' entries sorted, not arrays' or sets' items), and so
+// does this module, so that digests are byte-for-byte the same. node-object-hash 3 writes objects
+// without a prototype differently, so this module writes the string itself instead of using it.
+
+/** node-object-hash 2's type of an object, by its constructor's name (and "unknown" for others) */
+const TYPE_MAP: Record<string, string> = {
+  Array: "array",
+  Int8Array: "typedarray",
+  Uint8Array: "typedarray",
+  Uint8ClampedArray: "typedarray",
+  Int16Array: "typedarray",
+  Uint16Array: "typedarray",
+  Int32Array: "typedarray",
+  Uint32Array: "typedarray",
+  Float32Array: "typedarray",
+  Float64Array: "typedarray",
+  BigUint64Array: "typedarray",
+  BigInt64Array: "typedarray",
+  Buffer: "typedarray",
+  Map: "map",
+  Set: "set",
+  Date: "date",
+  String: "string",
+  Number: "number",
+  BigInt: "bigint",
+  Boolean: "boolean",
+  Object: "object",
+}
+
+function typeOf(v: unknown): string {
+  if (typeof v !== "object") return typeof v
+  if (v === null) return "null"
+  if (typeof (v as { toHashableString?: unknown }).toHashableString === "function")
+    return "hashable"
+  // (as in node-object-hash, a constructor named like a key of Object.prototype, such as
+  // "valueOf", finds no stringifier and throws)
+  const name = (v as { constructor?: { name?: string } }).constructor?.name ?? "unknown"
+  return TYPE_MAP[name] || "unknown"
+}
+
+/** node-object-hash 2's string of any value */
+const stringify = (v: unknown): string => stringifiers[typeOf(v)]!(v)
+
+const array = (v: unknown[]) => "[" + v.map((item) => stringify(item)).toString() + "]"
+
+/**
+ * node-object-hash 2's stringifiers for gatsby-core-utils' options, written with the same
+ * operations (`+`, Array#toString, Array#sort) so that unusual values give the same string, or throw
+ * the same error.
+ */
+const stringifiers: Record<string, (v: any) => string> = {
+  string: (v: string) => "<:s>:" + v,
+  number: (v: number) => "<:n>:" + v,
+  bigint: (v: bigint) => "<:bi>:" + v.toString(),
+  boolean: (v: boolean) => "<:b>:" + v.toString(),
+  symbol: (v: symbol) => "<:smbl>:" + v.toString(),
+  undefined: () => "<:undf>",
+  null: () => "<:null>",
+  function: (v: { name: string; toString(): string }) => "<:func>:" + v.name + "=>" + v.toString(),
+  date: (v: Date) => "<:date>:" + v.toISOString(),
+  hashable: (v: { toHashableString(): string }) => v.toHashableString(),
+  array,
+  typedarray: (v: ArrayLike<unknown>) => array(Array.prototype.slice.call(v)),
+  set: (v: Set<unknown>) => "<:set>:" + array(Array.from(v)),
+  map: (v: Map<unknown, unknown>) => {
+    const entries: string[][] = []
+    for (const entry of Array.from(v) as unknown[][])
+      entries.push([stringify(entry[0]), stringify(entry[1])])
+    return "[" + entries.sort().join(";") + "]"
+  },
+  object: (v: Record<string, unknown>) => {
+    const items: string[] = []
+    for (const key of Object.keys(v).sort()) items.push(key + ":" + stringify(v[key]))
+    return "{" + items.toString() + "}"
+  },
+  // (the typo "unknonw" is node-object-hash's)
+  unknown: (v: { constructor?: { name?: string }; toString?: unknown }) =>
+    "<:" +
+    (v.constructor?.name ?? "unknonw") +
+    ">:" +
+    (typeof v.toString === "function" ? v.toString() : "unknown"),
+}
 
 // the one-shot hash (Node >= 21.7, Bun) costs less than a Hash object
 const md5Hex: (s: string) => string =
@@ -28,8 +103,8 @@ interface Digest {
 }
 
 /**
- * Appends node-object-hash's string of `v` (with the options of `hasher`) to `out`. Plain objects,
- * arrays and primitives are written here, any other value by node-object-hash itself.
+ * Appends node-object-hash 2's string of `v` to `out`: the same as `stringify`, with plain objects,
+ * arrays and primitives written straight into `out`, and long strings streamed into the hash.
  */
 function write(out: Digest, v: unknown): void {
   switch (typeof v) {
@@ -84,7 +159,7 @@ function write(out: Digest, v: unknown): void {
       }
     }
   }
-  out.s += hasher.sort(v)
+  out.s += stringify(v)
 }
 
 export function createContentDigest(input: unknown): string {

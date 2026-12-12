@@ -28,6 +28,25 @@
   "type": "module",
   "main": "./dist/runtime/index.js",
   "types": "./types/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "graphql": [
+        "./types/graphql.d.ts"
+      ],
+      "node": [
+        "./types/node.d.ts"
+      ],
+      "reporter": [
+        "./types/reporter.d.ts"
+      ],
+      "router": [
+        "./types/router.d.ts"
+      ],
+      "utils": [
+        "./types/utils.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
@@ -46,6 +65,7 @@
       "default": "./dist/reporter.js"
     },
     "./utils": {
+      "types": "./types/utils.d.ts",
       "default": "./dist/utils.js"
     },
     "./router": {
@@ -71,7 +91,6 @@
     "magic-string": "^1.4.5",
     "mrmime": "^2.0.1",
     "msgpackr": "^2.1.4",
-    "node-object-hash": "^2.3.10",
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.7",
     "sirv": "^3.0.2",

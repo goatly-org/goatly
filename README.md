@@ -785,12 +785,21 @@ are ignored with a warning.
   other plugins get instead:
   `"goatly": { "replaces": { "gatsby-plugin-sharp": { ".": "./sharp", "./plugin-options": "./sharp/plugin-options" } } }`
   (the keys are the replaced package's modules, the values subpaths of the plugin's `exports`).
-  While the plugin is in gatsby-config, a `require` or `import` of the replaced package in Node
-  loads the plugin's module, a module of it that the plugin has no equivalent of fails with an error
-  that names it, and the replaced package is listed in `flattenedPlugins` (without APIs) for the
-  plugins that check that it is configured. The replaced package's own requires, when it is
-  installed, and its `package.json` are left alone. On Bun, only `require` is redirected.
+  While the plugin is in gatsby-config, a `require`, `import` or `require.resolve` of the replaced
+  package in Node, from any plugin or dependency, gets the plugin's module, a module of it that the
+  plugin has no equivalent of fails with an error that names it, and the replaced package is listed
+  in `flattenedPlugins` (without APIs) for the plugins that check that it is configured. The
+  replaced package's own requires, when it is installed, and its `package.json` are left alone. On
+  Bun, `require.resolve` gives the package's name. goatly warns when a module loads the replaced
+  package's own code anyway (by its path, say), which then runs next to the plugin.
   [`@goatly/image`](packages/goatly-image) uses it for gatsby-plugin-sharp and gatsby-plugin-image.
+- **A plugin can run as a Gatsby plugin**, under its name:
+  `"goatly": { "runsAs": "gatsby-source-filesystem" }` in its package.json. Its nodes get the Gatsby
+  plugin's `internal.owner` and ids (`createNodeId`), node types that other plugins create under that
+  name are shared with it (File nodes from gatsby-source-filesystem's `createRemoteFileNode`), and it
+  uses that plugin's cache. A build that lists the Gatsby plugin too, or two plugins that run as it,
+  stops with what to remove. [`@goatly/source-filesystem`](packages/goatly-source-filesystem) runs
+  as gatsby-source-filesystem and also replaces it (`goatly.replaces`, above).
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -959,6 +968,8 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
   gatsby-transformer-sharp without sharp: libvips through a Rust addon),
+  [`@goatly/source-filesystem`](packages/goatly-source-filesystem) (gatsby-source-filesystem
+  without chokidar 3, xstate, fs-extra, got and gatsby-core-utils; not published yet),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
