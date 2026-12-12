@@ -140,16 +140,32 @@ for (const r of RUNTIMES)
     })
 
     it("shares the File type with gatsby-source-filesystem's own helpers", async () => {
+      // (the original installed next to an ES module that imports it, see lib/importer.mjs)
+      fs.mkdirSync(path.join(site, "lib/node_modules"))
+      fs.symlinkSync(
+        originalDir!,
+        path.join(site, "lib/node_modules/gatsby-source-filesystem"),
+        "junction",
+      )
       // (createFileNodeFromBuffer creates its node as gatsby-source-filesystem's, see gatsby-node.mjs)
-      await build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
-      // plugins that require gatsby-source-filesystem get this package's modules (goatly.replaces)
+      const output = await build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
+      // modules that require or import gatsby-source-filesystem get this package's (goatly.replaces)
       expect(JSON.parse(fs.readFileSync(path.join(site, "required.json"), "utf8"))).toEqual({
         ".": true,
         "./create-file-node": true,
         "./create-file-node.js": true,
         "./utils.js": true,
         default: true,
+        import: true,
+        // (Bun's require.resolve gives the name of a module it redirects)
+        resolve:
+          runtime.name === "Bun"
+            ? "gatsby-source-filesystem"
+            : path.resolve(import.meta.dirname, "../dist/index.js"),
       })
+      // the original, which gatsby-node.mjs loads by its path, runs next to this package: once said
+      expect(output.match(/loads gatsby-source-filesystem's own code/g)).toHaveLength(1)
+      expect(output).toMatch(/but \S+gatsby-node\.mjs loads gatsby-source-filesystem's own code/)
       const fromBuffer = index().allFile.nodes.find((f: any) => f.name === "from-buffer")
       expect(fromBuffer).toMatchObject({ sourceInstanceName: "__PROGRAMMATIC__", extension: "txt" })
       expect(fromBuffer.internal.owner).toBe("gatsby-source-filesystem")

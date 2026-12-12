@@ -45,7 +45,7 @@ import {
   withoutSitePageReads,
   writeSitePageRecord,
 } from "./site-page-nodes"
-import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { checkReplacedPackagesLoaded, registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { overlayPlainDataInto } from "./utils/plain-data"
@@ -644,6 +644,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   }
 
   await apiRunnerNode("onPostBootstrap", {})
+  checkReplacedPackagesLoaded()
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
   phaseDone("postBootstrap")

@@ -84,13 +84,13 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 }
 ```
 
-While it is in your plugins, other plugins that require `gatsby-source-filesystem` or
-`gatsby-source-filesystem/create-file-node` in Node get this package's modules, also when they have
-their own copy of gatsby-source-filesystem, as gatsby-source-contentful (`createRemoteFileNode`) and
-gatsby-plugin-image (`createFileNode`) do: `goatly.replaces` in its `package.json`, see goatly's
-README. Another module of gatsby-source-filesystem fails with an error that names it. On Bun only
-`require` is redirected, so a plugin that imports gatsby-source-filesystem in an ES module loads
-its own copy, whose File nodes share the `File` type with this package's as above.
+While it is in your plugins, other plugins and their dependencies that require or import
+`gatsby-source-filesystem` or `gatsby-source-filesystem/create-file-node` in Node get this package's
+modules, also when they have their own copy of gatsby-source-filesystem, as gatsby-source-contentful
+(`createRemoteFileNode`) and gatsby-plugin-image (`createFileNode`) do: `goatly.replaces` in its
+`package.json`, see goatly's README. Another module of gatsby-source-filesystem fails with an error
+that names it. goatly warns when a module loads gatsby-source-filesystem's own code anyway (by its
+path, say): its File nodes would get MD5 digests, not this package's.
 
 List it in your plugins instead of gatsby-source-filesystem, not next to it: goatly stops a build
 whose plugins (a theme's included) list both, as both would run under one name.

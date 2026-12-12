@@ -51,9 +51,12 @@ export const sourceNodes = async ({ actions: { createNode }, createNodeId, getCa
           utils.getRemoteFileName,
         // oxlint-disable-next-line import/no-named-as-default-member
         default: sourceFilesystem.createRemoteFileNode === createRemoteFileNode,
+        // (an ES module with the original installed next to it, see test/build.e2e.test.ts)
+        import: (await import("./lib/importer.mjs")).createRemoteFileNode === createRemoteFileNode,
+        resolve: dependent.resolve("gatsby-source-filesystem"),
       }),
     )
-    // (by its path, which isn't redirected)
+    // (by its path, which isn't redirected: goatly warns)
     const original = createRequire(import.meta.url)(process.env.ORIGINAL_SOURCE_FILESYSTEM)
     await original.createFileNodeFromBuffer({
       buffer: Buffer.from("From a buffer.\n"),
