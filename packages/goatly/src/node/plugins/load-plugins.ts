@@ -51,6 +51,15 @@ To migrate, remove it from your plugins:
   - If the site was deployed with it, add "gatsby-plugin-remove-serviceworker" for a while. It replaces public/sw.js with a service worker that removes itself, so visitors' browsers stop serving the old cached site.
   - To keep offline support, generate public/sw.js yourself after the build (e.g. with workbox-build in onPostBuild of your gatsby-node) and export \`registerServiceWorker = () => true\` from gatsby-browser.`,
   ],
+  // its wrapPageElement requires the translation files with a webpack require context
+  // (`require(\`${GATSBY_THEME_I18N_REACT_I18NEXT}/${locale}/${name}.json\`)`): Rolldown leaves the
+  // `require` in the browser bundle, where it throws on every page
+  [
+    "gatsby-theme-i18n-react-i18next",
+    `"gatsby-theme-i18n-react-i18next" is not supported by goatly: its wrapPageElement loads the translation files with a webpack require context, which fails in the browser.
+
+To migrate, install "@goatly/compat-gatsby-theme-i18n-react-i18next" and put it in place of "gatsby-theme-i18n-react-i18next" in your plugins, with the same options. It bundles the same files with Vite.`,
+  ],
 ])
 
 function normalizeRef(ref: PluginRef): {

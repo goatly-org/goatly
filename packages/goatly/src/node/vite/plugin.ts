@@ -174,12 +174,25 @@ async function cjsExportsOf(
   plugin: Rolldown.PluginContext,
   spec: string,
   importer: string,
+  isUserFile: (file: string) => boolean,
+  onSourceFile?: (file: string) => void,
 ): Promise<CjsExports | null> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external || resolved.id.startsWith("\0")) return null
   const file = resolved.id.split("?")[0]!
   if (!/\.(c?js)$/.test(file) || file.includes("/.vite/") || file.includes("/.cache/vite/"))
     return null
+  // dev SSR externalizes dependencies other than plugin packages (`ssr.noExternal`): Node loads
+  // them, and the module runner applies the interop (develop/ssr-runner.ts; rewriting the import
+  // too would unwrap `exports.default` twice, e.g. `import styled from "styled-components"`)
+  if (
+    (plugin as any).environment?.config?.consumer === "server" &&
+    file.includes("/node_modules/") &&
+    !isUserFile(file)
+  )
+    return null
+  // (how the import is rewritten depends on what the file is now: see the plugin's `importersOf`)
+  if (isUserFile(file)) onSourceFile?.(file)
   let exports = cjsExportsCache.get(file)
   if (exports === undefined) {
     let code: string | undefined
@@ -282,6 +295,13 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
    */
   const requirersOf = new Map<string, Map<string, boolean>>()
   const requiredKey = (environment: string, file: string) => `${environment}\0${file}`
+  /**
+   * Like `requirersOf`, for `import`: by environment and source file (the site's and its local
+   * plugins'), the modules whose imports of it were rewritten for what it was (a CommonJS module or
+   * not, its static export names: see `transformCjsImportsInEsm`). Vite keeps the transform of a
+   * module whose import changed, so they are transformed again whenever it changes (`hotUpdate`).
+   */
+  const importersOf = new Map<string, Set<string>>()
   /** the file change that `hotUpdate` has handled (Vite calls it once per environment) */
   let handledChange = ""
   return {
@@ -293,6 +313,11 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
       defines = Object.fromEntries(
         Object.entries(config.define ?? {}).filter(([, v]) => typeof v === "string"),
       ) as Record<string, string>
+    },
+    // what a changed file exports (the site's CommonJS files are edited in develop)
+    watchChange(id) {
+      cjsExportsCache.delete(id)
+      cjsExportsCache.delete(slash(id))
     },
     /**
      * A source file that code requires changed: it may have been rewritten from an ES module to a
@@ -316,18 +341,27 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         const invalidateRequirers = () => {
           // (its time may be the same as before on a file system with coarse times)
           esModuleSourceCache.delete(file)
+          cjsExportsCache.delete(file)
           let required = false
           for (const environment of Object.values(server.environments)) {
             const key = requiredKey(environment.name, file)
+            const invalidate = (id: string) => {
+              const module = environment.moduleGraph.getModuleById(id)
+              if (module) environment.moduleGraph.invalidateModule(module)
+            }
             const requirers = requirersOf.get(key)
-            if (!requirers) continue
-            required = true
-            // (the next transform of each records it again. The entry stays: code requires the
-            // file, also when it changes again before any of them is transformed)
-            requirersOf.set(key, new Map())
-            for (const id of requirers.keys()) {
-              const requirer = environment.moduleGraph.getModuleById(id)
-              if (requirer) environment.moduleGraph.invalidateModule(requirer)
+            if (requirers) {
+              required = true
+              // (the next transform of each records it again. The entry stays: code requires the
+              // file, also when it changes again before any of them is transformed)
+              requirersOf.set(key, new Map())
+              for (const id of requirers.keys()) invalidate(id)
+            }
+            const importers = importersOf.get(key)
+            if (importers) {
+              required = true
+              importersOf.set(key, new Set())
+              for (const id of importers) invalidate(id)
             }
           }
           return required
@@ -445,35 +479,35 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
             code = converted
             result = { code }
           }
-        } else if (
-          isServe &&
-          (isUserFile(file) || apiFilePattern.test(file)) &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/")
-        ) {
+        } else if (isServe && !file.includes("/.vite/") && !file.includes("/.cache/vite/")) {
+          // ES modules served unbundled that import a CommonJS module the dev server converts (see
+          // above): the packages of plugins and what they import, and the site's own modules, as
+          // plugin packages are not pre-bundled (`import { Link } from
+          // "gatsby-plugin-react-i18next"`, whose main is `module.exports = require("./dist")`, would
+          // import a converted module without static export names)
+          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
+          // plugins' browser entries or the site's: they resolve into its deps cache, and its
+          // interop applies)
+          const imports = await transformCjsImportsInEsm(code, id, (spec) =>
+            cjsExportsOf(this, spec, id, isUserFile, (imported) => {
+              const key = requiredKey(environment, imported)
+              let importers = importersOf.get(key)
+              if (!importers) importersOf.set(key, (importers = new Set()))
+              importers.add(id)
+            }),
+          )
+          if (imports) {
+            code = imports.code
+            result = imports
+          }
           // ES modules of the site that also call `require()` (webpack accepted that); not
           // dependencies, whose `require()` calls are often optional and guarded
-          const r = await transformRequireInEsm(code, id, defines, requiresEsModule)
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        if (
-          isServe &&
-          result === null &&
-          file.includes("/node_modules/") &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/")
-        ) {
-          // ES modules of packages served unbundled (plugins, and what they import) that import a
-          // CommonJS module the dev server converts (see above)
-          // (not for imports that Vite serves pre-bundled, e.g. the CommonJS dependencies of the
-          // plugins' browser entries: they resolve into its deps cache, and its interop applies)
-          const r = await transformCjsImportsInEsm(code, id, (spec) => cjsExportsOf(this, spec, id))
-          if (r) {
-            code = r.code
-            result = r
+          if (isUserFile(file) || apiFilePattern.test(file)) {
+            const r = await transformRequireInEsm(code, id, defines, requiresEsModule)
+            if (r) {
+              code = r.code
+              result = r
+            }
           }
         }
         if (code.includes("graphql")) {

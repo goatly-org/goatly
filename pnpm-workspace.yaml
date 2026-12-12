@@ -5,6 +5,7 @@ packages:
   - packages/goatly-image/test/fixtures/*
   - packages/goatly-preact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
+  - packages/goatly-compat-gatsby-theme-i18n-react-i18next/test/fixtures/*
   - examples/*
   - www
 

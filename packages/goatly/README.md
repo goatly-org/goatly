@@ -785,7 +785,19 @@ are ignored with a warning.
   modules that import them get what webpack gives: `module.exports`' properties for `import * as ns`
   and for named imports the converter can't see, and `exports.default` for the default import of a
   module compiled from ESM (`__esModule`, e.g. gatsby-plugin-manifest's gatsby-browser importing its
-  Babel-compiled helpers).
+  Babel-compiled helpers). The site's own modules get the same for what they import from plugin
+  packages, which are not pre-bundled either (`import { Link } from "gatsby-plugin-react-i18next"`,
+  whose main is `module.exports = require("./dist")`), and for what they re-export from them
+  (`export { Link } from`). An `export * from` such a package re-exports only the names it exports
+  statically: list the names instead.
+- **i18n plugins**: gatsby-plugin-react-i18next works unchanged (tested: translations from
+  gatsby-source-filesystem as `Locale` nodes, the pages per language of its `onCreatePage` with
+  `$language` page queries and its `pages` option, its `Link` and `useI18next`, the redirect to the
+  stored language, and updates of the translation files in develop). gatsby-theme-i18n works
+  unchanged too (its pages per locale, `LocalizedLink`, and the `lang` attribute and alternate links
+  of its react-helmet SEO component), but it requires `mkdirp` without declaring it: install `mkdirp`
+  in the site. Its gatsby-theme-i18n-react-i18next is replaced by
+  [`@goatly/compat-gatsby-theme-i18n-react-i18next`](../goatly-compat-gatsby-theme-i18n-react-i18next) (see Not supported).
 - **The cache key** includes the plugin options as gatsby-config sets them, before `onPreInit`: what a
   plugin adds there (gatsby-plugin-manifest's digest of its icon file) doesn't delete the cache.
 - **Jobs** (`createJobV2`, e.g. gatsby-plugin-sharp's image processing) that page queries create are
@@ -848,6 +860,9 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
 - `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
   remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
   `sw.js` and `registerServiceWorker`.
+- `gatsby-theme-i18n-react-i18next`: its `wrapPageElement` loads the translation files with a webpack
+  require context, which throws in the browser, so the build stops and points to
+  [`@goatly/compat-gatsby-theme-i18n-react-i18next`](../goatly-compat-gatsby-theme-i18n-react-i18next): the same plugin and options, with the files bundled by Vite.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
@@ -895,6 +910,7 @@ again. More in [`docs/`](../../docs/README.md).
   [`@goatly/devtools`](../goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](../../docs/devtools.md)),
+  [`@goatly/compat-gatsby-theme-i18n-react-i18next`](../goatly-compat-gatsby-theme-i18n-react-i18next) (gatsby-theme-i18n-react-i18next for Vite),
   [`examples/blog`](../../examples/blog) (TypeScript/ESM site with npm Gatsby plugins),
   [`examples/gallery`](../../examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),

@@ -64,8 +64,17 @@
       // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
       "ignoreBinaries": ["brew", "cargo-zigbuild"],
     },
+    "packages/goatly-compat-gatsby-theme-i18n-react-i18next/test/fixtures/theme-i18n": {
+      "gatsby": true,
+      // gatsby-theme-i18n requires mkdirp without declaring it (see the package's README)
+      "ignoreDependencies": ["mkdirp"],
+    },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
+    // the compat packages: goatly is a devDependency so that `pnpm -r build` builds it first
+    "packages/goatly-compat-*": {
+      "ignoreDependencies": ["goatly"],
+    },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
       // the Gatsby plugin's files, also as .mjs and .cjs (the fixtures are ES modules)
