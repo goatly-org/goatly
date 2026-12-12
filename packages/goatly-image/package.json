@@ -1,7 +1,6 @@
 {
   "name": "@goatly/image",
   "version": "0.0.0",
-  "private": true,
   "description": "gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp for goatly, without sharp: images are processed by libvips through a Rust addon (the libvips crate)",
   "keywords": [
     "gatsby-plugin",
@@ -27,7 +26,9 @@
     "native/Cargo.lock",
     "native/build.rs",
     "native/src",
-    "scripts"
+    "scripts/build-native.mjs",
+    "scripts/libvips-windows.mjs",
+    "scripts/platform.mjs"
   ],
   "type": "module",
   "sideEffects": false,
@@ -46,10 +47,17 @@
       "types": "./types/sharp.d.ts",
       "default": "./dist/node/sharp.js"
     },
+    "./sharp/plugin-options": {
+      "types": "./types/sharp-plugin-options.d.ts",
+      "default": "./dist/node/sharp-plugin-options.js"
+    },
     "./gatsby-node": "./gatsby-node.js",
     "./gatsby-ssr": "./gatsby-ssr.js",
     "./gatsby-worker": "./gatsby-worker.js",
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",
@@ -77,7 +85,30 @@
       "optional": true
     }
   },
+  "optionalDependencies": {
+    "@img/sharp-libvips-darwin-arm64": "1.3.5",
+    "@img/sharp-libvips-darwin-x64": "1.3.5",
+    "@img/sharp-libvips-linux-arm64": "1.3.5",
+    "@img/sharp-libvips-linux-x64": "1.3.5",
+    "@img/sharp-libvips-linuxmusl-arm64": "1.3.5",
+    "@img/sharp-libvips-linuxmusl-x64": "1.3.5",
+    "@img/sharp-win32-arm64": "0.35.6",
+    "@img/sharp-win32-x64": "0.35.6"
+  },
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  },
+  "goatly": {
+    "replaces": {
+      "gatsby-plugin-image": {
+        ".": ".",
+        "./graphql-utils": "./graphql-utils"
+      },
+      "gatsby-plugin-sharp": {
+        ".": "./sharp",
+        "./plugin-options": "./sharp/plugin-options"
+      },
+      "gatsby-transformer-sharp": {}
+    }
   }
 }
