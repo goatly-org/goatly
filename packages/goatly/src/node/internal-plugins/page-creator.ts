@@ -91,8 +91,9 @@ function getValue(obj: any, key: string): any {
   return key.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj)
 }
 
-// slugify costs about 0.15 ms per value (transliterate builds ~700 regexes per call), and gatsbyPath
-// slugifies the same values again on every page that lists them: cache the slugs per options object
+// slugify 4.x costs about 8 µs per value (1.x, Gatsby's: 0.15 ms, as its transliterate built ~700
+// regexes per call), and gatsbyPath slugifies the same values again on every page that lists them:
+// cache the slugs per options object
 const slugCaches = new WeakMap<object, Map<string, string>>()
 const NO_OPTIONS = {}
 const SLUG_CACHE_SIZE = 10_000
