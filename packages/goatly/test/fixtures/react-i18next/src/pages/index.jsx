@@ -1,5 +1,5 @@
 import { graphql } from "gatsby"
-import { Link, Trans, useTranslation } from "gatsby-plugin-react-i18next"
+import { Link, Trans, useTranslation } from "../components/i18n"
 import { I18nHead } from "../components/head"
 import { LanguageSwitcher } from "../components/switcher"
 

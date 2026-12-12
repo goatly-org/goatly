@@ -153,7 +153,8 @@ describe("e2e: gatsby-plugin-react-i18next", () => {
         const { page, errors } = await newPage(browser)
         await page.goto(`http://localhost:${DEVELOP_PORT}/de/`)
         await expect.poll(() => page.textContent("#title")).toBe("Willkommen")
-        // the switcher imports the plugin's Link next to a require() (labels.json)
+        // the switcher imports the plugin's Link next to a require() (labels.json), and the page
+        // imports it through a module that re-exports it (components/i18n.js)
         expect(await page.textContent("#lang-de")).toBe("Deutsch")
         // (the text above is already in the served HTML: wait for the client before the edit)
         await page.waitForFunction(() => (window as any).__initialClientRender === true)

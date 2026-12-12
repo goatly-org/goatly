@@ -826,7 +826,9 @@ are ignored with a warning.
   module compiled from ESM (`__esModule`, e.g. gatsby-plugin-manifest's gatsby-browser importing its
   Babel-compiled helpers). The site's own modules get the same for what they import from plugin
   packages, which are not pre-bundled either (`import { Link } from "gatsby-plugin-react-i18next"`,
-  whose main is `module.exports = require("./dist")`).
+  whose main is `module.exports = require("./dist")`), and for what they re-export from them
+  (`export { Link } from`). An `export * from` such a package re-exports only the names it exports
+  statically: list the names instead.
 - **i18n plugins**: gatsby-plugin-react-i18next works unchanged (tested: translations from
   gatsby-source-filesystem as `Locale` nodes, the pages per language of its `onCreatePage` with
   `$language` page queries and its `pages` option, its `Link` and `useI18next`, the redirect to the

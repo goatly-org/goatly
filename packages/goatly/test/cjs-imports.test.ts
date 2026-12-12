@@ -64,6 +64,33 @@ export const out = [fn(), fn2(), ns.default(), ns.named]`
     expect(result!.out).toBe("got x")
   })
 
+  it("gives re-exports the same, e.g. a barrel module of gatsby-plugin-react-i18next", async () => {
+    const barrel = `export { a, b, b as c, "string" as str, default as d } from "${converted}"
+export * as ns from "${converted}"`
+    const result = (await run(barrel, plain))!
+    // the static name and a plain module's default stay re-exports
+    expect(result.code).toContain(`export { a, default as d } from`)
+    const exported = await import(dataUrl(result.code))
+    expect([exported.a, exported.b, exported.c, exported.str, exported.d.b]).toEqual([
+      1,
+      2,
+      2,
+      "s",
+      2,
+    ])
+    expect([exported.ns.string, exported.ns.default.a]).toEqual(["s", 1])
+    // exports.default of a module compiled from ESM
+    const compiled = await run(`export { default as fn } from "${transpiled}"`, esModule)
+    expect((await import(dataUrl(compiled!.code))).fn()).toBe("fn")
+    // nothing to do: static names, a plain module's default, `export *`, types
+    for (const code of [
+      `export { a, default as d } from "${converted}"`,
+      `export * from "${converted}"`,
+      `export type { b } from "${converted}"`,
+    ])
+      expect(await run(code, plain)).toBeNull()
+  })
+
   it("keeps imports of ES modules and static CommonJS exports as they are", async () => {
     const esm = `import * as React from "react"\nimport { a } from "${converted}"\nexport { React, a }`
     expect(await run(esm, plain)).toBeNull()
