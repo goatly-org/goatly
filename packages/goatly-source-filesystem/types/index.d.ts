@@ -24,6 +24,15 @@ export function createFileNodeFromBuffer(
   args: CreateFileNodeFromBufferArgs,
 ): Promise<FileSystemNode>
 
+/** (all of them, as `import` gives gatsby-source-filesystem's CommonJS exports) */
+declare const _default: {
+  createFilePath: typeof createFilePath
+  createRemoteFileNode: typeof createRemoteFileNode
+  createFileNodeFromBuffer: typeof createFileNodeFromBuffer
+  loadNodeContent: typeof loadNodeContent
+}
+export default _default
+
 export interface CreateFilePathArgs {
   node: Node
   getNode: Function

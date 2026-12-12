@@ -1,17 +1,35 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { sourceNodes } from "../src/gatsby-node"
-import { createIgnoreMatcher } from "../src/ignore"
+import { execFileSync } from "node:child_process"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setFieldsOnGraphQLNodeType, sourceNodes } from "../src/gatsby-node"
+import { createIgnoreMatcher, DEFAULT_IGNORES, type Matcher } from "../src/ignore"
 import { walk } from "../src/walk"
+
+/** the watchers that develop starts, closed after each test */
+const watchers = vi.hoisted(() => [] as Array<{ close(): Promise<void> }>)
+vi.mock("chokidar", async (importOriginal) => {
+  const chokidar = await importOriginal<typeof import("chokidar")>()
+  return {
+    ...chokidar,
+    watch: (...args: Parameters<typeof chokidar.watch>) => {
+      const watcher = chokidar.watch(...args)
+      watchers.push(watcher)
+      return watcher
+    },
+  }
+})
 
 let root: string
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-source-filesystem-")))
 })
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+afterEach(async () => {
+  await Promise.all(watchers.splice(0).map((w) => w.close()))
+  fs.rmSync(root, { recursive: true, force: true })
+})
 
 const createNodeId = (input: string) => `id:${input}`
 const reporter = {
@@ -39,6 +57,53 @@ describe("walk", () => {
 
   it("reports nothing for a path that does not exist", () => {
     expect(walk(path.join(root, "missing"), createIgnoreMatcher([]))).toEqual([])
+  })
+
+  /** the paths under `root` that a walk with the default ignores and `ignore` finds */
+  const found = (ignore: Matcher[] = []) =>
+    walk(root, createIgnoreMatcher([...DEFAULT_IGNORES, ...ignore]))
+      .slice(1)
+      .map((e) => path.relative(root, e.path).replaceAll(path.sep, "/"))
+
+  it("skips editors' temporary files, as chokidar 3", () => {
+    for (const name of ["a.md", ".a.md.swp", ".a.md.swx", "a.md~", ".subl1a2.tmp"])
+      fs.writeFileSync(path.join(root, name), "x")
+    expect(found()).toEqual(["a.md"])
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "skips files that their owner can't read, as chokidar 3",
+    () => {
+      fs.writeFileSync(path.join(root, "a.md"), "x")
+      fs.writeFileSync(path.join(root, "b.md"), "x", { mode: 0o244 })
+      expect(found()).toEqual(["a.md"])
+    },
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "skips FIFOs (gatsby-source-filesystem hangs on them)",
+    () => {
+      fs.writeFileSync(path.join(root, "a.md"), "x")
+      execFileSync("mkfifo", [path.join(root, "fifo")])
+      expect(found()).toEqual(["a.md"])
+    },
+  )
+
+  it("gives the ignore option's functions the lstat, as chokidar 3", () => {
+    fs.writeFileSync(path.join(root, "a.md"), "x")
+    try {
+      fs.symlinkSync(path.join(root, "a.md"), path.join(root, "link.md"))
+    } catch {
+      return // (Windows without the privilege to create links)
+    }
+    expect(found([(_p, stats) => !!stats?.isSymbolicLink()])).toEqual(["a.md"])
+  })
+
+  it("normalizes the ignore option's paths", () => {
+    fs.mkdirSync(path.join(root, "skip"))
+    fs.writeFileSync(path.join(root, "skip/a.md"), "x")
+    fs.writeFileSync(path.join(root, "b.md"), "x")
+    expect(found([`${root}/sub/../skip`])).toEqual(["b.md"])
   })
 })
 
@@ -125,6 +190,46 @@ describe("sourceNodes", () => {
     // the next build: nothing changed, so nothing is hashed or written again
     for (const dir of dirs) await digests(cache, dir)
     expect(writes).toBe(written)
+  })
+
+  it("develop: gives a node to a file added while sourcing", async () => {
+    vi.stubEnv("gatsby_executing_command", "develop")
+    fs.writeFileSync(path.join(root, "a.md"), "x")
+    const late = path.join(root, "late.md")
+    const created = new Set<string>()
+    await sourceNodes(
+      {
+        actions: { createNode: (node) => created.add(node.absolutePath), deleteNode() {} },
+        getNode: () => undefined,
+        createNodeId,
+        cache: { get: async () => undefined, set: async () => undefined },
+        reporter,
+      },
+      {
+        name: "test",
+        path: root,
+        // (called while the directory is walked, after it was read)
+        ignore: [
+          (p) => {
+            if (p.endsWith("/a.md")) fs.writeFileSync(late, "x")
+            return false
+          },
+        ],
+      },
+    )
+    vi.unstubAllEnvs()
+    await vi.waitFor(() => expect(created).toContain(late))
+  })
+
+  it("publicURL: fails the query when the file can't be copied (no panic)", () => {
+    const { publicURL } = setFieldsOnGraphQLNodeType({
+      type: { name: "File" },
+      getNodeAndSavePathDependency: () => ({ base: "a.md", absolutePath: path.join(root, "a.md") }),
+      store: { getState: () => ({ program: { directory: root } }) },
+    }) as any
+    expect(() => publicURL.resolve({ id: "x", internal: { contentDigest: "d" } }, {}, {})).toThrow(
+      expect.objectContaining({ code: "ENOENT" }),
+    )
   })
 
   it("stops with the original's message when the path does not exist", async () => {

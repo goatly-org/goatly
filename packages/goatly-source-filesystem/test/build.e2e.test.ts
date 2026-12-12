@@ -143,6 +143,9 @@ for (const r of RUNTIMES)
       expect(JSON.parse(fs.readFileSync(path.join(site, "required.json"), "utf8"))).toEqual({
         ".": true,
         "./create-file-node": true,
+        "./create-file-node.js": true,
+        "./utils.js": true,
+        default: true,
       })
       const fromBuffer = index().allFile.nodes.find((f: any) => f.name === "from-buffer")
       expect(fromBuffer).toMatchObject({ sourceInstanceName: "__PROGRAMMATIC__", extension: "txt" })

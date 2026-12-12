@@ -70,7 +70,7 @@
       "tsdown": false,
       "entry": [
         // the package's exports (gatsby-node.js loads dist/gatsby-node.js)
-        "src/{index,create-file-node,gatsby-node}.ts",
+        "src/{index,create-file-node,utils,gatsby-node}.ts",
         // the tests run it in child processes (and test/e2e-helpers.ts requires it)
         "test/run-original.cjs",
       ],

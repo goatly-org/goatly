@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { IsIgnored } from "./ignore"
+import type { IgnoreMatcher } from "./ignore"
 
 export interface Entry {
   path: string
@@ -11,9 +11,10 @@ export interface Entry {
  * The files and directories under `root` (and `root` itself) that are not ignored, in the order
  * chokidar 3's first scan reports them to gatsby-source-filesystem: a directory before what it
  * holds. Symbolic links are followed (broken ones skipped); a link to a directory that contains
- * it is not followed again.
+ * it is not followed again. Files that chokidar 3 skips are skipped: those that their owner can't
+ * read. So are FIFOs, sockets and devices (gatsby-source-filesystem waits for a FIFO's end forever).
  */
-export function walk(root: string, isIgnored: IsIgnored): Entry[] {
+export function walk(root: string, isIgnored: IgnoreMatcher): Entry[] {
   const entries: Entry[] = []
   let stats: fs.Stats
   try {
@@ -22,7 +23,7 @@ export function walk(root: string, isIgnored: IsIgnored): Entry[] {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return entries
     throw e
   }
-  if (isIgnored(root, stats)) return entries
+  if (isIgnored.scan(root, undefined, stats)) return entries
   entries.push({ path: root, stats })
   if (stats.isDirectory()) {
     const real = realpath(root)
@@ -39,44 +40,44 @@ function realpath(dir: string): string {
   }
 }
 
+/** chokidar 3's test of a file's permissions: the read bit of the first digit of its octal mode */
+function readable({ mode }: fs.Stats): boolean {
+  const digit = Number.parseInt((mode & 0o777).toString(8)[0]!, 10)
+  return (digit & 4) !== 0
+}
+
 /** `realDir`: the real path of `dir`; `ancestors`: the real paths of `dir` and of its parents */
 function scan(
   dir: string,
   realDir: string,
   ancestors: Set<string>,
-  isIgnored: IsIgnored,
+  isIgnored: IgnoreMatcher,
   entries: Entry[],
 ) {
-  let dirents: fs.Dirent[]
+  let names: string[]
   try {
-    dirents = fs.readdirSync(dir, { withFileTypes: true })
+    names = fs.readdirSync(dir)
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR") return
     throw e
   }
-  for (const dirent of dirents) {
-    const full = path.join(dir, dirent.name)
-    const link = dirent.isSymbolicLink()
-    if (!link && !dirent.isFile() && !dirent.isDirectory()) continue
-    // (stats only for links, like chokidar: they decide what the link is)
-    let stats: fs.Stats | undefined
-    if (link) {
-      try {
-        stats = fs.statSync(full)
-      } catch {
-        continue
-      }
-      if (!stats.isFile() && !stats.isDirectory()) continue
-    }
-    if (isIgnored(full, stats)) continue
+  for (const name of names) {
+    const full = path.join(dir, name)
+    let lstat: fs.Stats
+    let stats: fs.Stats
     try {
-      stats ??= fs.statSync(full)
+      lstat = fs.lstatSync(full)
+      stats = lstat.isSymbolicLink() ? fs.statSync(full) : lstat
     } catch {
-      continue // deleted while scanning
+      continue // deleted while scanning, or a broken link
     }
+    if (!stats.isFile() && !stats.isDirectory()) continue
+    const link = lstat !== stats
+    if (!link && stats.isFile() && !readable(lstat)) continue
+    if (isIgnored.scan(full, lstat, stats)) continue
     if (stats.isDirectory()) {
-      const real = link ? realpath(full) : path.join(realDir, dirent.name)
+      const real = link ? realpath(full) : path.join(realDir, name)
       if (ancestors.has(real)) continue
       entries.push({ path: full, stats })
       ancestors.add(real)

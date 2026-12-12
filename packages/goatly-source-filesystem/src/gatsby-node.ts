@@ -1,8 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
+import { createFileNode } from "./create-file-node"
 import {
   buildFileNode,
-  createFileNode,
   isSmallFile,
   md5File,
   md5SmallFileSync,
@@ -10,9 +10,15 @@ import {
   type Cache,
   type CreateNodeId,
   type FileNodeOptions,
-} from "./create-file-node"
-import { CODES, ERROR_MAP, prefixId } from "./errors"
-import { createIgnoreMatcher, DEFAULT_IGNORES, type IsIgnored, type Matcher } from "./ignore"
+} from "./file-node"
+import { ERROR_MAP } from "./errors"
+import {
+  createIgnoreMatcher,
+  DEFAULT_IGNORES,
+  toUnix,
+  type IgnoreMatcher,
+  type Matcher,
+} from "./ignore"
 import { semaphore } from "./limit"
 import { walk, type Entry } from "./walk"
 
@@ -83,11 +89,11 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
   const root = chokidarPath(pluginOptions.path)
   const isIgnored = createIgnoreMatcher([...DEFAULT_IGNORES, ...(pluginOptions.ignore ?? [])])
 
-  // develop: watch first (without the first scan's events), so that no change is missed while
-  // the files are sourced
-  const watching =
+  // develop: a watcher that is ready before the files are sourced, so that no change is missed;
+  // what it sees while they are is handled after them
+  const watcher =
     process.env.gatsby_executing_command === `develop`
-      ? watch(api, pluginOptions, isIgnored)
+      ? await watch(api, pluginOptions, isIgnored)
       : undefined
 
   const previous = new Map<string, Digest>(
@@ -156,18 +162,11 @@ See docs here - https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/
   // (written only when they changed: a file hashed, deleted or added)
   const changed = hashed || large.length > 0 || digests.length !== previous.size
   if (!pluginOptions.fastHash && changed) await cache.set(digestsKey(root), digests)
-  await watching
+  await watcher?.flush()
 }
 
 /** an error of a file deleted while it was sourced */
 const deleted = (e: unknown) => (e as NodeJS.ErrnoException).code === `ENOENT`
-
-/** chokidar 3's forward slashes, with a leading `//` kept (a network path) */
-function toUnix(p: string): string {
-  const str = p.replace(/\\/g, `/`)
-  const unix = str.replace(/\/{2,}/g, `/`)
-  return str.startsWith(`//`) ? `/${unix}` : unix
-}
 
 /**
  * The path of the directory as chokidar 3 reports it to gatsby-source-filesystem, which makes its
@@ -178,51 +177,62 @@ function chokidarPath(p: string): string {
   return process.platform === `win32` ? path.normalize(unix) : unix
 }
 
+interface PathEvent {
+  op: `upsert` | `delete`
+  path: string
+}
+
 /**
  * Keeps the nodes of `pluginOptions.path` up to date while goatly develop runs, like
- * gatsby-source-filesystem's watcher (chokidar 5 here). Resolves once the watcher is ready.
+ * gatsby-source-filesystem's watcher (chokidar 5 here). Resolves once the watcher is ready, with
+ * `flush`: handles the events that came while the files were sourced, in order, then each one as
+ * it comes (as gatsby-source-filesystem handles those of chokidar 3's first scan).
  */
 async function watch(
   { actions, getNode, createNodeId, cache, reporter, emitter }: SourceNodesArgs,
   pluginOptions: PluginOptions,
-  isIgnored: IsIgnored,
-): Promise<void> {
+  isIgnored: IgnoreMatcher,
+): Promise<{ flush(): Promise<void> }> {
   const { watch: chokidarWatch } = await import(`chokidar`)
   let bootstrapped = false
   emitter?.on(`BOOTSTRAP_FINISHED`, () => {
     bootstrapped = true
   })
-  const log = (text: string) => {
-    if (bootstrapped) reporter.info(text)
-  }
-  const upsert = (file: string, pathType: string, verb: string) =>
-    createFileNode(file, createNodeId, pluginOptions, cache)
-      .then((node) => {
-        actions.createNode(node)
-        log(`${verb} ${pathType} at ${file}`)
-      })
-      .catch((error: NodeJS.ErrnoException) => {
-        // (deleted again before it was read: its unlink event follows)
-        if (error.code !== `ENOENT`) reporter.error(error)
-      })
-  const remove = (file: string, pathType: string) => {
+  const handle = ({ op, path: file }: PathEvent): Promise<void> | void => {
+    if (op === `upsert`)
+      return createFileNode(file, createNodeId, pluginOptions, cache).then(
+        (node) => void actions.createNode(node),
+        (error) => reporter.error(error),
+      )
     const node = getNode(createNodeId(file))
     // tools write and delete temporary files right away: those may have no node
     if (node) actions.deleteNode(node)
-    log(`deleted ${pathType} at ${file}`)
+  }
+  let queue: PathEvent[] | undefined = []
+  const on = (op: PathEvent[`op`], pathType: string, verb: string) => (file: string) => {
+    if (queue) return void queue.push({ op, path: file })
+    if (bootstrapped) reporter.info(`${verb} ${pathType} at ${file}`)
+    void handle({ op, path: file })
   }
   const watcher = chokidarWatch(pluginOptions.path, {
     ignored: isIgnored,
     ignoreInitial: true,
   })
   watcher
-    .on(`add`, (file) => void upsert(file, `file`, `added`))
-    .on(`change`, (file) => void upsert(file, `file`, `changed`))
-    .on(`unlink`, (file) => remove(file, `file`))
-    .on(`addDir`, (dir) => void upsert(dir, `directory`, `added`))
-    .on(`unlinkDir`, (dir) => remove(dir, `directory`))
+    .on(`add`, on(`upsert`, `file`, `added`))
+    .on(`change`, on(`upsert`, `file`, `changed`))
+    .on(`unlink`, on(`delete`, `file`, `deleted`))
+    .on(`addDir`, on(`upsert`, `directory`, `added`))
+    .on(`unlinkDir`, on(`delete`, `directory`, `deleted`))
     .on(`error`, (error) => reporter.error(error))
   await new Promise<void>((resolve) => watcher.once(`ready`, () => resolve()))
+  return {
+    async flush() {
+      // (events that come meanwhile join the queue: an add before a later change of the file)
+      for (const event of queue!) await handle(event)
+      queue = undefined
+    },
+  }
 }
 
 /** where `publicURL` copies files: the site's public directory */
@@ -236,13 +246,11 @@ export function setFieldsOnGraphQLNodeType({
   type,
   getNodeAndSavePathDependency,
   pathPrefix = ``,
-  reporter,
   store,
 }: {
   type: { name: string }
   getNodeAndSavePathDependency(id: string, path?: string): Record<string, any>
   pathPrefix?: string
-  reporter: Reporter
   store?: unknown
 }) {
   if (type.name !== `File`) return {}
@@ -255,21 +263,8 @@ export function setFieldsOnGraphQLNodeType({
         const details = getNodeAndSavePathDependency(file.id, context?.path)
         const fileName = `${file.internal.contentDigest}/${details.base}`
         const publicPath = path.join(publicDirectory(store), `static`, fileName)
-        if (!fs.existsSync(publicPath)) {
-          try {
-            copyFile(details.absolutePath, publicPath)
-          } catch (error) {
-            reporter.panic(
-              {
-                id: prefixId(CODES.MissingResource),
-                context: {
-                  sourceMessage: `error copying file from ${details.absolutePath} to ${publicPath}`,
-                },
-              },
-              error,
-            )
-          }
-        }
+        // (a copy that fails fails the query, as in gatsby-source-filesystem: develop goes on)
+        if (!fs.existsSync(publicPath)) copyFile(details.absolutePath, publicPath)
         return `${pathPrefix}/static/${fileName}`
       },
     },

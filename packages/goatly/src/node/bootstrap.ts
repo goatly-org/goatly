@@ -452,6 +452,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
+  // as gatsby-cli, for bootstrap called without the CLI too: plugins read it (e.g.
+  // gatsby-source-filesystem watches its files in develop)
+  process.env.gatsby_executing_command = options.command
   await loadEnvFiles(directory, options.command)
   registerGatsbyModuleHooks({ build: options.command === "build" })
 

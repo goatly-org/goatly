@@ -25,14 +25,56 @@
   "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./types/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "create-file-node": [
+        "./types/create-file-node.d.ts"
+      ],
+      "create-file-node.js": [
+        "./types/create-file-node.d.ts"
+      ],
+      "utils": [
+        "./types/utils.d.ts"
+      ],
+      "utils.js": [
+        "./types/utils.d.ts"
+      ],
+      "index.js": [
+        "./types/index.d.ts"
+      ],
+      "index": [
+        "./types/index.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./index": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./index.js": {
       "types": "./types/index.d.ts",
       "default": "./dist/index.js"
     },
     "./create-file-node": {
       "types": "./types/create-file-node.d.ts",
       "default": "./dist/create-file-node.js"
+    },
+    "./create-file-node.js": {
+      "types": "./types/create-file-node.d.ts",
+      "default": "./dist/create-file-node.js"
+    },
+    "./utils": {
+      "types": "./types/utils.d.ts",
+      "default": "./dist/utils.js"
+    },
+    "./utils.js": {
+      "types": "./types/utils.d.ts",
+      "default": "./dist/utils.js"
     },
     "./gatsby-node": "./gatsby-node.js",
     "./package.json": "./package.json"
@@ -68,7 +110,12 @@
     "replaces": {
       "gatsby-source-filesystem": {
         ".": ".",
-        "./create-file-node": "./create-file-node"
+        "./index": ".",
+        "./index.js": ".",
+        "./create-file-node": "./create-file-node",
+        "./create-file-node.js": "./create-file-node",
+        "./utils": "./utils",
+        "./utils.js": "./utils"
       }
     }
   }

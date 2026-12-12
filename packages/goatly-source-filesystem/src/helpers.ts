@@ -1,4 +1,5 @@
-import { createFileNode, type CreateNodeId } from "./create-file-node"
+import { createFileNode } from "./create-file-node"
+import type { CreateNodeId } from "./file-node"
 import type { RemoteFileCache } from "./fetch-remote-file"
 
 /** what createRemoteFileNode and createFileNodeFromBuffer share */

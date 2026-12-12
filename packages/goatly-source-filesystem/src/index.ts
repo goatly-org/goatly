@@ -1,6 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import { slash } from "gatsby/utils"
+import { createFileNodeFromBuffer } from "./create-file-node-from-buffer"
+import { createRemoteFileNode } from "./create-remote-file-node"
+import { limitOpenFiles } from "./file-node"
 
 interface Node {
   id: string
@@ -50,8 +53,10 @@ export function createFilePath({
 
 /** the content of a File node, for transformers (goatly's `loadNodeContent` calls it) */
 export function loadNodeContent(fileNode: { absolutePath: string }): Promise<string> {
-  return fs.promises.readFile(fileNode.absolutePath, `utf-8`)
+  return limitOpenFiles(() => fs.promises.readFile(fileNode.absolutePath, `utf-8`))
 }
 
-export { createRemoteFileNode } from "./create-remote-file-node"
-export { createFileNodeFromBuffer } from "./create-file-node-from-buffer"
+export { createFileNodeFromBuffer, createRemoteFileNode }
+
+// (gatsby-source-filesystem is CommonJS: an `import` of it gives all of them)
+export default { createFilePath, createRemoteFileNode, createFileNodeFromBuffer, loadNodeContent }

@@ -28,7 +28,7 @@ export interface TestServer {
 
 /**
  * A local HTTP server for downloads: files with and without ETags or extensions, basic
- * authentication, gzip, a redirect, failures (one 503, 404s, a cut connection), a request that
+ * authentication, gzip, redirects (to the query's URL, endless, none), failures (one 503, 404s, a cut connection), a request that
  * waits forever and one that stalls in its body, and a slow file (for the concurrency limit).
  */
 export async function startServer(): Promise<TestServer> {
@@ -37,7 +37,8 @@ export async function startServer(): Promise<TestServer> {
   let flaky = 0
   let running = 0
   const server = http.createServer((req, res) => {
-    const path = decodeURI(req.url!.split("?")[0]!)
+    const [pathname, query = ""] = req.url!.split("?")
+    const path = decodeURI(pathname!)
     const reply = (
       status: number,
       body?: string | Buffer,
@@ -78,6 +79,12 @@ export async function startServer(): Promise<TestServer> {
         return reply(200, zlib.gzipSync("unzipped"), { "Content-Encoding": "gzip" })
       case "/redirect":
         return reply(302, undefined, { Location: "/files/no-etag.txt" })
+      case "/redirect-to":
+        return reply(302, undefined, { Location: decodeURIComponent(query) })
+      case "/loop":
+        return reply(302, undefined, { Location: "/loop" })
+      case "/no-location":
+        return reply(300, "which one?")
       case "/truncated.bin":
         log.push({ path, headers: req.headers, status: 200 })
         res.writeHead(200, { "Content-Length": 100 })

@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { createContentDigest } from "gatsby/utils"
+import { limitOpenFiles } from "./file-node"
 import { createHelperNode, helperCache, type HelperArgs } from "./helpers"
 import { createFilePath } from "./remote-file-names"
 
@@ -44,7 +45,7 @@ export function createFileNodeFromBuffer(
       }
       filename = createFilePath(path.join(cache.directory, hash), name || hash, ext)
       await fs.promises.mkdir(path.dirname(filename), { recursive: true })
-      await fs.promises.writeFile(filename, buffer)
+      await limitOpenFiles(() => fs.promises.writeFile(filename!, buffer))
       await cache.set(cacheId(hash), filename)
     }
     return createHelperNode(filename, args, `File "Buffer<${hash}>"`, { hash })

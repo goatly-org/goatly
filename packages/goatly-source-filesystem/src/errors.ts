@@ -1,13 +1,7 @@
-// gatsby-source-filesystem's error codes (error-utils.js)
-export const CODES = {
+// gatsby-source-filesystem's error codes (error-utils.js), which it registers but never uses
+const CODES = {
   Generic: `10000`,
   MissingResource: `10001`,
-}
-
-const pluginPrefix = `gatsby-source-filesystem`
-
-export function prefixId(id: string): string {
-  return `${pluginPrefix}_${id}`
 }
 
 export const ERROR_MAP = {

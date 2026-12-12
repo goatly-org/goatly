@@ -13,3 +13,6 @@ export function createFileNode(
     set(key: string, value: unknown): Promise<unknown>
   } | null,
 ): Promise<FileSystemNode>
+
+declare const _default: { createFileNode: typeof createFileNode }
+export default _default

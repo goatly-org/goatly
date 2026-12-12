@@ -8,6 +8,9 @@ import {
   createRemoteFileNode,
 } from "gatsby-source-filesystem"
 import { createFileNode } from "gatsby-source-filesystem/create-file-node"
+// (default imports, as of gatsby-source-filesystem's CommonJS modules)
+import sourceFilesystem from "gatsby-source-filesystem"
+import utils from "gatsby-source-filesystem/utils"
 
 // test/build.e2e.test.ts sets
 //   REMOTE_URL: a file to download with the package's createRemoteFileNode (and a buffer for its
@@ -38,6 +41,16 @@ export const sourceNodes = async ({ actions: { createNode }, createNodeId, getCa
         ".": dependent("gatsby-source-filesystem").createRemoteFileNode === createRemoteFileNode,
         "./create-file-node":
           dependent("gatsby-source-filesystem/create-file-node").createFileNode === createFileNode,
+        "./create-file-node.js":
+          dependent("gatsby-source-filesystem/create-file-node.js").createFileNode ===
+          createFileNode,
+        // (the default exports, as their members)
+        "./utils.js":
+          dependent("gatsby-source-filesystem/utils.js").getRemoteFileName ===
+          // oxlint-disable-next-line import/no-named-as-default-member
+          utils.getRemoteFileName,
+        // oxlint-disable-next-line import/no-named-as-default-member
+        default: sourceFilesystem.createRemoteFileNode === createRemoteFileNode,
       }),
     )
     // (by its path, which isn't redirected)

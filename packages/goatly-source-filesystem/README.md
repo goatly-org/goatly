@@ -100,7 +100,10 @@ The options of gatsby-source-filesystem, with the same defaults:
 | `fastHash` | `true`: the content digest of a file is made of its modification time and inode instead of the MD5 of its content (default `false`).                                            |
 
 What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_components`,
-`.DS_Store`, `.gitignore`, `.npmignore`, `.babelrc`, `yarn.lock` and `*.un~`.
+`.DS_Store`, `.gitignore`, `.npmignore`, `.babelrc`, `yarn.lock` and `*.un~`, and what its chokidar 3
+skips: editors' temporary files (`.x.md.swp`, `x.md~`) and files that their owner can't read.
+`ignore` works as there: paths are normalized, and its functions get the path with forward slashes
+and the entry's stats.
 
 ## Exports
 
@@ -116,6 +119,11 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
     `CreateRemoteFileNodeArgs`, `CreateFileNodeFromBufferArgs`).
 - `@goatly/source-filesystem/create-file-node`: `createFileNode(path, createNodeId, pluginOptions?,
   cache?)`, the node of a file or directory, as `gatsby-source-filesystem/create-file-node` exports it.
+- `@goatly/source-filesystem/utils`: `createFilePath(directory, name, ext)`, `getRemoteFileName(url)`
+  and `getRemoteFileExtension(url)`, the paths of downloaded files.
+
+Each module has a default export with all of its functions, as an `import` of
+gatsby-source-filesystem's CommonJS modules gives, and the subpaths can end in `.js`.
 
 ## How it works
 
@@ -129,9 +137,9 @@ What gatsby-source-filesystem skips is skipped too: `node_modules`, `bower_compo
   one cache entry per directory, and writes none if nothing changed. gatsby-source-filesystem reads
   a cache entry per file.
 - **In develop**, a chokidar 5 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
-  `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It
-  starts before the directory is sourced, so a change made while it is sourced is not missed.
-  `goatly build` starts no watcher.
+  `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It is
+  ready before the directory is sourced, and what it sees meanwhile is handled after, in order, so
+  that no change is missed. `goatly build` starts no watcher.
 - **`publicURL`** copies the file to `public/static/<content digest>/<name>` and returns its URL,
   as gatsby-source-filesystem does.
 - **Downloads** (`createRemoteFileNode`) use `fetch`, with what gatsby-core-utils'
@@ -177,14 +185,27 @@ either plugin) varies more than the difference. To reproduce:
 - **Links** that lead to a directory that contains them are not followed again
   (gatsby-source-filesystem follows them until the system refuses the path, and the build fails).
 - **`publicURL`** copies through a temporary file renamed into place, so that goatly's query
-  workers can copy the same file at the same time. A copy that fails stops the build with
-  gatsby-source-filesystem's error `gatsby-source-filesystem_10001` (there, the error of the copy
-  fails the query: its callback with that error is never called).
+  workers can copy the same file at the same time.
+- **Sourcing** skips FIFOs, sockets and devices (gatsby-source-filesystem waits for a FIFO's end
+  forever) and files deleted while it runs, skips editors' temporary files on macOS too (chokidar
+  3 doesn't with fsevents), sources a directory whose path has glob characters (`[draft]`), and
+  creates the nodes in the same order every time.
+- **Modules** are ES modules: their exports can't be replaced (as tests do with `jest.spyOn`).
+- **Types**: the dates of `FileSystemNode` are strings, as they are (gatsby-source-filesystem
+  declares `Date`s), and there is no `gid`, as nodes have none.
 - **Warm builds** read a file again when its size changed, also with the same modification time
   and inode.
 - **Downloads**:
-  - `GATSBY_CONNECTION_TIMEOUT` (30 s) is how long the server may take to answer; in got it only
-    covers sending the request, so a server that never answered was waited for forever.
+  - `GATSBY_CONNECTION_TIMEOUT` (30 s, `0`: no limit) is how long the server may take to answer;
+    in got it only covers sending the request, so a server that never answered was waited for
+    forever. An invalid value of a `GATSBY_*` limit means its default.
+  - URLs longer than 1,978 bytes work (gatsby-core-utils' database refuses them as keys).
+  - Credentials in a URL are decoded (`p%40ss` is `p@ss`) and left out of error messages.
+  - `fetch` decides some headers: on Node it sends its own `Host`, and neither runtime sends
+    `Keep-Alive`, `Expect`, `Upgrade` or `Transfer-Encoding`. Node's refuses the ports that
+    browsers block (such as 6000), and Bun's uses `HTTP_PROXY` and `HTTPS_PROXY`.
+  - The extension of a file without one comes from file-type 21, which knows more types than
+    gatsby-core-utils' file-type 16 (such as `.vtt`); goatly patches gatsby-core-utils to use 21 too.
   - The ETags are kept in gatsby-source-filesystem's plugin cache (gatsby-core-utils keeps them in a
     database of its own): a site that switches plugins downloads its files once more.
   - A download that fails after its attempts rejects with an `Error` (gatsby-core-utils rejects

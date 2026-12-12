@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { createFileNodeFromBuffer } from "../src/create-file-node-from-buffer"
 import { createRemoteFileNode } from "../src/create-remote-file-node"
 import { createFetcher, limitsFromEnv } from "../src/fetch-remote-file"
@@ -51,6 +51,15 @@ function calls(url: string): Call[] {
     remote({ url: `${url}/missing.txt` }),
     remote({ url: `${url}/gzip.txt` }),
     remote({ url: `${url}/redirect` }),
+    remote({ url: `${url}/loop` }),
+    remote({ url: `${url}/no-location` }),
+    remote({ url: `${url}/redirect-to?ftp://example.com/file.txt` }),
+    remote({ url: `${url.replace("//", "//user:pass@")}/auth/secret.txt?in-url` }),
+    // (one that Node's fetch can't send)
+    remote({
+      url: `${url}/headers/echo.txt?unsendable`,
+      httpHeaders: { "x-test": "kept", "Keep-Alive": "timeout=5" },
+    }),
     remote({ url: "ftp://example.com/file.txt" }),
     remote({ url: `${url}/files/with space.txt` }),
     // (again: downloaded once)
@@ -140,6 +149,11 @@ describe.skipIf(!originalDir)(
       expect(ourRequests).toEqual(theirRequests)
       expect(ourRequests["/missing.txt"]).toEqual([404, 404, 404])
       expect(ourRequests["/flaky.txt"]).toEqual([503, 200])
+      // (redirected 10 times, not tried again; a 300 is tried again)
+      expect(ourRequests["/loop"]).toHaveLength(11)
+      expect(ourRequests["/no-location"]).toEqual([300, 300, 300])
+      // (with the htaccess credentials and the URL's)
+      expect(ourRequests["/auth/secret.txt"]).toEqual([200, 200])
       // (asked for twice, downloaded once)
       expect(ourRequests["/files/photo.jpg"]).toEqual([200])
       // the ones that worked, to be sure
@@ -158,7 +172,11 @@ describe.skipIf(!originalDir)(
         ]),
       )
       expect(fs.readFileSync(byBase["gzip.txt"].absolutePath, "utf8")).toBe("unzipped")
-      expect(fs.readFileSync(byBase["echo.txt"].absolutePath, "utf8")).toBe("from the headers")
+      const echoes = ourResults.filter((r) => r.node?.base === "echo.txt")
+      expect(echoes.map((r) => fs.readFileSync(r.node.absolutePath, "utf8"))).toEqual([
+        "from the headers",
+        "kept",
+      ])
     })
   },
 )
@@ -229,6 +247,80 @@ describe("createRemoteFileNode", () => {
       `Unable to fetch:\n${server.url}/truncated.bin`,
     )
     expect(server.statuses()).toEqual({ "/truncated.bin": [200, 200, 200] })
+  })
+
+  it("keeps credentials out of its errors, and from other hosts", async () => {
+    const cache = memoryCache(path.join(tmp, "credentials"))
+    const fetchRemoteFile = createFetcher()
+    const auth = { htaccess_user: "user", htaccess_pass: "pass" }
+    const error = await fetchRemoteFile({ url: `${server.url}/missing.txt`, cache, auth }).catch(
+      (e) => e,
+    )
+    expect(error.message).not.toContain("Basic")
+    const inUrl = `${server.url.replace("//", "//user:pass@")}/missing.txt`
+    await expect(fetchRemoteFile({ url: inUrl, cache })).rejects.toThrow(
+      `Unable to fetch:\n${server.url}/missing.txt\n`,
+    )
+    // a redirect to the same host keeps them, to another one drops them (as got 11)
+    const to = (url: string) => `${server.url}/redirect-to?${encodeURIComponent(url)}`
+    await fetchRemoteFile({ url: to("/auth/secret.txt"), cache, auth })
+    const other = await startServer()
+    try {
+      await expect(
+        fetchRemoteFile({ url: to(`${other.url}/auth/secret.txt`), cache, auth }),
+      ).rejects.toThrow("Response code 401")
+      expect(other.log.map((r) => r.headers.authorization)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ])
+    } finally {
+      await other.close()
+    }
+  })
+
+  it("tells the network's reason of a failure", async () => {
+    const closed = await startServer()
+    await closed.close()
+    await expect(
+      createFetcher()({ url: closed.url, cache: memoryCache(path.join(tmp, "reason")) }),
+    ).rejects.toThrow(/Reason: .*ECONNREFUSED/)
+  })
+
+  it("works with a cache that only has a directory, and a download of the same URL elsewhere", async () => {
+    const directory = path.join(tmp, "directory-only")
+    const url = `${server.url}/files/photo.jpg?directory-only`
+    // (as another process, with its own temporary file)
+    const files = await Promise.all([
+      createFetcher()({ url, cache: { directory } as any }),
+      createFetcher()({ url, cache: { directory } as any }),
+    ])
+    const { body } = server.photo
+    expect(files.map((file) => fs.readFileSync(file, "utf8"))).toEqual([body, body])
+    expect(server.log.map((r) => r.headers["if-none-match"])).toEqual([undefined, undefined])
+  })
+
+  it("needs a cache", async () => {
+    await expect(
+      createRemoteFileNode({
+        url: `${server.url}/files/photo.jpg?no-cache`,
+        cache: null as any,
+        createNode() {},
+        createNodeId: (s: string) => s,
+      }),
+    ).rejects.toThrow("You must specify either a cache or a directory")
+  })
+
+  it("takes the limits from the environment, the defaults for invalid values", () => {
+    vi.stubEnv("GATSBY_CONNECTION_TIMEOUT", "0")
+    vi.stubEnv("GATSBY_STALL_TIMEOUT", "soon")
+    vi.stubEnv("GATSBY_CONCURRENT_DOWNLOAD", "many")
+    expect(limitsFromEnv()).toMatchObject({
+      connectionTimeout: 0, // (no limit)
+      stallTimeout: 30_000,
+      concurrent: 50,
+    })
+    vi.unstubAllEnvs()
   })
 
   it("checks the URL as valid-url does", () => {
