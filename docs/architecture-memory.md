@@ -251,9 +251,12 @@ flowchart LR
   strings as slices of one string of up to 6,000 characters, and keeping one id or date of a node
   would keep all of it (1.5–6 KB per node and view set instead of a few dozen bytes).
 - Slim nodes leave out every top-level field of 2 KB or more (long strings, and rich text or
-  lists of images as nested objects). In query workers they may take a tenth of the heap (128–512
-  MB; `GOATLY_SLIM_NODES_MB` sets it): a type without slim nodes is decoded whole for each
-  of its view sets and indexes.
+  lists of images as nested objects). They may take a tenth of the heap (128–512 MB;
+  `GOATLY_SLIM_NODES_MB` sets it): of a query worker's heap, and of the main thread's in a build
+  (createPages' queries; it drops them before the query workers start). A type without slim nodes
+  is decoded whole for each of its view sets and indexes, and connections decode the nodes of
+  their results: createPages of the API benchmark site with 100,000 posts, whose slim nodes take
+  about 150 MB, took 2.8–3.4 s with 128 MB in the main thread and 2.3–2.4 s now.
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
@@ -462,6 +465,6 @@ worker threads):
 | `GOATLY_CPU_COUNT`, `GATSBY_CPU_COUNT`        | the CPUs that default counts: a number, `logical_cores` or `physical_cores`                                    |
 | `GOATLY_HEAP_GROWING_PERCENT=<percent>` (`0`) | V8's heap growth, fixed (default: 100 while memory is plentiful, else 50; Node)                                |
 | `GOATLY_WORKER_YOUNG_MB=<MB>` (`0`)           | the young generation of worker threads (default: by their memory; Node)                                        |
-| `GOATLY_SLIM_NODES_MB`                        | the memory a query worker may use for slim nodes                                                               |
+| `GOATLY_SLIM_NODES_MB`                        | the memory a thread (a query worker, the main thread) may use for slim nodes                                   |
 | `cacheBytes` (logfile and SQLite stores)      | the encoded size of the decoded nodes each thread keeps                                                        |
 | `--verbose`                                   | logs every change the adaptive pool makes                                                                      |

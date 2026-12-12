@@ -135,6 +135,23 @@ export function nodeDefaultHeapMb(
 }
 
 /**
+ * The heap (MB) the main thread may fill: its limit on Node (the bin gives it 75% of the free
+ * memory, unless one was chosen). Bun's threads have no limit: the one chosen
+ * (GOATLY_HEAP_LIMIT), or else what the bin gives Node (and not `v8.getHeapStatistics()`: on Bun
+ * it walks the whole heap, and its limit is 10× the process's peak memory).
+ */
+export function mainHeapMb(
+  runtime: Runtime = RUNTIME,
+  env: NodeJS.ProcessEnv = process.env,
+  availableMb?: number,
+): number {
+  if (runtime === "node") return Math.round(v8.getHeapStatistics().heap_size_limit / MB)
+  return (
+    userHeapLimit(env, [], runtime)?.mb ?? Math.floor(0.75 * (availableMb ?? availableMemoryMb()))
+  )
+}
+
+/**
  * Heap limits of worker threads (query and render workers). `limitMb` is the limit of a worker,
  * `ladder` the limits of its replacements after it ran out of memory (the same limit when the user
  * chose one). Undefined `limitMb`: no limit.

@@ -43,6 +43,7 @@ import type {
   WorkSpan,
 } from "./query-worker"
 import { addPageDataStats, emptyPageDataStats } from "./render-worker"
+import { createDirectoriesAhead } from "./output-dirs"
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), "query-worker.js")
 const MB = 1024 * 1024
@@ -152,6 +153,13 @@ export interface QueryWorkers {
       /** page queries that ran (incl. re-runs of missing cached results and of retried pages) */
       onQueried(queries: number): void
       onRendered(n: number): void
+    },
+    options?: {
+      /**
+       * the output directories of the items' pages: the main thread creates them ahead of handing
+       * the pages out, instead of the workers (see createDirectoriesAhead)
+       */
+      outputDirs?: { root: string; of(item: WorkItem): readonly string[] | undefined }
     },
   ): Promise<QueryWorkersRunResult>
   close(): Promise<void>
@@ -615,8 +623,14 @@ export function createQueryWorkers(
     get size() {
       return live().filter((s) => !s.retiring).length
     },
-    run(items, renderJob, progress) {
+    run(items, renderJob, progress, options = {}) {
       return new Promise<QueryWorkersRunResult>((resolve, reject) => {
+        const dirsAhead =
+          options.outputDirs &&
+          createDirectoriesAhead(options.outputDirs.root, items, {
+            dirsOf: options.outputDirs.of,
+            made: (item) => (item.dirsMade = true),
+          })
         const span = (): WorkSpan => ({ ms: 0, start: Infinity, end: -Infinity })
         const timings: QueryWorkersTimings = {
           query: span(),
@@ -669,6 +683,7 @@ export function createQueryWorkers(
           if (settled) return
           settled = true
           if (ticker) clearInterval(ticker)
+          dirsAhead?.stop()
           timings.ready = readyAt || lastReadyAt || clock()
           // (workers that died count, too: their time so far came with each reply)
           for (const slot of slots) {
@@ -694,6 +709,7 @@ export function createQueryWorkers(
           if (settled) return
           settled = true
           if (ticker) clearInterval(ticker)
+          dirsAhead?.stop()
           reject(e)
         }
         /** pages for the next batch: as many as fit into the batch's (or buffer's) share of the heap */
@@ -770,12 +786,15 @@ export function createQueryWorkers(
           )
             return
           const batch = take(s)
-          if (batch)
-            return post(s, "query", batch, {
+          if (batch) {
+            post(s, "query", batch, {
               type: "query",
               id,
               items: batch.map((i) => items[i]!),
             })
+            // (the items after these get their directories before they are handed out)
+            return dirsAhead?.handedOut(next)
+          }
           // other workers' pages may still come back (when one of them dies)
           if (remaining > 0 || !job) return
           post(s, "finish", [], { type: "finish", id })
@@ -1205,6 +1224,8 @@ export function createQueryWorkers(
         }, fail)
         if (!live().length) return done(leftovers())
         dispatchAll()
+        // (the first pages' directories, while the workers start)
+        dirsAhead?.handedOut(next)
       })
     },
     async close() {

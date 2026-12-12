@@ -82,13 +82,14 @@ import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
 import { printSchema } from "../gql"
 import { getInferenceMetadata, getSchema } from "../schema"
-import { clearQueryEngineCaches, clearSlimNodes } from "../schema/query-engine"
+import { clearQueryEngineCaches, clearSlimNodes, setSlimNodesHeap } from "../schema/query-engine"
 import { runtimeName } from "../utils/runtime"
 import {
   collectGarbage,
   configureBuildHeap,
   DEFAULT_WORKER_NEED_MB,
   followHeapGrowing,
+  mainHeapMb,
   setHeapGrowing,
   type HeapGrowingFollower,
   heapText,
@@ -229,6 +230,11 @@ async function runBuild(
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   configureBuildHeap()
+  // (createPages' queries – and the page queries, unless workers run them – read slim nodes up to a
+  // tenth of the heap, as query workers do: at 128 MB a large type was decoded twice, once in the
+  // scan of a view and once for each node of the results. The main thread drops them before query
+  // workers start, see runWorkers.)
+  setSlimNodesHeap(mainHeapMb())
   const { phases } = await bootstrap({
     directory: options.directory,
     command: "build",
@@ -733,14 +739,32 @@ async function runBuild(
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
           startedWorkers ||= queryWorkers.size
-          result = await queryWorkers.run(work, renderJob, {
-            onQueried: (n) => {
-              queried += n
-              workersNow = queryWorkers.size
-              progress.setStatus(liveStatus())
+          result = await queryWorkers.run(
+            work,
+            renderJob,
+            {
+              onQueried: (n) => {
+                queried += n
+                workersNow = queryWorkers.size
+                progress.setStatus(liveStatus())
+              },
+              onRendered: (n) => progress.tick(n),
             },
-            onRendered: (n) => progress.tick(n),
-          })
+            // (made by the main thread, see createDirectoriesAhead: like outputDirs, none for pages
+            // whose files probably exist – a cached result was read from their page-data.json)
+            {
+              outputDirs: {
+                root: publicDir,
+                of: (item) =>
+                  item.resultHash !== undefined || filesExist(item.page.path)
+                    ? undefined
+                    : [
+                        path.dirname(generateHtmlPath(publicDir, item.page.path)),
+                        path.dirname(generatePageDataPath(publicDir, item.page.path)),
+                      ],
+              },
+            },
+          )
         } finally {
           await started?.close()
         }

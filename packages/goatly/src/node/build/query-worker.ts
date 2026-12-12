@@ -107,6 +107,8 @@ export interface WorkItem {
   resultHash?: string
   /** the page's HTML digest in the previous build (also "": it may have been written) */
   previous?: string
+  /** the main thread created the page's output directories (see createDirectoriesAhead) */
+  dirsMade?: boolean
 }
 
 /** [pagePath, resultHash, node ids, connection types] of a query that ran */
@@ -309,7 +311,13 @@ async function main(data: QueryWorkerData) {
     // createResolvers): left to the main thread, which builds them once it created the nodes
     const deferrals = createSitePageDeferrals()
 
-    type Item = { page: Page; resultHash: string; resultJson?: string; previous?: string }
+    type Item = {
+      page: Page
+      resultHash: string
+      resultJson?: string
+      previous?: string
+      dirsMade?: boolean
+    }
     let job: WorkerRenderJob | undefined
     let renderer: Pick<Awaited<ReturnType<typeof createRenderer>>, "renderBatch"> | undefined
     /** the thread this worker renders in when its heap is large (see RENDER_THREAD_HEAP_MB) */
@@ -624,6 +632,7 @@ async function main(data: QueryWorkerData) {
             filesExist:
               job.outputFiles === "any" ||
               (job.outputFiles === "listed" && item.previous !== undefined),
+            dirsMade: item.dirsMade,
           })
           taskChars += resultJson.length
           if (tasks.length >= RENDER_CHUNK || taskChars >= RENDER_CHUNK_CHARS) await renderTasks()
@@ -675,7 +684,7 @@ async function main(data: QueryWorkerData) {
               }
               const result = await runQuery(item.page, out)
               publish()
-              ran[i] = result && { ...result, previous: item.previous }
+              ran[i] = result && { ...result, previous: item.previous, dirsMade: item.dirsMade }
             }
           }
           await Promise.all(

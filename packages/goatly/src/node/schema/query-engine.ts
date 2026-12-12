@@ -1328,9 +1328,10 @@ function slimBudgetMb(value: string | undefined): number {
 const SLIM_KEEP = new Set(["id", "parent", "children", "internal"])
 
 /**
- * Query workers: slim nodes take a tenth of the worker's heap (`heapMb`, its budget or limit),
- * 128–512 MB, unless GOATLY_SLIM_NODES_MB is set. A type over the budget costs more than its
- * slim nodes would: each of its view sets and indexes decodes every whole node of the type.
+ * Slim nodes take a tenth of the thread's heap (`heapMb`: a query worker's budget or limit, the
+ * main thread's limit in a build), 128–512 MB, unless GOATLY_SLIM_NODES_MB is set. A type over
+ * the budget costs more than its slim nodes would: each of its view sets and indexes decodes
+ * every whole node of the type, and connections decode the nodes of their results.
  */
 export function setSlimNodesHeap(heapMb: number) {
   if (process.env.GOATLY_SLIM_NODES_MB !== undefined || !(heapMb > 0)) return
