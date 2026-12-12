@@ -207,7 +207,7 @@ export function createDirectoryMaker(
 
 /** items whose directories are made ahead of the next one handed out to the query workers */
 const AHEAD_ITEMS = 512
-/** the main thread makes directories for at most this long (ms) before other work gets a turn */
+/** the main thread makes directories until this long (ms) has passed, then other work gets a turn */
 const AHEAD_SLICE_MS = 2
 
 /**
@@ -215,13 +215,13 @@ const AHEAD_SLICE_MS = 2
  * thread and ahead of handing the pages out, instead of in the workers. A large site writes all
  * its pages into a few directories (`public/posts/<slug>/`, `public/page-data/posts/<slug>/`), and a
  * mkdir holds its parent directory's lock: workers that create their pages' directories in the
- * same parent at the same time wait for each other. On ext4, a mkdir took 15–18 µs of CPU from one
- * thread and 28–29 µs from three (210,000 directories: 5.8–6.2 s of CPU instead of 3.2–3.8 s), and
+ * same parent at the same time wait for each other. On ext4, a mkdir took 17–19 µs of CPU from one
+ * thread and 31–35 µs from three (210,000 directories: 6.5–7.4 s of CPU instead of 3.5–3.9 s), and
  * the slow ones (50 µs and more) made the workers hand their mkdirs to the thread pool and wait for
  * them. The main thread mostly waits for the workers meanwhile, and makes them alone.
  *
  * `handedOut(next)`: the items before `next` were handed out – the directories of the items up to
- * AHEAD_ITEMS after it are made, a slice of at most AHEAD_SLICE_MS at a time (the main thread
+ * AHEAD_ITEMS after it are made, a slice of about AHEAD_SLICE_MS at a time (the main thread
  * hands out pages in between). `made(item)` is told for each item whose directories exist: the
  * worker that renders it doesn't make them. An item handed out before is not told, and its worker
  * makes them as before. Synchronous mkdirs while the disk is fast; on a slow one through the

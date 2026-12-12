@@ -38,15 +38,15 @@ to keep that cheap:
   React schedules a callback per render that holds the page, and without a turn every page
   rendered in the main thread (one worker, e.g. on 2 CPUs) would stay in memory until the end.
 - **The main thread creates the pages' directories**, those of the next 512 pages it hands out to
-  the query workers, in slices of at most 2 ms between handing out batches: it mostly waits for
+  the query workers, in slices of about 2 ms between handing out batches: it mostly waits for
   the workers meanwhile. A mkdir holds its parent directory's lock, and a large site's pages are in
-  a few parents (`posts/`, `page-data/posts/`): on ext4 a mkdir took 15–18 µs of CPU from one
-  thread and 28–29 µs from three at the same time, and slow ones made the workers hand theirs to
+  a few parents (`posts/`, `page-data/posts/`): on ext4 a mkdir took 17–19 µs of CPU from one
+  thread and 31–35 µs from three at the same time, and slow ones made the workers hand theirs to
   the thread pool. A worker still creates the directories of a page the main thread didn't get to
-  (see `createDirectoriesAhead`). Cold builds of the API site with 100,000 posts, 3 of each
-  alternating, on a VM's ext4 disk: the workers were busy 27.3–35.8 s instead of 38.1–44.3 s
-  (23.1–29.8 s of it on a CPU instead of 30.0–33.7 s), and the step took 17.4–22.3 s instead of
-  20.9–23.3 s.
+  (see `createDirectoriesAhead`). Cold builds of the API site with 100,000 posts on a 4-vCPU VM's
+  ext4 disk, 10 rounds that each built both in turn (medians): the step took 17.2 s instead of
+  18.6 s, the workers were busy 28.1 s instead of 34.1 s (23.1 s of it on a CPU instead of 27.3 s),
+  and the build took 25.6 s instead of 26.7 s – less in each of the 10 rounds.
 - **Files that exist are overwritten in place**: written from the start, and truncated only when
   the new content is shorter. Truncating a file to zero frees its blocks and the write allocates
   new ones, and on ext4 (`auto_da_alloc`) closing such a file starts its writeback at once.

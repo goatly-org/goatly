@@ -255,8 +255,9 @@ flowchart LR
   `GOATLY_SLIM_NODES_MB` sets it): of a query worker's heap, and of the main thread's in a build
   (createPages' queries; it drops them before the query workers start). A type without slim nodes
   is decoded whole for each of its view sets and indexes, and connections decode the nodes of
-  their results: createPages of the API benchmark site with 100,000 posts, whose slim nodes take
-  about 150 MB, took 2.8–3.4 s with 128 MB in the main thread and 2.3–2.4 s now.
+  their results. With 128 MB, the main thread gave up the slim nodes of the API benchmark site's
+  100,000 posts (an estimated 153 MB) in createPages, which then decoded every post twice;
+  createPages took 2.35 s instead of 2.62 s (medians of 10 cold builds, less in 9 of them).
 - A query worker runs at most 8 page queries of a batch at a time, and renders its pages one at a
   time, each written before the next one renders (see [Decision: writing the pages](decisions-writing-pages.md)).
 - A worker that runs out of memory is replaced and the pages it held are built again, those it was
