@@ -764,12 +764,29 @@ are ignored with a warning.
 
 ### Compatibility shims
 
-- **`onCreateWebpackConfig`** runs with webpack-like helpers. `resolve.alias` and `DefinePlugin`
-  definitions are translated to Vite; loaders and rules are ignored (Vite handles CSS, assets, Sass and PostCSS
-  natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
-  `require(NAME)` of a defined name that is a string becomes an import of that string in develop
+- **`onCreateWebpackConfig`** runs with webpack-like helpers, for the stages `develop` and
+  `develop-html` in develop and `build-javascript` and `build-html` in a build. `resolve.alias` and
+  `DefinePlugin` definitions are translated to Vite (in develop, those of `develop` for both the
+  browser and SSR), and so are `module.rules` that use the null loader (`loaders.null()`, `"null-loader"`): the idiom that keeps browser-only
+  libraries (scrollreveal, animejs, …) out of SSR,
+
+  ```js
+  if (stage === "build-html" || stage === "develop-html")
+    actions.setWebpackConfig({ module: { rules: [{ test: /scrollreveal/, use: loaders.null() }] } })
+  ```
+
+  Modules whose import specifier or resolved path matches the rule's `test`/`include`/`exclude`/
+  `resource` (RegExps, path prefixes, functions, arrays, `and`/`or`/`not`) become an empty module in
+  that stage's environment: the default import is `{}` and named imports are `undefined`, as with
+  null-loader (in the browser during develop, only the default import). In dev SSR, this also covers
+  packages that Vite leaves to Node (externals), but not the imports of such a package itself. Rules
+  with conditions goatly doesn't translate (`issuer`, `resourceQuery`, `oneOf`, …) are skipped.
+  Other loaders and rules are ignored (Vite handles CSS, assets,
+  Sass and PostCSS natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else.
+  A `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
   `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser

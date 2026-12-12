@@ -40,10 +40,12 @@ describe("onCreateWebpackConfig (runWebpackCompat)", () => {
     expect(client).toEqual({
       alias: { "alias-build-javascript": "/build-javascript.js" },
       define: { "STAGE_build-javascript": '"build-javascript"' },
+      nullRules: [],
     })
     expect(ssr).toEqual({
       alias: { "alias-build-html": "/build-html.js" },
       define: { "STAGE_build-html": '"build-html"' },
+      nullRules: [],
     })
   })
 })

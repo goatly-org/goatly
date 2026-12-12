@@ -2,6 +2,11 @@ import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { createServerModuleRunner, type DevEnvironment } from "vite"
 import { ESModulesEvaluator, type ModuleRunner } from "vite/module-runner"
+import {
+  NULL_LOADER_PLUGIN,
+  nullModuleNamespace,
+  type NullLoaderPluginApi,
+} from "../vite/null-loader"
 
 const nodeRequire = createRequire(import.meta.url)
 
@@ -63,15 +68,29 @@ export function externalNamespace(url: string, ns: any): any {
 }
 
 class InteropEvaluator extends ESModulesEvaluator {
+  constructor(private readonly isNullModule?: (file: string) => boolean) {
+    super()
+  }
+
   override async runExternalModule(filepath: string): Promise<any> {
+    // onCreateWebpackConfig's null-loader rules for develop-html: Vite resolves externals
+    // without the plugins, so they are replaced here, before Node imports them
+    // (only files: Node builtins and data: URLs are no modules webpack would have bundled)
+    if (filepath.startsWith("file:") && this.isNullModule?.(filepath)) return nullModuleNamespace()
     return externalNamespace(filepath, await super.runExternalModule(filepath))
   }
 }
 
-/** Module runner for dev SSR: Vite's default runner, plus CommonJS default-import interop for externals. */
+/**
+ * Module runner for dev SSR: Vite's default runner, plus CommonJS default-import interop for
+ * externals, and the null-loader rules (vite/null-loader.ts) for them.
+ */
 export function createDevSsrRunner(environment: DevEnvironment): ModuleRunner {
+  const nullLoader = environment.config.plugins.find((p) => p.name === NULL_LOADER_PLUGIN)
+  const api = nullLoader?.api as NullLoaderPluginApi | undefined
+  const isNullModule = api && ((file: string) => api.isNullModule("server", file))
   return createServerModuleRunner(environment, {
-    evaluator: new InteropEvaluator(),
+    evaluator: new InteropEvaluator(isNullModule),
     // (Vite's default relies on process.setSourceMapsEnabled, which Bun has but does not apply to
     // the runner's code: this maps the stacks of errors on both)
     sourcemapInterceptor: "prepareStackTrace",
