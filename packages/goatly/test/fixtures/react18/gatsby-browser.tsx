@@ -33,6 +33,31 @@ export const onRouteUpdate: GatsbyBrowser["onRouteUpdate"] = () => {
   w.__pageAtRouteUpdate = !!document.getElementById("gatsby-focus-wrapper")
 }
 
+// goatly: the view transitions of client-side navigations (viewTransitions in gatsby-config)
+export const onViewTransition: GatsbyBrowser["onViewTransition"] = ({
+  viewTransition,
+  location,
+  prevLocation,
+  direction,
+}) => {
+  const heading = () => document.querySelector("h1")?.textContent ?? null
+  const record: Record<string, unknown> = {
+    to: location.pathname,
+    from: prevLocation?.pathname ?? null,
+    direction,
+    types: Array.from(viewTransition.types),
+    // the browser has not captured the old page yet: it is still in the document
+    oldPage: heading(),
+  }
+  const w = window as any
+  ;(w.__viewTransitions ??= []).push(record)
+  // what the browser captures as the new page: rendered and scrolled
+  void viewTransition.updateCallbackDone.then(() => {
+    record.newPage = heading()
+    record.scrollY = Math.round(window.scrollY)
+  })
+}
+
 // what React reports through the root options (React 19, Redact; react-dom 18 has none)
 const reported = (
   error: unknown,

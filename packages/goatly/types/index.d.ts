@@ -88,6 +88,18 @@ export type AvailableFeatures =
  */
 export type LinkPrefetch = boolean | "viewport" | "intent"
 
+/**
+ * goatly: whether a navigation runs in a view transition (`document.startViewTransition`):
+ * - `true`: yes, also when gatsby-config's `viewTransitions` is off
+ * - `false`: never
+ * - `{ types }`: yes, with these view transition types (`:active-view-transition-type()`) next to
+ *   the direction (`"forward"` or `"back"`); types that name a direction replace it
+ */
+export type ViewTransitionOption = boolean | { types?: string[] }
+
+/** goatly: `"back"` for a traversal to an earlier history entry, `"forward"` for any other navigation */
+export type ViewTransitionDirection = "forward" | "back"
+
 export interface GatsbyLinkProps<TState = any> extends Omit<
   React.AnchorHTMLAttributes<HTMLAnchorElement>,
   "href" | "ref"
@@ -108,6 +120,11 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   to: string
   /** goatly: when the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /**
+   * goatly: run the navigation in a view transition (default: the `LinkProvider`'s or
+   * gatsby-config's `viewTransitions`)
+   */
+  viewTransition?: ViewTransitionOption
   getProps?: (props: {
     isCurrent: boolean
     isPartiallyCurrent: boolean
@@ -157,6 +174,7 @@ export interface UseLinkOptions<TState = any> {
   replace?: boolean
   partiallyActive?: boolean
   prefetch?: LinkPrefetch
+  viewTransition?: ViewTransitionOption
   /** Links with a `target` are left to the browser */
   target?: string
   onClick?: (event: React.MouseEvent<any>) => void
@@ -207,6 +225,8 @@ export interface LinkConfig {
   component?: React.ComponentType<any>
   /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /** Default `viewTransition` of the links (instead of gatsby-config's `viewTransitions`) */
+  viewTransition?: ViewTransitionOption
   /** Default `activeClassName` of the links */
   activeClassName?: string
   /** Default `activeStyle` of the links */
@@ -701,6 +721,14 @@ export interface GatsbyConfig {
    */
   prefetch?: boolean | "viewport" | "intent"
   /**
+   * goatly: client-side navigations to another page (`<Link>`, `navigate`, back and forward) run
+   * in a view transition (`document.startViewTransition`), with the type `"forward"` or `"back"`.
+   * The browser cross-fades the pages; CSS (`view-transition-name`, `::view-transition-*`) changes
+   * the animation. Default: `false`. The `viewTransition` option of a `<Link>`, `LinkProvider` or
+   * `navigate()` overrides it. Browsers without the View Transition API swap the page as before.
+   */
+  viewTransitions?: boolean
+  /**
    * goatly: React Compiler, run with Oxc's Rust port instead of Babel (experimental; install
    * the `oxc-transform-react` package, and `react-compiler-runtime` for React 17/18). `true` compiles
    * the site's sources with the default options, an object sets them. Unset: on when the site's
@@ -1181,6 +1209,14 @@ export interface GatsbyBrowser<
    * `console.error` instead of being reported to `window.onerror` once a plugin implements this.
    */
   onUncaughtError?(args: RootErrorArgs, options: PluginOptions): void
+  /**
+   * goatly: a client-side navigation started a view transition (see `viewTransitions` in
+   * gatsby-config). Called before the browser captures the old page, which is still in the document:
+   * add types (`viewTransition.types.add("slide")`), name elements of the old page, animate the
+   * pseudo-elements once `viewTransition.ready` resolves, or skip it (`skipTransition()`, the new
+   * page is rendered without animation).
+   */
+  onViewTransition?(args: ViewTransitionArgs, options: PluginOptions): void
   registerServiceWorker?(args: BrowserPluginArgs, options: PluginOptions): boolean
   replaceHydrateFunction?(args: BrowserPluginArgs, options: PluginOptions): Renderer
   shouldUpdateScroll?(
@@ -2133,6 +2169,16 @@ export interface WrapRootElementBrowserArgs extends BrowserPluginArgs {
 export interface BrowserPluginArgs {
   getResourceURLsForPathname: Function
   [key: string]: unknown
+}
+
+export interface ViewTransitionArgs extends BrowserPluginArgs {
+  /** the browser's `ViewTransition` of the navigation */
+  viewTransition: ViewTransition
+  /** the location that is being rendered */
+  location: Location
+  /** the location on screen, which the transition starts from */
+  prevLocation: Location | null
+  direction: ViewTransitionDirection
 }
 
 export interface RouteUpdateDelayedArgs extends BrowserPluginArgs {

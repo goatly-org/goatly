@@ -74,6 +74,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     "notFoundPages",
     "reactCompiler",
     "prefetch",
+    "viewTransitions",
   ])
   for (const key of Object.keys(raw)) {
     if (!known.has(key)) reporter.warn(`Unknown key "${key}" in gatsby-config. It will be ignored.`)
@@ -127,6 +128,12 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
       `"prefetch" in gatsby-config must be "viewport", "intent" or false, got ${JSON.stringify(raw.prefetch)}`,
     )
   }
+  const viewTransitions = raw.viewTransitions ?? false
+  if (typeof viewTransitions !== "boolean") {
+    reporter.panic(
+      `"viewTransitions" in gatsby-config must be true or false, got ${JSON.stringify(raw.viewTransitions)}`,
+    )
+  }
   const pathPrefix = normalizePathPrefix(raw.pathPrefix)
   const notFound = normalizeNotFoundPagesOption(raw.notFoundPages, { pathPrefix, trailingSlash })
   if (notFound.problems.length)
@@ -154,6 +161,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     assetPrefix: typeof raw.assetPrefix === "string" ? raw.assetPrefix.replace(/\/+$/, "") : "",
     trailingSlash,
     prefetch,
+    viewTransitions,
     polyfill: raw.polyfill ?? false,
     jsxRuntime: raw.jsxRuntime ?? "automatic",
     jsxImportSource: raw.jsxImportSource,

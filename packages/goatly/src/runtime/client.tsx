@@ -30,6 +30,13 @@ import { installHydrationReporter } from "./hydration-report"
 import { onDataUpdate } from "./data-update"
 import { rootErrorHandlers } from "./root-error-handlers"
 import { installDevErrorReporter } from "./dev-errors"
+import {
+  createDirectionTracker,
+  startViewTransition,
+  transitionTypes,
+  type ViewTransitionDirection,
+  type ViewTransitionOption,
+} from "./view-transitions"
 
 declare global {
   interface Window {
@@ -251,7 +258,55 @@ async function resolveResources(location: HistoryLocation): Promise<PageResource
 /** counts location changes: only the latest one renders (see `onLocationChange`) */
 let locationChanges = 0
 
-async function onLocationChange(location: HistoryLocation, action: string) {
+/** How a location change is animated (see `onLocationChange`). */
+interface TransitionRequest {
+  /** the navigation's own `viewTransition` option (not for back/forward) */
+  option: ViewTransitionOption | undefined
+  direction: ViewTransitionDirection
+  /** back/forward that the browser animated itself (e.g. a swipe): no view transition on top */
+  animatedByBrowser: boolean
+}
+
+/** the `viewTransition` option of the navigation that `navigateImpl` is starting */
+let navigationViewTransition: ViewTransitionOption | undefined
+/** the browser animated the last back/forward navigation itself (`hasUAVisualTransition`) */
+let lastPopAnimatedByBrowser = false
+/** resolved once the page of `currentState` is in the document (see `pageRendered`) */
+const renderWaiters: Array<() => void> = []
+
+/**
+ * A commit with `location`: a view transition's update is done once the latest location is in the
+ * document. (Waiters for earlier locations are done too: a later navigation replaced them.)
+ */
+function pageRendered(location: HistoryLocation) {
+  if (location !== currentState?.location) return
+  for (const resolve of renderWaiters.splice(0)) resolve()
+}
+
+/**
+ * Whether a navigation runs in a view transition: its own option, otherwise gatsby-config's
+ * `viewTransitions` for a navigation to another page – a URL that would load another document
+ * without client-side navigation, not another fragment of the same page.
+ */
+function wantsViewTransition(
+  location: HistoryLocation,
+  request: TransitionRequest,
+): ViewTransitionOption {
+  if (request.animatedByBrowser) return false
+  if (request.option !== undefined) return request.option
+  const prev = currentState?.location
+  return (
+    __VIEW_TRANSITIONS__ &&
+    !!prev &&
+    (prev.pathname !== location.pathname || prev.search !== location.search)
+  )
+}
+
+async function onLocationChange(
+  location: HistoryLocation,
+  action: string,
+  request: TransitionRequest,
+) {
   const change = ++locationChanges
   const resources = await resolveResources(location)
   // the location changed again while this one's page loaded (e.g. back, then forward to a page
@@ -261,10 +316,38 @@ async function onLocationChange(location: HistoryLocation, action: string) {
     window.location.reload()
     return
   }
-  pendingAction = action
-  prevLocation = currentState?.location ?? null
-  currentState = { location, pageResources: resources }
-  renderRootState(currentState)
+  const render = () => {
+    // (in a view transition: a later location change may have started while it waited)
+    if (change !== locationChanges) return false
+    pendingAction = action
+    prevLocation = currentState?.location ?? null
+    currentState = { location, pageResources: resources }
+    renderRootState(currentState)
+    return true
+  }
+  const option = wantsViewTransition(location, request)
+  if (!option) {
+    render()
+    return
+  }
+  const from = currentState?.location ?? null
+  // the old page stays on screen until the new one has rendered, scrolled and run onRouteUpdate
+  // (`onRouteRendered`): the browser animates to what the document shows then
+  const viewTransition = startViewTransition(
+    () => {
+      const rendered = new Promise<void>((resolve) => renderWaiters.push(resolve))
+      if (render()) return rendered
+    },
+    transitionTypes(option, request.direction),
+  )
+  // (before the browser captures the old page: plugins can still name its elements)
+  if (viewTransition)
+    runner.apiRunner("onViewTransition", {
+      viewTransition,
+      location,
+      prevLocation: from,
+      direction: request.direction,
+    })
 }
 
 async function navigateImpl(to: string | number, options: NavigateOptions = {}) {
@@ -301,7 +384,7 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
     hash &&
     !options.replace
   ) {
-    await globalHistory.navigate(to, options)
+    await historyNavigate(to, options)
     return
   }
   const target = { ...(current ?? globalHistory.location), pathname, search, hash }
@@ -322,7 +405,18 @@ async function navigateImpl(to: string | number, options: NavigateOptions = {}) 
     window.location.href = to
     return
   }
-  await globalHistory.navigate(to, options)
+  await historyNavigate(to, options)
+}
+
+/** `globalHistory.navigate`, with the navigation's `viewTransition` option for its listener */
+function historyNavigate(to: string, options: NavigateOptions) {
+  // (the history calls its listeners synchronously, see the listener in startClient)
+  navigationViewTransition = options.viewTransition
+  try {
+    return globalHistory.navigate(to, options)
+  } finally {
+    navigationViewTransition = undefined
+  }
 }
 
 function registerServiceWorker() {
@@ -484,8 +578,18 @@ export async function startClient() {
     }
   }
 
+  // (before the history's own popstate listener, which globalHistory.listen adds)
+  window.addEventListener("popstate", (event) => {
+    lastPopAnimatedByBrowser = event.hasUAVisualTransition === true
+  })
+  const directionOf = createDirectionTracker(location)
   globalHistory.listen(({ location: loc, action }) => {
-    void onLocationChange(loc, action)
+    const pop = action === "POP"
+    void onLocationChange(loc, action, {
+      option: pop ? undefined : navigationViewTransition,
+      direction: directionOf(loc, action),
+      animatedByBrowser: pop && lastPopAnimatedByBrowser,
+    })
   })
   let scrollTicking = false
   window.addEventListener(
@@ -517,6 +621,9 @@ export async function startClient() {
     // in the commit of the new page, before its effects: like Gatsby, which scrolls (ScrollHandler)
     // and then calls onRouteUpdate (RouteUpdates) in componentDidUpdate, inside wrapRootElement
     onRouteRendered(loc) {
+      // (a view transition's update ends with this commit: the scroll and onRouteUpdate below run
+      // first, synchronously, before the browser captures the new page)
+      pageRendered(loc)
       if (hydratingWithRenderedPath) return // (the real location follows)
       const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`
       if (id === lastRenderedLocation) return // data refresh, not a navigation
@@ -539,6 +646,8 @@ export async function startClient() {
     // after the effects of the new page, like Gatsby's onInitialClientRender (in an effect of its
     // root) and the focus and the end of the transition (effects of @gatsbyjs/reach-router)
     onCommit(loc) {
+      // (also here: a wrapRootElement that renders the page later reports no rendered route)
+      pageRendered(loc)
       globalHistory._onTransitionComplete()
       if (hydratingWithRenderedPath) {
         // hydrated with the server-rendered location – now render the real location

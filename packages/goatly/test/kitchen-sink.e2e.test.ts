@@ -486,6 +486,39 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (goatly serve)", ()
     await page.close()
   })
 
+  it("runs no view transitions by default, only for a navigation that asks for one", async () => {
+    const { page, errors } = await newPage(browser)
+    await page.addInitScript(() => {
+      const w = window as any
+      const start = document.startViewTransition.bind(document)
+      w.__viewTransitions = []
+      document.startViewTransition = ((arg: any) => {
+        const transition = start(arg)
+        w.__viewTransitions.push(Array.from(transition.types))
+        return transition
+      }) as typeof document.startViewTransition
+    })
+    const transitions = () => page.evaluate(() => (window as any).__viewTransitions)
+    await page.goto(url("/about"))
+    await page.waitForFunction(() => (window as any).__initialClientRender === true)
+    await page.evaluate(() => ((window as any).__noReload = true))
+    await page.click("#to-scripts")
+    await page.waitForSelector("#to-about")
+    await page.goBack()
+    await page.waitForSelector("#to-scripts")
+    expect(await transitions()).toEqual([])
+    // (gatsby-config's viewTransitions is off)
+    await page.evaluate(() =>
+      (window as any).___navigate("/prefix/scripts", { viewTransition: { types: ["fade"] } }),
+    )
+    await page.waitForSelector("#to-about")
+    await expect.poll(transitions).toEqual([["fade", "forward"]])
+    expect(await page.textContent("h1")).toBe("Scripts")
+    expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+    expect(errors).toEqual([])
+    await page.close()
+  })
+
   it("asks shouldUpdateScroll before restoring the scroll position on the initial render", async () => {
     const { page, errors } = await newPage(browser)
     const scrollY = () => page.evaluate(() => Math.round(window.scrollY))

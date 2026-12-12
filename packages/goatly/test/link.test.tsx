@@ -165,6 +165,20 @@ describe("Link", () => {
     expect(win.___loader.hovering).not.toHaveBeenCalled()
   })
 
+  it("passes viewTransition to navigate, not to the element", () => {
+    const { Component, calls } = capture()
+    const html = render(<Link to="/about" viewTransition={{ types: ["slide"] }} />)
+    expect(html).toBe('<a href="/about/"></a>')
+    render(<Link to="/about" as={Component} viewTransition={false} />)
+    expect(calls[0]).not.toHaveProperty("viewTransition")
+    calls[0].onClick(click())
+    expect(win.___navigate).toHaveBeenCalledWith("/about/", {
+      state: undefined,
+      replace: undefined,
+      viewTransition: false,
+    })
+  })
+
   it("passes onClick through on external links", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { Component, calls } = capture()
@@ -228,6 +242,26 @@ describe("LinkProvider", () => {
       </LinkProvider>,
     )
     expect(config).toEqual({ prefetch: "intent", activeClassName: "b" })
+  })
+})
+
+describe("LinkProvider viewTransition", () => {
+  it("is the default of the links, which their own prop overrides", () => {
+    const { Component, calls } = capture()
+    render(
+      <LinkProvider viewTransition={{ types: ["docs"] }}>
+        <Link to="/a" as={Component} />
+        <Link to="/b" as={Component} viewTransition={false} />
+      </LinkProvider>,
+    )
+    render(<Link to="/c" as={Component} />)
+    for (const props of calls) props.onClick(click())
+    expect(win.___navigate.mock.calls.map(([, options]) => options.viewTransition)).toEqual([
+      { types: ["docs"] },
+      false,
+      // (gatsby-config's viewTransitions decides)
+      undefined,
+    ])
   })
 })
 
