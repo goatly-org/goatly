@@ -32,6 +32,11 @@ export const query = graphql\`
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "dev-error-overlay-site", private: true, type: "module" }),
   "gatsby-config.js": `export default { siteMetadata: { title: "Overlay" } }\n`,
+  // a page has started in the browser, not only shown the server's markup
+  "gatsby-browser.js": `export const onInitialClientRender = () => {
+  window.__initialClientRender = true
+}
+`,
   "src/pages/index.tsx": "export default function Index() { return <h1>index</h1> }\n",
   "src/pages/render.tsx": `export default function Render() {
   throw new Error("thrown while rendering")
@@ -246,6 +251,9 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       const page = await browser.newPage()
       await page.goto(url("/query/"))
       await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
+      // and started: Vite's client drops an update of a module that has not run yet, and the page
+      // would keep the one it loaded before the change
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
       // (Vite's client closes the overlay when it updates the module, or loads the page again)
       for (const mark of ["1", "2", "3"]) {
         fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch", mark))
