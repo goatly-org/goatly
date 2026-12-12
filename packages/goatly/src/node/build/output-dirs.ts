@@ -237,10 +237,10 @@ const AHEAD_CHUNK = 8
  * thread pool, as createDirectoryMaker does it (and a directory it can't create is left to the
  * renderer: it creates missing directories when a write fails). Then the next directories wait
  * until those are made: the maker tries the disk again with synchronous mkdirs now and then, and
- * one that waits for the parent directory's lock behind the pool's own mkdirs is slow – the main
- * thread, which loses its CPU to the workers on a machine with few cores (and then finds mkdirs
- * slow), kept making them through the pool (2 CPUs: a fifth of a site's directories, against a
- * tenth when the slices were 2 ms long).
+ * one that waits for the parent directory's lock behind the pool's own mkdirs is slow. The main
+ * thread loses its CPU to the workers on a machine with few cores, and then finds mkdirs slow: on 2
+ * CPUs, a fifth to a quarter of a site's pages had their directories made through the pool while
+ * the tries didn't wait, and 6–8% since.
  */
 export function createDirectoriesAhead<T>(
   root: string,

@@ -43,10 +43,23 @@ to keep that cheap:
   a few parents (`posts/`, `page-data/posts/`): on ext4 a mkdir took 17–19 µs of CPU from one
   thread and 31–35 µs from three at the same time, and slow ones made the workers hand theirs to
   the thread pool. A worker still creates the directories of a page the main thread didn't get to
-  (see `createDirectoriesAhead`). Cold builds of the API site with 100,000 posts on a 4-vCPU VM's
-  ext4 disk, 10 rounds that each built both in turn (medians): the step took 17.2 s instead of
-  18.6 s, the workers were busy 28.1 s instead of 34.1 s (23.1 s of it on a CPU instead of 27.3 s),
-  and the build took 25.6 s instead of 26.7 s – less in each of the 10 rounds.
+  (see `createDirectoriesAhead`). When the main thread's mkdirs go through the thread pool, it
+  waits for them before it makes more: its synchronous tries of the disk waited for the lock
+  behind them, found the disk slow, and kept it on the pool. Cold builds of the API site on a
+  4-vCPU VM's ext4 disk, without and with it in turn in each round (medians; the build's time also
+  as the median difference of a round):
+
+  |                                       | rounds | build                             | page step     | workers busy (on a CPU)       | the build's CPU          |
+  | ------------------------------------- | ------ | --------------------------------- | ------------- | ----------------------------- | ------------------------ |
+  | 100,000 posts                         | 10     | 25.5 → 24.4 s (−1.2 s), less in 9 | 17.2 → 15.9 s | 30.9 → 25.9 s (26.7 → 22.0 s) | 65.6 → 64.4 s, less in 6 |
+  | the same on 2 CPUs (2 workers)        | 10     | 37.6 → 35.2 s (−0.8 s), less in 6 | 28.1 → 26.0 s | 36.5 → 29.7 s (26.4 → 21.6 s) | 65.2 → 61.5 s, less in 6 |
+  | 20,000 posts of 33 KB (large profile) | 6      | 21.1 → 20.8 s (−0.3 s), less in 6 | 12.6 → 12.3 s | 20.2 → 18.8 s (17.8 → 16.7 s) | 53.5 → 52.6 s, less in 5 |
+
+  The workers' CPU time was less in 10, 9 and 6 of the rounds; most of what they saved went to the
+  main thread instead, and the peak memory (PSS) didn't change significantly. On 2 CPUs the
+  difference in the build's time is within the rounds' noise. Before the main thread waited for
+  the pool, builds on 2 CPUs took 0.8 s longer than without it (less in 1 of 6 rounds).
+
 - **Files that exist are overwritten in place**: written from the start, and truncated only when
   the new content is shorter. Truncating a file to zero frees its blocks and the write allocates
   new ones, and on ext4 (`auto_da_alloc`) closing such a file starts its writeback at once.
