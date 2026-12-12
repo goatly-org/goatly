@@ -277,10 +277,9 @@ React, which a site has anyway):
   site's `package.json` removes them, but not the moderate ones, which come from
   gatsby-core-utils (its file-type) and so reach all three plugins.
 - `@goatly/image` depends on magic-string (and its one dependency) and, as an optional dependency
-  for the platform, sharp's prebuilt libvips (19 MB): the same libvips as sharp 0.35.6, without
+  for the platform, sharp's prebuilt libvips (17–20 MB): the same libvips as sharp 0.35.6, without
   sharp, Gatsby's utility packages or an install script. Its own package holds the prebuilt addons
-  of all six platforms, about 5 MB (measured with the Linux x64 addon alone, before its first
-  release: 20 MB in all).
+  of all eight platforms, 0.6–0.7 MB each and about 5 MB together.
 
 ## Performance
 
