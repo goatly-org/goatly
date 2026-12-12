@@ -224,7 +224,7 @@ async function smoke(name) {
     fail(`resizing ${photo} to a 64 px WebP gave ${JSON.stringify({ ...out, data: undefined })}`)
   }
   console.log(
-    `${name}: ${runsOn}, loads libvips ${info.vips} from ${bundled} (writes ${info.formats.join(", ")}), resizes`,
+    `${name} (${Math.round(fs.statSync(file).size / 1024)} KiB): ${runsOn}, loads libvips ${info.vips} from ${bundled} (writes ${info.formats.join(", ")}), resizes`,
   )
 }
 
