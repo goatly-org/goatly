@@ -1,7 +1,6 @@
 {
   "name": "@goatly/source-filesystem",
   "version": "0.0.0",
-  "private": true,
   "description": "gatsby-source-filesystem for goatly: the same File and Directory nodes and helpers, without chokidar 3, xstate, fs-extra, got or gatsby-core-utils",
   "keywords": [
     "gatsby-plugin",
@@ -78,6 +77,9 @@
     },
     "./gatsby-node": "./gatsby-node.js",
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",

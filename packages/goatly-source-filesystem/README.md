@@ -51,8 +51,6 @@ export const onCreateNode = async ({ node, actions, createNodeId, getCache }) =>
 }
 ```
 
-It is not published to npm yet.
-
 - [Installation](#installation)
 - [Plugin options](#plugin-options)
 - [Exports](#exports)
@@ -62,19 +60,28 @@ It is not published to npm yet.
 
 ## Installation
 
-Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4.
-
-In this repository's workspace:
+Requirements: goatly, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4. Add it next to
+goatly, instead of gatsby-source-filesystem:
 
 ```json
-{ "dependencies": { "@goatly/source-filesystem": "workspace:*" } }
+{
+  "dependencies": {
+    "gatsby": "npm:goatly@^0.3.3",
+    "@goatly/source-filesystem": "^0.3.3"
+  }
+}
 ```
 
 Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports from
-`gatsby-source-filesystem` use it:
+`gatsby-source-filesystem` keep working unchanged:
 
 ```json
-{ "dependencies": { "gatsby-source-filesystem": "workspace:@goatly/source-filesystem@*" } }
+{
+  "dependencies": {
+    "gatsby": "npm:goatly@^0.3.3",
+    "gatsby-source-filesystem": "npm:@goatly/source-filesystem@^0.3.3"
+  }
+}
 ```
 
 While it is in your plugins, other plugins that require `gatsby-source-filesystem` or

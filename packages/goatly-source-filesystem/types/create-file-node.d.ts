@@ -1,4 +1,4 @@
-import type { FileSystemNode } from "./index"
+import type { FileSystemNode } from "./index.js"
 
 /**
  * The File (or Directory) node of a path. Without `fastHash` its digest is the MD5 of the file,
