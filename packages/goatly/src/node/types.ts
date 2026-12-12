@@ -40,8 +40,8 @@ export interface FlattenedPlugin {
   name: string
   /**
    * the name of its package, as the site installs and imports it: not `name` for a package that
-   * replaces a Gatsby plugin (`goatly.replaces`, see plugins/resolve-plugin.ts). Not set for
-   * goatly's internal plugins.
+   * runs as a Gatsby plugin (`goatly.runsAs`, see plugins/resolve-plugin.ts). Not set for goatly's
+   * internal plugins.
    */
   packageName?: string
   version: string

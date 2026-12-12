@@ -69,7 +69,7 @@ for (const r of RUNTIMES)
       // MD5 of the content, and with fastHash modification time and inode
       expect(hello.internal.contentDigest).toMatch(/^[0-9a-f]{32}$/)
       expect(logo.internal.contentDigest).toMatch(/^\d+(\.\d+)?\d+$/)
-      // the nodes of gatsby-source-filesystem, which the package replaces (its package.json), with
+      // the nodes of gatsby-source-filesystem, which the package runs as (its package.json), with
       // the same ids; also those of the package installed as gatsby-source-filesystem (fixtures/site)
       for (const file of index().allFile.nodes) {
         expect(file.internal.owner).toBe("gatsby-source-filesystem")
@@ -139,6 +139,11 @@ for (const r of RUNTIMES)
     it("shares the File type with gatsby-source-filesystem's own helpers", async () => {
       // (createFileNodeFromBuffer creates its node as gatsby-source-filesystem's, see gatsby-node.mjs)
       await build({ ORIGINAL_SOURCE_FILESYSTEM: originalDir! })
+      // plugins that require gatsby-source-filesystem get this package's modules (goatly.replaces)
+      expect(JSON.parse(fs.readFileSync(path.join(site, "required.json"), "utf8"))).toEqual({
+        ".": true,
+        "./create-file-node": true,
+      })
       const fromBuffer = index().allFile.nodes.find((f: any) => f.name === "from-buffer")
       expect(fromBuffer).toMatchObject({ sourceInstanceName: "__PROGRAMMATIC__", extension: "txt" })
       expect(fromBuffer.internal.owner).toBe("gatsby-source-filesystem")

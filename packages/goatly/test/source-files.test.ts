@@ -87,12 +87,12 @@ describe("nodeModulesPluginDirs", () => {
     }
   })
 
-  it("names a package that replaces a Gatsby plugin after itself, as the site imports it", () => {
+  it("names a package that runs as a Gatsby plugin after itself, as the site imports it", () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-plugin-dirs-")))
     try {
       const dir = path.join(tmp, "node_modules/@goatly/source-x")
       fs.mkdirSync(dir, { recursive: true })
-      // (the plugin runs as "gatsby-source-x", the name in goatly.replaces)
+      // (the plugin runs as "gatsby-source-x", the name in goatly.runsAs)
       freshState([
         { name: "gatsby-source-x", packageName: "@goatly/source-x", resolve: slash(dir) },
       ])

@@ -6,7 +6,7 @@ import { slash } from "../utils/paths"
 
 export interface ResolvedPluginInfo {
   resolve: string
-  /** the plugin's name: its package's, or the Gatsby plugin's that the package replaces */
+  /** the plugin's name: its package's, or the Gatsby plugin's that the package runs as */
   name: string
   /** the package's own name (its package.json's, else the name it was found by) */
   packageName: string
@@ -73,16 +73,17 @@ export function resolvePlugin(pluginName: string, rootDir: string): ResolvedPlug
 }
 
 /**
- * The Gatsby plugin that a package replaces: `"goatly": { "replaces": "gatsby-source-filesystem" }`
- * in its package.json, like @goatly/source-filesystem. The package is that plugin for the site,
- * under its name: its nodes have the same owner and ids, its node types are the Gatsby plugin's
- * (other plugins create them with its name, e.g. File nodes through createRemoteFileNode), and its
- * cache is the one that the Gatsby plugin's helpers use. load-plugins.ts stops a site that lists
- * both (`checkReplacements`).
+ * The Gatsby plugin that a package runs as: `"goatly": { "runsAs": "gatsby-source-filesystem" }` in
+ * its package.json, like @goatly/source-filesystem. The package is that plugin for the site, under
+ * its name: its nodes have the same owner and ids, its node types are the Gatsby plugin's (other
+ * plugins create them with its name, e.g. File nodes through createRemoteFileNode), and its cache
+ * is the one that the Gatsby plugin's helpers use. load-plugins.ts stops a site that lists both
+ * (`checkRunsAs`). Which modules other plugins get when they require the Gatsby plugin is
+ * `goatly.replaces` (`packageReplacements` in load-plugins.ts).
  */
-export function replacedPlugin(packageJson: Record<string, any>): string | undefined {
-  const replaces = packageJson.goatly?.replaces
-  return typeof replaces === "string" && replaces ? replaces : undefined
+export function runsAs(packageJson: Record<string, any>): string | undefined {
+  const name = packageJson.goatly?.runsAs
+  return typeof name === "string" && name ? name : undefined
 }
 
 function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
@@ -90,7 +91,7 @@ function fromDir(dir: string, fallbackName: string): ResolvedPluginInfo {
   const pkgFile = path.join(dir, "package.json")
   if (fs.existsSync(pkgFile)) packageJson = readJson(pkgFile)
   const packageName = packageJson.name ?? fallbackName
-  const name = replacedPlugin(packageJson) ?? packageName
+  const name = runsAs(packageJson) ?? packageName
   return {
     resolve: slash(dir),
     name,

@@ -9,7 +9,7 @@ import { BROWSER_APIS, NODE_APIS, SSR_APIS } from "./api-list"
 import Joi from "joi"
 import {
   createPluginId,
-  replacedPlugin,
+  runsAs,
   resolvePlugin,
   resolvePluginModulePath,
   type ResolvedPluginInfo,
@@ -271,11 +271,11 @@ function checkShadowing(refs: ResolvedPluginRef[], rootDir: string) {
 }
 
 /**
- * A package that replaces a Gatsby plugin runs under the Gatsby plugin's name (`replacedPlugin`):
- * listed together, the two would share their node ids, node types and cache, and overwrite each
- * other's nodes. The build stops instead, with what to remove.
+ * A package can run under a Gatsby plugin's name (`runsAs`): listed together, the two would share
+ * their node ids, node types and cache, and overwrite each other's nodes. The build stops instead,
+ * with what to remove.
  */
-function checkReplacements(refs: ResolvedPluginRef[]) {
+function checkRunsAs(refs: ResolvedPluginRef[]) {
   /** plugin name → its packages (by package name: two copies of one package are one plugin) */
   const byName = new Map<string, Map<string, ResolvedPluginInfo>>()
   for (const { info } of refs) {
@@ -285,16 +285,16 @@ function checkReplacements(refs: ResolvedPluginRef[]) {
   }
   for (const [name, packages] of byName) {
     if (packages.size < 2) continue
-    const replacements = [...packages.keys()].filter(
-      (pkg) => replacedPlugin(packages.get(pkg)!.packageJson) === name,
+    const standIns = [...packages.keys()].filter(
+      (pkg) => runsAs(packages.get(pkg)!.packageJson) === name,
     )
-    if (!replacements.length) continue
-    const quoted = replacements.map((pkg) => `"${pkg}"`).join(" and ")
-    const runAs = `they would run as "${name}", with the same node ids, node types and cache, and overwrite each other's nodes`
+    if (!standIns.length) continue
+    const quoted = standIns.map((pkg) => `"${pkg}"`).join(" and ")
+    const shared = `they would have the same node ids, node types and cache, and overwrite each other's nodes`
     reporter.panic(
-      packages.size > replacements.length
-        ? `${quoted} ${replacements.length > 1 ? "each replace" : "replaces"} "${name}", which is in your plugins too: ${runAs}. Remove "${name}" from your plugins (in gatsby-config, or in the theme that adds it).`
-        : `${quoted} each replace "${name}": in your plugins together, ${runAs}. Keep one of them.`,
+      packages.size > standIns.length
+        ? `${quoted} ${standIns.length > 1 ? "each run" : "runs"} as "${name}", which is in your plugins too: ${shared}. Remove "${name}" from your plugins (in gatsby-config, or in the theme that adds it).`
+        : `${quoted} each run as "${name}": in your plugins together, ${shared}. Keep one of them.`,
     )
   }
 }
@@ -593,7 +593,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
   checkShadowing(refs, rootDir)
-  checkReplacements(refs)
+  checkRunsAs(refs)
   // (before any plugin's gatsby-node is loaded: it may require a replaced package)
   const replacements = packageReplacements(refs.map((ref) => ref.info.resolve))
   setPackageReplacements(replacements)

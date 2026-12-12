@@ -8,7 +8,7 @@ gatsby-source-filesystem.
 
 Sites keep their code and their queries: the nodes have the same ids, fields and values, so
 transformer plugins such as gatsby-transformer-remark and gatsby-transformer-sharp work with them as
-before. goatly registers the plugin under gatsby-source-filesystem's name (`"goatly": { "replaces":
+before. goatly registers the plugin under gatsby-source-filesystem's name (`"goatly": { "runsAs":
 "gatsby-source-filesystem" }` in its `package.json`), which makes the nodes' ids and
 `internal.owner` gatsby-source-filesystem's. File nodes that other plugins create with
 gatsby-source-filesystem's own helpers, such as `createRemoteFileNode` in source plugins, are
@@ -77,8 +77,13 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 { "dependencies": { "gatsby-source-filesystem": "workspace:@goatly/source-filesystem@*" } }
 ```
 
-Plugins that depend on gatsby-source-filesystem themselves keep their own copy (for its
-`createRemoteFileNode`, say); a plugin that gets the site's (a peer dependency) gets this package.
+While it is in your plugins, other plugins that require `gatsby-source-filesystem` or
+`gatsby-source-filesystem/create-file-node` in Node get this package's modules, also when they have
+their own copy of gatsby-source-filesystem, as gatsby-source-contentful (`createRemoteFileNode`) and
+gatsby-plugin-image (`createFileNode`) do: `goatly.replaces` in its `package.json`, see goatly's
+README. Another module of gatsby-source-filesystem fails with an error that names it. On Bun only
+`require` is redirected, so a plugin that imports gatsby-source-filesystem in an ES module loads
+its own copy, whose File nodes share the `File` type with this package's as above.
 
 List it in your plugins instead of gatsby-source-filesystem, not next to it: goatly stops a build
 whose plugins (a theme's included) list both, as both would run under one name.

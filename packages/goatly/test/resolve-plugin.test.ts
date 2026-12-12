@@ -15,14 +15,14 @@ function writePackage(dir: string, manifest: object, site = root) {
 }
 
 writePackage("node_modules/gatsby-plugin-a", { name: "gatsby-plugin-a", version: "1.2.3" })
-// a replacement of a Gatsby plugin, installed under its own name and under the Gatsby plugin's
-const replacement = {
+// a stand-in for a Gatsby plugin, installed under its own name and under the Gatsby plugin's
+const standIn = {
   name: "@goatly/source-x",
   version: "0.1.0",
-  goatly: { replaces: "gatsby-source-x" },
+  goatly: { runsAs: "gatsby-source-x" },
 }
-writePackage("node_modules/@goatly/source-x", replacement)
-writePackage("node_modules/gatsby-source-x", replacement)
+writePackage("node_modules/@goatly/source-x", standIn)
+writePackage("node_modules/gatsby-source-x", standIn)
 writePackage("plugins/local-plugin", {})
 
 describe("resolvePlugin", () => {
@@ -40,7 +40,7 @@ describe("resolvePlugin", () => {
     })
   })
 
-  it("names a replacement of a Gatsby plugin after the Gatsby plugin, and keeps its own name", () => {
+  it("names a package after the Gatsby plugin it runs as, and keeps its package name", () => {
     for (const request of ["@goatly/source-x", "gatsby-source-x"]) {
       expect(resolvePlugin(request, root)).toMatchObject({
         name: "gatsby-source-x",
@@ -49,6 +49,18 @@ describe("resolvePlugin", () => {
         id: createPluginId("gatsby-source-x"),
       })
     }
+  })
+
+  it("keeps the name of a package that only replaces modules of other packages", () => {
+    // (goatly.replaces, as @goatly/image: requires of gatsby-plugin-x load its modules instead)
+    writePackage("node_modules/@goatly/x", {
+      name: "@goatly/x",
+      goatly: { replaces: { "gatsby-plugin-x": {} } },
+    })
+    expect(resolvePlugin("@goatly/x", root)).toMatchObject({
+      name: "@goatly/x",
+      packageName: "@goatly/x",
+    })
   })
 })
 
@@ -74,7 +86,7 @@ describe("loadPlugins", () => {
       .map((p) => p.name)
       .filter((n) => n !== "page-creator" && n !== "default-site-plugin")
 
-  it("runs a replacement as often as it is listed, under either of its names", async () => {
+  it("runs a stand-in as often as it is listed, under either of its names", async () => {
     expect(
       await names(root, [
         "@goatly/source-x",
@@ -91,16 +103,16 @@ describe("loadPlugins", () => {
     ])
   })
 
-  it("stops a site that lists a Gatsby plugin and its replacement", async () => {
+  it("stops a site that lists a Gatsby plugin and a stand-in for it", async () => {
     const site = fs.mkdtempSync(path.join(root, "site-"))
     writePackage("node_modules/gatsby-source-x", { name: "gatsby-source-x" }, site)
-    writePackage("node_modules/@goatly/source-x", replacement, site)
-    writePackage("node_modules/@other/source-x", { ...replacement, name: "@other/source-x" }, site)
+    writePackage("node_modules/@goatly/source-x", standIn, site)
+    writePackage("node_modules/@other/source-x", { ...standIn, name: "@other/source-x" }, site)
     await expect(load(site, ["gatsby-source-x", "@goatly/source-x"])).rejects.toThrow(
-      `"@goatly/source-x" replaces "gatsby-source-x", which is in your plugins too: they would run as "gatsby-source-x", with the same node ids, node types and cache, and overwrite each other's nodes. Remove "gatsby-source-x" from your plugins (in gatsby-config, or in the theme that adds it).`,
+      `"@goatly/source-x" runs as "gatsby-source-x", which is in your plugins too: they would have the same node ids, node types and cache, and overwrite each other's nodes. Remove "gatsby-source-x" from your plugins (in gatsby-config, or in the theme that adds it).`,
     )
     await expect(load(site, ["@goatly/source-x", "@other/source-x"])).rejects.toThrow(
-      `"@goatly/source-x" and "@other/source-x" each replace "gatsby-source-x": in your plugins together, they would run as "gatsby-source-x"`,
+      `"@goatly/source-x" and "@other/source-x" each run as "gatsby-source-x": in your plugins together, they would have the same node ids, node types and cache, and overwrite each other's nodes. Keep one of them.`,
     )
     // (each of them alone)
     for (const plugin of ["gatsby-source-x", "@goatly/source-x", "@other/source-x"])
