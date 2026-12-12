@@ -590,6 +590,8 @@ pub struct Metadata {
   pub pages: u32,
   /// when asked for (see `dominant_color`)
   pub dominant_color: Option<[u8; 3]>,
+  /// when asked for (see `is_opaque`)
+  pub opaque: Option<bool>,
 }
 
 /// The format of an image from the loader libvips picked ("jpegload_buffer" → "jpeg")
@@ -615,7 +617,12 @@ fn loader_format(image: &VipsImage) -> String {
 /// Header fields only (libvips reads the pixels when an operation needs them), and the dominant
 /// colour when asked for. Width and height are those of the upright image: swapped for EXIF
 /// orientations 5–8.
-pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult<Metadata> {
+pub fn metadata(
+  path: &str,
+  fail_on: &str,
+  with_dominant_color: bool,
+  with_opaque: bool,
+) -> VResult<Metadata> {
   let loaded = load(path, fail_on)?;
   let image = &loaded.image;
   let orientation = image.get_orientation().clamp(1, 8) as u32;
@@ -631,6 +638,7 @@ pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult
   let xres = image.get_xres();
   let format = loader_format(image);
   let has_alpha = image.image_hasalpha();
+  let opaque = if with_opaque { Some(!has_alpha || is_opaque(image)?) } else { None };
   Ok(Metadata {
     width,
     height,
@@ -649,7 +657,21 @@ pub fn metadata(path: &str, fail_on: &str, with_dominant_color: bool) -> VResult
     } else {
       None
     },
+    opaque,
   })
+}
+
+/// sharp's `stats().isOpaque` of an image with an alpha channel: every pixel's alpha is the
+/// largest value of the image's interpretation (decodes the image)
+fn is_opaque(image: &VipsImage) -> VResult<bool> {
+  let alpha = ops::extract_band(image, image.get_bands() - 1).ctx("extract_band")?;
+  let min = ops::min(&alpha).ctx("min")?;
+  let max_alpha = match image.get_interpretation() {
+    Ok(Interpretation::Rgb16 | Interpretation::Grey16) => 65535.0,
+    Ok(Interpretation::Scrgb) => 1.0,
+    _ => 255.0,
+  };
+  Ok(min >= max_alpha)
 }
 
 /// sharp's `stats().dominant` of the image made to fit 200 × 200 (gatsby-plugin-sharp's way): the

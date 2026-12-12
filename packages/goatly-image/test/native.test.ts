@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import zlib from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { binaryName, hasNative, loadNative, PREBUILT, type NativeBinding } from "../src/node/native"
 import { prebuilt } from "../scripts/platform.mjs"
@@ -15,6 +16,38 @@ const icon = path.resolve(
 )
 const dawn = path.join(photos, "dawn.jpg")
 const options = { failOn: "warning", stripMetadata: true, mozjpeg: false } as const
+
+/** a PNG of RGBA pixels (8 bits per channel), `pixel(x, y)` giving each */
+function rgbaPng(width: number, height: number, pixel: (x: number, y: number) => number[]): Buffer {
+  const raw = Buffer.alloc(height * (1 + width * 4))
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) raw.set(pixel(x, y), y * (1 + width * 4) + 1 + x * 4)
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data])
+    let crc = 0xffffffff
+    for (const b of body) crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8)
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, body.length + 4)
+    return out
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 6, 0, 0, 0], 8) // 8 bits, RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", zlib.deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ])
+}
 
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
 
@@ -130,6 +163,30 @@ describe.skipIf(!hasNative())("native addon (libvips)", () => {
       width: 1600,
       dominantColor: "#e88858",
     })
+  })
+
+  it("tells whether every pixel is opaque (sharp's stats().isOpaque)", async () => {
+    const opaque = path.join(dir, "opaque-rgba.png")
+    fs.writeFileSync(
+      opaque,
+      rgbaPng(16, 16, () => [200, 100, 50, 255]),
+    )
+    const onePixel = path.join(dir, "one-transparent-pixel.png")
+    fs.writeFileSync(
+      onePixel,
+      rgbaPng(16, 16, (x, y) => [200, 100, 50, x === 15 && y === 15 ? 254 : 255]),
+    )
+    const opaqueOf = async (file: string) =>
+      (await native.metadata(file, { ...options, opaque: true })).opaque
+    expect(await opaqueOf(dawn)).toBe(true)
+    expect(await opaqueOf(opaque)).toBe(true)
+    expect(await opaqueOf(onePixel)).toBe(false)
+    expect(await opaqueOf(icon)).toBe(false)
+    expect((await native.metadata(opaque, options)).opaque).toBeUndefined()
+    // with the dominant color too (both decode the image)
+    expect(
+      await native.metadata(onePixel, { ...options, opaque: true, dominantColor: true }),
+    ).toMatchObject({ hasAlpha: true, opaque: false, dominantColor: "#c86838" })
   })
 
   it("applies the EXIF orientation (upright sizes and output)", async () => {

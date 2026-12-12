@@ -9,7 +9,9 @@ Sites keep their code. The GraphQL API is gatsby-transformer-sharp's: `childImag
 `gatsbyImageData`, `fixed`, `fluid`, `resize` and `original`, with the same arguments, enums and
 results. The components and helpers are gatsby-plugin-image's: `GatsbyImage`, `StaticImage`,
 `getImage`, `getSrc`, `getSrcSet`, `getImageData`, `withArtDirection`, `generateImageData`,
-`getLowResolutionImageURL`, `Placeholder` and `MainImage`.
+`getLowResolutionImageURL`, `Placeholder` and `MainImage`. Plugins that call gatsby-plugin-sharp
+or gatsby-plugin-image themselves (gatsby-remark-images, gatsby-source-contentful) work unchanged:
+goatly loads this package's modules for their `require` ([Usage](#usage)).
 
 It installs 4 packages (about 24 MB) with no known vulnerabilities, where Gatsby's three plugins install
 205 packages (about 82 MB) and sharp 0.32, with 9 vulnerabilities reported by `npm audit`
@@ -48,8 +50,8 @@ export const query = graphql(`
 `)
 ```
 
-It is experimental. On Linux (glibc and musl, x64 and arm64), macOS (Apple silicon and Intel) and
-Windows (x64 and arm64) it installs ready to use:
+On Linux (glibc and musl, x64 and arm64), macOS (Apple silicon and Intel) and Windows (x64 and
+arm64) it installs ready to use:
 the addon is prebuilt, with libvips from sharp's own prebuilt packages (see
 [Installation](#installation)).
 [`examples/gallery-libvips`](../../examples/gallery-libvips) is a site that uses it.
@@ -160,8 +162,8 @@ It needs Visual Studio's C++ build tools, as Rust's MSVC toolchain does.
 ## Usage
 
 **Imports of `gatsby-plugin-image`** (in the site, a theme or another plugin) resolve to this
-package in the site's bundles, so code written for Gatsby works unchanged. For TypeScript, map the
-name in tsconfig.json:
+package, so code written for Gatsby works unchanged: in the site's bundles, and in Node for the
+plugins that require it there. For TypeScript, map the name in tsconfig.json:
 
 ```json
 {
@@ -172,22 +174,30 @@ name in tsconfig.json:
 ```
 
 The real gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp must not be in
-gatsby-config with it (the build stops if they are: both would define `ImageSharp`).
+gatsby-config with it (the build stops if they are: both would define `ImageSharp`). For plugins
+that check that they are configured (gatsby-source-contentful looks for gatsby-plugin-image), goatly
+lists them as plugins without APIs next to this one.
 
 **`graphql()` types**: goatly types the `GatsbyImageData` scalar with this package's
 `IGatsbyImageData` when gatsby-plugin-image isn't installed.
 
-**Plugins that call gatsby-plugin-sharp** (e.g. `gatsby-remark-images` with `fluid`):
-`@goatly/image/sharp` has the same functions (`fluid`, `fixed`, `resize`/`queueImageResizing`,
-`base64`, `generateImageData`, `getImageSizeAsync`, `getDominantColor`, `traceSVG`,
-`getPluginOptions`, `setPluginOptions`), with the options of `@goatly/image` in gatsby-config.
-Such plugins run in Node, where the bundles' alias doesn't apply: make their
-`require("gatsby-plugin-sharp")` load it, e.g. with a local package of that name that re-exports
-`@goatly/image/sharp`.
+**Plugins that call gatsby-plugin-sharp or gatsby-plugin-image in Node** work unchanged: while
+`@goatly/image` is in gatsby-config, goatly loads this package's modules for their `require`
+(its package.json's `goatly.replaces`, see goatly's README), also when the real packages are
+installed (e.g. as gatsby-remark-images' peer dependency):
 
-**Source plugins with their own images** (image CDNs) keep using
-`gatsby-plugin-image/graphql-utils`: `@goatly/image/graphql-utils` has `getGatsbyImageResolver`,
-`getGatsbyImageFieldConfig` and the enum types.
+| They require                         | They get                                                                                                                                                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gatsby-plugin-sharp`                | `@goatly/image/sharp`: `fluid`, `fixed`, `resize`/`queueImageResizing`, `base64`, `stats`, `generateImageData`, `getImageSizeAsync`, `getDominantColor`, `traceSVG`, `getPluginOptions`, `setPluginOptions` |
+| `gatsby-plugin-sharp/plugin-options` | `@goatly/image/sharp/plugin-options`: `getPluginOptions`, `doMergeDefaults`, `mergeDefaults`, `healOptions`, `createTransformObject`, `removeDefaultValues`, …                                              |
+| `gatsby-plugin-image`                | this package (`generateImageData`, `getImageData`, the components…)                                                                                                                                         |
+| `gatsby-plugin-image/graphql-utils`  | `@goatly/image/graphql-utils`: `getGatsbyImageResolver`, `getGatsbyImageFieldConfig` and the enum types (for image CDNs)                                                                                    |
+
+The plugin options are those of `@goatly/image` in gatsby-config. Another module of these packages
+(or gatsby-transformer-sharp) fails with an error that names it and the plugin that required it,
+rather than loading the real package next to this one. Tested with gatsby-remark-images and
+gatsby-source-contentful (`test/replaces.e2e.test.ts`). On Bun, `import` of them in Node isn't
+redirected, only `require` (which these plugins use).
 
 **StaticImage** props must be known at build time, as in Gatsby: literals, template literals,
 arrays and objects, arithmetic, and `const` variables of the module or the enclosing blocks.

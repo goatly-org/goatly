@@ -122,6 +122,8 @@ pub struct JsMetadata {
   pub pages: u32,
   /// #rrggbb, when asked for
   pub dominant_color: Option<String>,
+  /// whether every pixel is opaque (no alpha channel, or all of it at its maximum), when asked for
+  pub opaque: Option<bool>,
 }
 
 #[napi(object)]
@@ -129,6 +131,8 @@ pub struct JsMetadataOptions {
   pub fail_on: Option<String>,
   /// also the dominant colour (like sharp's `stats().dominant`): decodes the image
   pub dominant_color: Option<bool>,
+  /// also whether every pixel is opaque (like sharp's `stats().isOpaque`): decodes the image
+  pub opaque: Option<bool>,
 }
 
 fn parse_fail_on(value: Option<String>) -> String {
@@ -256,8 +260,9 @@ pub fn metadata(
 ) -> Result<Object<'_>> {
   let fail_on = parse_fail_on(options.as_ref().and_then(|o| o.fail_on.clone()));
   let with_dominant_color = options.as_ref().and_then(|o| o.dominant_color).unwrap_or(false);
+  let with_opaque = options.as_ref().and_then(|o| o.opaque).unwrap_or(false);
   spawn(env, move || {
-    let m = pipeline::metadata(&input, &fail_on, with_dominant_color)?;
+    let m = pipeline::metadata(&input, &fail_on, with_dominant_color, with_opaque)?;
     Ok(JsMetadata {
       width: m.width,
       height: m.height,
@@ -267,6 +272,7 @@ pub fn metadata(
       density: m.density,
       pages: m.pages,
       dominant_color: m.dominant_color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
+      opaque: m.opaque,
     })
   })
 }

@@ -47,6 +47,10 @@
       "types": "./types/sharp.d.ts",
       "default": "./dist/node/sharp.js"
     },
+    "./sharp/plugin-options": {
+      "types": "./types/sharp-plugin-options.d.ts",
+      "default": "./dist/node/sharp-plugin-options.js"
+    },
     "./gatsby-node": "./gatsby-node.js",
     "./gatsby-ssr": "./gatsby-ssr.js",
     "./gatsby-worker": "./gatsby-worker.js",
@@ -93,5 +97,18 @@
   },
   "engines": {
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  },
+  "goatly": {
+    "replaces": {
+      "gatsby-plugin-image": {
+        ".": ".",
+        "./graphql-utils": "./graphql-utils"
+      },
+      "gatsby-plugin-sharp": {
+        ".": "./sharp",
+        "./plugin-options": "./sharp/plugin-options"
+      },
+      "gatsby-transformer-sharp": {}
+    }
   }
 }

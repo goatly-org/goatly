@@ -58,6 +58,8 @@ export interface NativeMetadata {
   pages: number
   /** #rrggbb, with the `dominantColor` option */
   dominantColor?: string
+  /** with the `opaque` option: no alpha channel, or all of it at its maximum */
+  opaque?: boolean
 }
 
 export interface NativeBinding {
@@ -71,6 +73,8 @@ export interface NativeBinding {
     options?: Pick<NativeOptions, "failOn"> & {
       /** also the dominant colour (like sharp's `stats().dominant`): decodes the image */
       dominantColor?: boolean
+      /** also whether every pixel is opaque (like sharp's `stats().isOpaque`): decodes the image */
+      opaque?: boolean
     },
   ): Promise<NativeMetadata>
   info(): {
