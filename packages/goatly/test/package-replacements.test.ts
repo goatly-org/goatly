@@ -2,9 +2,17 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { afterEach, describe, expect, it } from "vitest"
-import { mapReplacedSpecifier, setPackageReplacements } from "../src/node/compat/module-hooks"
+import { createRequire } from "node:module"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  checkReplacedPackagesLoaded,
+  mapReplacedSpecifier,
+  noteReplacedPackageUse,
+  registerGatsbyModuleHooks,
+  setPackageReplacements,
+} from "../src/node/compat/module-hooks"
 import { loadPlugins, packageReplacements } from "../src/node/plugins/load-plugins"
+import { reporter } from "../src/node/reporter"
 
 /**
  * A plugin that replaces other packages (its package.json's `goatly.replaces`, as @goatly/image
@@ -40,7 +48,10 @@ function site() {
   return { dir, replacer: path.join(dir, "plugins/replacer") }
 }
 
-afterEach(() => setPackageReplacements(new Map()))
+afterEach(() => {
+  setPackageReplacements(new Map())
+  vi.restoreAllMocks()
+})
 
 describe("packageReplacements", () => {
   it("resolves the replacing modules of the plugins that declare them", () => {
@@ -112,6 +123,79 @@ describe("mapReplacedSpecifier", () => {
     setUp()
     setPackageReplacements(new Map())
     expect(mapReplacedSpecifier("gatsby-plugin-sharp", "/x/index.js")).toBeUndefined()
+  })
+})
+
+describe("require.resolve", () => {
+  it("resolves the replaced packages as require does", () => {
+    const { dir, replacer } = site()
+    registerGatsbyModuleHooks()
+    setPackageReplacements(packageReplacements([replacer]))
+    const { resolve } = createRequire(path.join(dir, "node_modules/gatsby-remark-images/index.js"))
+    // (names, not dependencies of the tests)
+    const [sharp, transformer] = ["gatsby-plugin-sharp", "gatsby-transformer-sharp"]
+    expect(resolve(sharp)).toBe(path.join(replacer, "sharp.js"))
+    expect(() => resolve(transformer)).toThrow(/no equivalent/)
+  })
+})
+
+describe("the replaced packages' own code", () => {
+  /** a site with gatsby-plugin-sharp installed, and the warnings */
+  const setUp = () => {
+    const s = site()
+    const sharp = path.join(s.dir, "node_modules/gatsby-plugin-sharp")
+    fs.mkdirSync(sharp, { recursive: true })
+    fs.writeFileSync(path.join(sharp, "package.json"), `{"name":"gatsby-plugin-sharp"}`)
+    fs.writeFileSync(path.join(sharp, "index.js"), `exports.own = require("./other")`)
+    fs.writeFileSync(path.join(sharp, "other.js"), `exports.other = true`)
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    return { ...s, sharp, warn, plugin: path.join(s.dir, "plugins/other/index.js") }
+  }
+
+  it("is reported once per installed copy, when a module outside it uses it", () => {
+    const { dir, replacer, sharp, warn, plugin } = setUp()
+    setPackageReplacements(packageReplacements([replacer]))
+    // (not: its own modules, its package.json, the replacing plugin)
+    noteReplacedPackageUse(path.join(sharp, "other.js"), path.join(sharp, "index.js"))
+    noteReplacedPackageUse(path.join(sharp, "package.json"), plugin)
+    noteReplacedPackageUse(path.join(replacer, "sharp.js"), plugin)
+    expect(warn).not.toHaveBeenCalled()
+    noteReplacedPackageUse(pathToFileURL(path.join(sharp, "index.js")).href, plugin)
+    noteReplacedPackageUse(path.join(sharp, "other.js"), plugin)
+    expect(warn.mock.calls).toEqual([
+      [
+        `replacer replaces gatsby-plugin-sharp, but ${plugin} loads gatsby-plugin-sharp's own code (${sharp}): both run in this build, and what they make can differ. Require or import "gatsby-plugin-sharp" by its name to get replacer.`,
+      ],
+    ])
+    const nested = path.join(dir, "node_modules/x/node_modules/gatsby-plugin-sharp/index.js")
+    noteReplacedPackageUse(nested, undefined)
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls[1]![0]).toMatch(/^replacer replaces gatsby-plugin-sharp, but a module /)
+  })
+
+  it("is found among the loaded modules, also when loaded before the replacements were set", () => {
+    const { replacer, sharp, warn, plugin } = setUp()
+    expect(createRequire(plugin)(sharp).own.other).toBe(true)
+    setPackageReplacements(packageReplacements([replacer]))
+    checkReplacedPackagesLoaded()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]![0]).toContain(`loads gatsby-plugin-sharp's own code (${sharp})`)
+  })
+
+  it("is not reported for a replacement installed under the replaced package's name", () => {
+    const { sharp, warn, plugin } = setUp()
+    // (as with "gatsby-plugin-sharp": "npm:replacer@^2")
+    setPackageReplacements(
+      new Map([["gatsby-plugin-sharp", { by: "replacer", root: sharp, modules: {} }]]),
+    )
+    noteReplacedPackageUse(path.join(sharp, "index.js"), plugin)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("is not reported without a replacing plugin", () => {
+    const { sharp, warn, plugin } = setUp()
+    noteReplacedPackageUse(path.join(sharp, "index.js"), plugin)
+    expect(warn).not.toHaveBeenCalled()
   })
 })
 

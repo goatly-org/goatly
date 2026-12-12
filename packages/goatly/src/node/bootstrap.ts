@@ -45,7 +45,7 @@ import {
   withoutSitePageReads,
   writeSitePageRecord,
 } from "./site-page-nodes"
-import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { checkReplacedPackagesLoaded, registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { overlayPlainDataInto } from "./utils/plain-data"
@@ -452,6 +452,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
+  // as gatsby-cli, for bootstrap called without the CLI too: plugins read it (e.g.
+  // gatsby-source-filesystem watches its files in develop)
+  process.env.gatsby_executing_command = options.command
   await loadEnvFiles(directory, options.command)
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
@@ -641,6 +644,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   }
 
   await apiRunnerNode("onPostBootstrap", {})
+  checkReplacedPackagesLoaded()
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
   phaseDone("postBootstrap")

@@ -181,8 +181,8 @@ lists them as plugins without APIs next to this one.
 `IGatsbyImageData` when gatsby-plugin-image isn't installed.
 
 **Plugins that call gatsby-plugin-sharp or gatsby-plugin-image in Node** work unchanged: while
-`@goatly/image` is in gatsby-config, goatly loads this package's modules for their `require`
-(its package.json's `goatly.replaces`, see goatly's README), also when the real packages are
+`@goatly/image` is in gatsby-config, goatly loads this package's modules for their `require` and
+`import` (its package.json's `goatly.replaces`, see goatly's README), also when the real packages are
 installed (e.g. as gatsby-remark-images' peer dependency):
 
 | They require                         | They get                                                                                                                                                                                                    |
@@ -195,8 +195,8 @@ installed (e.g. as gatsby-remark-images' peer dependency):
 The plugin options are those of `@goatly/image` in gatsby-config. Another module of these packages
 (or gatsby-transformer-sharp) fails with an error that names it and the plugin that required it,
 rather than loading the real package next to this one. Tested with gatsby-remark-images and
-gatsby-source-contentful (`test/replaces.e2e.test.ts`). On Bun, `import` of them in Node isn't
-redirected, only `require` (which these plugins use).
+gatsby-source-contentful (`test/replaces.e2e.test.ts`). goatly warns when a module loads the real
+packages' own code anyway (by their path, say).
 
 **StaticImage** props must be known at build time, as in Gatsby: literals, template literals,
 arrays and objects, arithmetic, and `const` variables of the module or the enclosing blocks.

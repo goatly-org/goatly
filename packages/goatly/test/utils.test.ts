@@ -96,6 +96,12 @@ describe("Gatsby compatible utilities", () => {
       }
     }
     class MyArray extends Array {}
+    // (a class named like a key of Object.prototype)
+    const named = {
+      valueOf: class {
+        a = 1
+      },
+    }
     // holes are skipped by Array#map and written as "" by Array#toString
     const sparse: unknown[] = []
     sparse[1] = 1
@@ -155,7 +161,37 @@ describe("Gatsby compatible utilities", () => {
         error: new Error("boom"),
         regexp: /a+b/gi,
         myArray: MyArray.from([1, 2]),
-        boxed: [new Number(5), new String("str"), new Boolean(false)],
+        boxed: [
+          new Number(5),
+          new String("str"),
+          new Boolean(false),
+          Object(1n),
+          Object(Symbol("s")),
+        ],
+        ownToString: Object.assign(new Foo(), { toString: "not a function" }),
+        // (not a typed array to node-object-hash 2; Node 24+)
+        float16: "Float16Array" in globalThis ? new (globalThis as any).Float16Array([1.5]) : null,
+      },
+      // (values in maps and sets, which are written by `stringify` alone)
+      inCollections: {
+        map: new Map<unknown, unknown>([
+          ["nullPrototype", Object.assign(Object.create(null), { b: 1, a: "x" })],
+          ["hashable", new WithHash()],
+          ["sparse", sparse],
+          ["object", { b: [1, { d: undefined, c: null }], a: new Date(1) }],
+          ["nested", new Map<unknown, unknown>([[new Set([2, 1]), [3n, Symbol("s")]]])],
+          [new Uint8Array([2, 1]), new Foo()],
+          ["fn", (a: number) => a],
+          ["otherRealm", vm.runInNewContext("[{ b: 1, a: 2 }]")],
+        ]),
+        set: new Set<unknown>([
+          Object.create(null),
+          Object.assign(Object.create(null), { a: 1 }),
+          new MyArray(),
+          [undefined, null, onlyHoles],
+          { b: [1], a: new WithHash() },
+          new Float64Array([0.5]),
+        ]),
       },
       arrays: { sparse, onlyHoles, withProps, ctorObject, undefs: [undefined, null] },
       keys: { "": 1, "10": 2, "9": 3, b: 4, B: 5, _: 6, constructor: "not a function" },
@@ -198,6 +234,7 @@ describe("Gatsby compatible utilities", () => {
       ctorObjectOwn: { constructor: Object },
       // these throw in both
       ctorArrayOwn: { constructor: Array },
+      objectPrototypeName: new named.valueOf(),
       invalidDate: { d: new Date(NaN) },
       circular,
       circularArray,
