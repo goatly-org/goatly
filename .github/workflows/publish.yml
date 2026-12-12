@@ -13,7 +13,12 @@ name: Publish
 # maintainer then approves the staged versions on npmjs.com with 2FA, which publishes them:
 #   plan     checks that a push is the release pull request's merge, then lists the versions that
 #            aren't on npm, installing nothing: without any, the run ends
-#   pack     builds the packages and packs them, without the OIDC permission
+#   addon    builds @goatly/image's prebuilt addons (Rust, linked to the libvips of sharp's
+#            @img/sharp-libvips-<platform> packages), one runner per platform (the musl ones in
+#            Alpine: addon-musl), without the OIDC permission, and checks that each loads that
+#            libvips and resizes an image
+#   pack     builds the packages and packs them, with the addons in @goatly/image, without the
+#            OIDC permission
 #   publish  npm stage publish of those tarballs, with the OIDC permission: it installs, builds and
 #            runs nothing else, so no dependency's code runs where the OIDC token can be requested
 #   tag      a git tag <name>@<version> on this commit for each version it staged, and a draft
@@ -96,9 +101,108 @@ jobs:
         if: steps.release.outputs.release
         run: node scripts/npm-publish.mjs plan
 
+  # the addons @goatly/image is published with (prebuilt in packages/goatly-image/scripts/platform.mjs),
+  # on the runners CI tests them on (the image-prebuilt job in ci.yml). Each links the libvips of
+  # its platform's @img/sharp-libvips-* package (on Windows, @img/sharp-win32-*: an optional
+  # dependency of @goatly/image, installed from the lockfile); no system libvips is installed.
+  addon:
+    name: Build the image addon (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.pending != ''
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: linux-x64-gnu
+            os: ubuntu-24.04
+          - target: linux-arm64-gnu
+            os: ubuntu-24.04-arm
+          - target: darwin-arm64
+            os: macos-15
+          - target: darwin-x64
+            os: macos-15-intel
+          - target: win32-x64-msvc
+            os: windows-2025
+          - target: win32-arm64-msvc
+            os: windows-11-arm
+    # (Git Bash on Windows)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # (no caches in a release build)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # the package's dependencies, @img/sharp-libvips-<platform> among them (no install scripts)
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @goatly/image
+      - name: Install Rust
+        run: |
+          command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # zig and cargo-zigbuild (pinned by hash), with which build-native.mjs builds the glibc addons
+      # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
+      - name: Install zig
+        if: endsWith(matrix.target, '-gnu')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - run: node packages/goatly-image/scripts/build-native.mjs -- --locked
+      - name: Check the addon
+        env:
+          ADDON: goatly-image.${{ matrix.target }}.node
+        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          if-no-files-found: error
+          retention-days: 30
+
+  # the musl addons, built and checked in Alpine (packages/goatly-image/scripts/musl.sh), as CI
+  # builds and tests them (the image-prebuilt-musl job in ci.yml)
+  addon-musl:
+    name: Build the image addon (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.pending != ''
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: linux-x64-musl
+            os: ubuntu-24.04
+          - target: linux-arm64-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and check in Alpine
+        env:
+          TARGET: ${{ matrix.target }}
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e TARGET
+          node:24-alpine sh packages/goatly-image/scripts/musl.sh release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ matrix.target }}
+          path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
+          if-no-files-found: error
+          retention-days: 30
+
   pack:
     name: Build and pack
-    needs: plan
+    needs: [plan, addon, addon-musl]
     if: needs.plan.outputs.pending != ''
     runs-on: starsling-ubuntu-26.04
     permissions:
@@ -115,6 +219,14 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # into the package, which publishes native/*.node; fails unless each prebuilt addon is there,
+      # built for its platform
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: addon-*
+          merge-multiple: true
+          path: packages/goatly-image/native
+      - run: node packages/goatly-image/scripts/prebuilt.mjs verify
       - run: node scripts/npm-publish.mjs pack release
       - uses: actions/upload-artifact@v7
         with:

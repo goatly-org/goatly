@@ -179,7 +179,13 @@ The release workflows keep the code of the dependencies away from the permission
   release branch, has a read-only token. If the check rejects a real release (a new pattern of
   install instructions, a changesets update), teach `scripts/release-lib.mjs` the change; never
   skip the check.
-- The Publish workflow builds and packs without the OIDC permission. The job that has it runs only
+- The Publish workflow builds and packs without the OIDC permission, and so it builds the addons
+  that `@goatly/image` is published with (Rust, linked to the libvips of sharp's
+  `@img/sharp-libvips-<platform>` packages from the lockfile, a runner per platform:
+  `packages/goatly-image/scripts/platform.mjs`; the pack job fails unless each is there, built for
+  its platform). An addon needs the exact version of that package it was built with: its version
+  in `@goatly/image`'s `optionalDependencies` is exact, and changing it is a change of the package
+  (a changeset), which the next release builds the addons with. The job that has it runs only
   npm and `scripts/npm-publish.mjs`, which checks `release.json` against the packages' `package.json`
   files, and npm only stages: nothing is public before a maintainer approves it with 2FA.
 - Every job declares its permissions, no workflow runs on `pull_request_target` or `workflow_run`,

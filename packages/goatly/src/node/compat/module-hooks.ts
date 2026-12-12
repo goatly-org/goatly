@@ -78,6 +78,69 @@ export function mapGatsbySpecifier(specifier: string): string | undefined {
   return target ? distFile(target) : undefined
 }
 
+/**
+ * Packages that a plugin in gatsby-config replaces (its package.json's `goatly.replaces`): the
+ * replaced package's name → the replacing plugin and the files of the modules it has in their
+ * place, by subpath ("." for the package itself, "./plugin-options" for a module in it)
+ */
+export interface PackageReplacement {
+  /** the replacing plugin's package name */
+  by: string
+  /** its directory */
+  root: string
+  modules: Record<string, string>
+}
+
+let replacements = new Map<string, PackageReplacement>()
+
+/** Sets the replaced packages of the site's plugins (see `packageReplacements` in load-plugins). */
+export function setPackageReplacements(next: Map<string, PackageReplacement>) {
+  replacements = next
+}
+
+/** `@scope/name/sub` → [`@scope/name`, `./sub`]; `name` → [`name`, `.`] */
+function splitSpecifier(specifier: string): [string, string] | undefined {
+  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.includes(":"))
+    return undefined
+  const parts = specifier.split("/")
+  const n = specifier.startsWith("@") ? 2 : 1
+  if (parts.length < n || !parts[n - 1]) return undefined
+  const rest = parts.slice(n).join("/")
+  return [parts.slice(0, n).join("/"), rest ? `./${rest}` : "."]
+}
+
+/**
+ * The module a plugin's `require("gatsby-plugin-sharp")` (or a module of it) loads when a plugin
+ * in gatsby-config replaces that package. A module of it that the replacement has no equivalent
+ * of fails with an error that says so, rather than loading the replaced package next to its
+ * replacement. Left as they are: the replaced package's package.json, and what the replacing
+ * plugin, goatly or the replaced package itself (when it is installed) require.
+ */
+export function mapReplacedSpecifier(
+  specifier: string,
+  parent: string | undefined,
+): string | undefined {
+  if (replacements.size === 0) return undefined
+  const split = splitSpecifier(specifier)
+  const replacement = split && replacements.get(split[0])
+  if (!split || !replacement) return undefined
+  const [name, subpath] = split
+  if (subpath === "./package.json") return undefined
+  const parentPath = parent?.startsWith("file:") ? fileURLToPath(parent) : parent
+  if (parentPath) {
+    const inside = (dir: string) => parentPath.startsWith(dir + path.sep)
+    if (inside(replacement.root) || inside(packageRoot)) return undefined
+    const own = `${path.sep}node_modules${path.sep}${name.split("/").join(path.sep)}${path.sep}`
+    if (parentPath.includes(own)) return undefined
+  }
+  const file = replacement.modules[subpath]
+  if (file) return file
+  throw new Error(
+    `${replacement.by} replaces ${name} and has no equivalent of "${specifier}"` +
+      (parentPath ? ` (required by ${parentPath})` : ""),
+  )
+}
+
 let registered = false
 
 /**
@@ -100,6 +163,8 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
   if (!isBun && typeof registerHooks === "function") {
     registerHooks({
       resolve(specifier, context, nextResolve) {
+        const replaced = mapReplacedSpecifier(specifier, context.parentURL)
+        if (replaced) return { url: pathToFileURL(replaced).href, shortCircuit: true }
         const mapped =
           mapGatsbySpecifier(specifier) ??
           mapInternalSpecifier(specifier, context.parentURL) ??
@@ -122,6 +187,7 @@ export function registerGatsbyModuleHooks(options: { build?: boolean } = {}) {
   M._resolveFilename = function resolveFilename(request: string, ...rest: unknown[]) {
     const parent = rest[0] as { filename?: string } | undefined
     const mapped =
+      mapReplacedSpecifier(request, parent?.filename) ??
       mapGatsbySpecifier(request) ??
       mapInternalSpecifier(request, parent?.filename) ??
       mapWatcherSpecifier(request, parent?.filename)
