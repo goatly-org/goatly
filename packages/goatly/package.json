@@ -82,7 +82,7 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "@sindresorhus/slugify": "^1.1.2",
+    "@sindresorhus/slugify": "^4.0.1",
     "@vitejs/plugin-react": "^6.3.1",
     "dayjs": "^1.11.23",
     "graphql": "^16.15.0",
@@ -94,6 +94,7 @@
     "picocolors": "^1.1.1",
     "picomatch": "^4.0.7",
     "sirv": "^3.0.2",
+    "slugify-1": "npm:@sindresorhus/slugify@^1.1.2",
     "tinyglobby": "^0.2.17",
     "vite": "^8.4.2"
   },

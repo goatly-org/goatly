@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import slugify from "@sindresorhus/slugify"
+// Gatsby's slugify: only to warn about the collection route URLs that changed (see createPages)
+import gatsbySlugify from "slugify-1"
 import { glob } from "tinyglobby"
 import picomatch from "picomatch"
 import { store } from "../redux"
@@ -93,28 +95,30 @@ function getValue(obj: any, key: string): any {
 
 // slugify costs about 0.15 ms per value (transliterate builds ~700 regexes per call), and gatsbyPath
 // slugifies the same values again on every page that lists them: cache the slugs per options object
-const slugCaches = new WeakMap<object, Map<string, string>>()
+const slugCaches = { current: new WeakMap<object, Map<string, string>>(), gatsby: new WeakMap() }
 const NO_OPTIONS = {}
 const SLUG_CACHE_SIZE = 10_000
 
-function cachedSlugify(value: string, options?: Record<string, unknown>): string {
+function cachedSlugify(value: string, options?: Record<string, unknown>, gatsby = false): string {
+  const fn: (v: string, o?: any) => string = gatsby ? gatsbySlugify : slugify
   const key = options ?? NO_OPTIONS
-  if (typeof key !== "object") return slugify(value, options as any) // the option is not validated
-  let cache = slugCaches.get(key)
-  if (!cache) slugCaches.set(key, (cache = new Map()))
+  if (typeof key !== "object") return fn(value, options) // the option is not validated
+  const caches = gatsby ? slugCaches.gatsby : slugCaches.current
+  let cache = caches.get(key)
+  if (!cache) caches.set(key, (cache = new Map()))
   let slug = cache.get(value)
   if (slug === undefined) {
-    slug = slugify(value, options as any)
+    slug = fn(value, options)
     if (cache.size >= SLUG_CACHE_SIZE) cache.clear()
     cache.set(value, slug)
   }
   return slug
 }
 
-function safeSlugify(value: unknown, options?: Record<string, unknown>) {
+function safeSlugify(value: unknown, options?: Record<string, unknown>, gatsby?: boolean) {
   return String(value)
     .split("/")
-    .map((v) => cachedSlugify(v, options))
+    .map((v) => cachedSlugify(v, options, gatsby))
     .join("/")
 }
 
@@ -127,13 +131,15 @@ function collectionFieldKeys(filePath: string): string[] {
 
 /**
  * `resolved`: field values resolved through the schema (gatsbyPath, as Gatsby's getFieldValue),
- * which take precedence over the raw node's values.
+ * which take precedence over the raw node's values. `gatsby`: slugify like Gatsby
+ * (@sindresorhus/slugify 1.x), for the URL that Gatsby gives the page.
  */
 export function derivePath(
   filePath: string,
   node: any,
   slugifyOptions?: Record<string, unknown>,
   resolved?: Record<string, unknown>,
+  gatsby?: boolean,
 ) {
   let errors = 0
   let modifiedPath = removeFileExtension(filePath)
@@ -145,7 +151,7 @@ export function derivePath(
       errors++
       continue
     }
-    modifiedPath = modifiedPath.replace(slugPart, safeSlugify(value, slugifyOptions))
+    modifiedPath = modifiedPath.replace(slugPart, safeSlugify(value, slugifyOptions, gatsby))
   }
   modifiedPath = modifiedPath.replace(/\/\/+/g, "/")
   if (/^\/?$/.test(modifiedPath)) modifiedPath = "index"
@@ -260,7 +266,38 @@ export function createPageCreatorPlugin(
 ): InternalPluginDefinition {
   const pagesPath = path.resolve(String(options.path ?? "src/pages"))
   const collectionTypes = new Map<string, string[]>() // collection query -> files
-  const state = { files: new Set<string>(), pathChecked: false }
+  const state = {
+    files: new Set<string>(),
+    pathChecked: false,
+    /** collection pages whose URL differs from Gatsby's: reported once the pages are created */
+    slugChanges: [] as { file: string; oldPath: string; newPath: string }[],
+    warned: new Set<string>(),
+  }
+
+  // A collection route's URL can differ from Gatsby's, which slugifies with
+  // @sindresorhus/slugify 1.x: report the pages whose old URL has neither a page nor a redirect
+  const reportSlugChanges = (reporter: any) => {
+    const { pages, redirects, program } = store.getState()
+    const trim = (p: string) => p.replace(/\/+$/, "") || "/"
+    const taken = new Set([...pages.keys(), ...redirects.map((r) => r.fromPath)].map(trim))
+    const lines: string[] = []
+    for (const { file, oldPath, newPath } of state.slugChanges) {
+      const key = `${oldPath} ${newPath}`
+      if (taken.has(trim(oldPath)) || state.warned.has(key)) continue
+      state.warned.add(key)
+      lines.push(`  ${slash(path.relative(program.directory, file))}: ${oldPath} → ${newPath}`)
+    }
+    state.slugChanges = []
+    if (!lines.length) return
+    const shown = lines.slice(0, 20)
+    if (lines.length > 20) shown.push(`  … and ${lines.length - 20} more`)
+    reporter.warn(
+      `${lines.length} collection route page${lines.length > 1 ? "s have" : " has"} another URL than in Gatsby:\n${shown.join("\n")}\n` +
+        `goatly slugifies the values in collection routes with @sindresorhus/slugify 4.x, Gatsby with 1.x ("Don't" becomes "dont", not "don-t"; "APIs" becomes "apis", not "ap-is"). ` +
+        `Links from gatsbyPath have the new URLs; links written by hand and links from other sites to the old URLs get a 404. ` +
+        `Create a redirect from each old URL (createRedirect), or give the route a slug field. This warning leaves out old URLs that have a page or a redirect.`,
+    )
+  }
 
   const createFilePage = (filePath: string, actions: any) => {
     if (!validatePath(filePath) || ignorePath(filePath, options.ignore)) return
@@ -306,10 +343,13 @@ export function createPageCreatorPlugin(
         const files = await findPageFiles(pagesPath)
         state.files = new Set(files)
         for (const file of files) createFilePage(file, actions)
+        // after every plugin's createPages: the site may create redirects for the old URLs there
+        reportSlugChanges(reporter)
       },
       async createPages({ actions, graphql, reporter }: any) {
         const trailingSlash = store.getState().config.trailingSlash
         const files = await findPageFiles(pagesPath)
+        state.slugChanges = []
         for (const filePath of files) {
           if (
             !filePath.includes("{") ||
@@ -356,6 +396,18 @@ export function createPageCreatorPlugin(
             const pagePath = applyTrailingSlashOption(createdPath, trailingSlash)
             if (known.has(pagePath)) continue
             known.add(pagePath)
+            const gatsbyPath = derivePath(filePath, node, options.slugify as any, undefined, true)
+            if (gatsbyPath.derivedPath !== derivedPath) {
+              const { derivedPath: old } = gatsbyPath
+              state.slugChanges.push({
+                file: absolutePath,
+                oldPath: applyTrailingSlashOption(
+                  createPath(old, old.endsWith("/"), true),
+                  trailingSlash,
+                ),
+                newPath: pagePath,
+              })
+            }
             const params = getCollectionRouteParams(createPath(filePath), createdPath)
             const contentFilePath = node.internal?.contentFilePath
             actions.createPage({
@@ -376,6 +428,8 @@ export function createPageCreatorPlugin(
             })
           }
         }
+        // develop runs createPages again when data changes, but not createPagesStatefully
+        if (state.pathChecked) reportSlugChanges(reporter)
       },
       setFieldsOnGraphQLNodeType({ type }: any) {
         const key = camelCase(`all ${type.name}`)
