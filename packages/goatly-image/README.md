@@ -144,15 +144,14 @@ pnpm --filter @goatly/image build:native --system-libvips
 platform, the first image fails with a message that says how to build one; without its libvips,
 with one that says how to install it.
 
-CI builds and tests the prebuilt addons on their platforms (the macOS ones on `develop`, not in
-pull requests): they need no newer glibc or macOS than the table says (and the glibc ones load on
+CI builds and tests the prebuilt addons on their platforms: they need no newer glibc or macOS than the table says (and the glibc ones load on
 Debian 11), and load with sharp's libvips where npm, pnpm and npm workspaces put it. On pull
 requests, CI builds and tests them only when the pull request changes this package (but its
 Markdown and benchmarks), the libvips example, the dependencies or the CI workflow, and reuses an
 addon built from the same sources by an earlier run; on `develop` it builds them every time. The
 Publish workflow builds the published addons without caches. It also tests addons built
 from source against the system's libvips on Linux (x64, apt) and
-macOS (arm64, Homebrew; on `develop`), but not on Windows.
+macOS (arm64, Homebrew), but not on Windows.
 
 The libvips crate's bindings are generated on Linux, where C's `long` is 64-bit, and don't compile
 for Windows: there, `build-native.mjs` builds with a copy of the locked crates (`cargo vendor`, in
