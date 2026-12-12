@@ -340,3 +340,9 @@ benchmark about 25% faster, with 6% smaller files and about the same quality.
 - MozJPEG is only used when libvips was built with it: sharp's libvips, which the prebuilt addons
   use, is; a system's libvips (an addon built from source) may not be.
 - No `sharp` dependency: nothing is downloaded at install time.
+- **sharp in the same process**: plugins may still load sharp themselves (gatsby-plugin-manifest,
+  gatsby-plugin-utils' RemoteFile `resize`, e.g. with gatsby-source-contentful). With the prebuilt
+  addons that works: tested with sharp 0.35.6, which uses the same libvips, and sharp 0.32.6 with
+  its own (8.14.5), in either order. An addon built from source against the system's libvips
+  crashes the process (a GLib type error, then a segmentation fault) when such a sharp is loaded
+  after it, as two libvips with their own GLib can't share it; use the prebuilt addon there.

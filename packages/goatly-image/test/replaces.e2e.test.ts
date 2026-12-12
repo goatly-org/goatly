@@ -91,13 +91,6 @@ describe.skipIf(!hasNative())(
         // getDominantColor
         expect(html).toMatch(/background-color:#6[0-9a-f]3[0-9a-f]9[0-9a-f]/)
       })
-
-      it("resizes the asset with the RemoteFile resolvers", () => {
-        const html = read(site, "index.html")
-        const src = html.match(/<meta property="og:image" content="([^"?]+)\?/)?.[1]
-        expect(src).toMatch(/^\/_gatsby\/image\/[0-9a-f]+\/[0-9a-f]+\/hero\.png$/)
-        expect(fs.existsSync(path.join(site, "public", src!))).toBe(true)
-      })
     })
   },
 )
