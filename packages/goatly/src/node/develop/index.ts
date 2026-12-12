@@ -311,7 +311,11 @@ export async function develop(options: DevelopOptions) {
     .getState()
     .flattenedPlugins.map((p) => p.gatsbyBrowserPath)
     .filter(Boolean) as string[]
-  const { config: siteConfig } = store.getState()
+  // the JSX transform of the site's files (emotion's runtime with gatsby-plugin-emotion, see
+  // vite/emotion.ts), so the scan finds the JSX runtime they import
+  const siteJsx = (
+    viteConfig.oxc as { jsx?: { runtime?: "automatic" | "classic"; importSource?: string } }
+  )?.jsx
   const scanOptions = viteConfig.optimizeDeps?.rolldownOptions
   viteConfig.optimizeDeps = {
     ...viteConfig.optimizeDeps,
@@ -320,8 +324,8 @@ export async function develop(options: DevelopOptions) {
       plugins: [
         ...[scanOptions?.plugins ?? []].flat(),
         scanJsxInJsPlugin({
-          jsxRuntime: siteConfig.jsxRuntime,
-          jsxImportSource: siteConfig.jsxImportSource,
+          jsxRuntime: siteJsx?.runtime ?? "automatic",
+          jsxImportSource: siteJsx?.importSource,
         }),
       ],
     },
