@@ -1,6 +1,6 @@
 {
   "name": "@goatly/devtools",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "A Vite DevTools panel for goatly develop (the live node datastore: logfile store records, bytes, pending writes, nodes and their values), and a CLI for logfile stores saved on disk",
   "keywords": [
     "devtools",
