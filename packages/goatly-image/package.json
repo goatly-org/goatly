@@ -1,6 +1,6 @@
 {
   "name": "@goatly/image",
-  "version": "0.0.0",
+  "version": "0.4.0",
   "description": "gatsby-plugin-image, gatsby-plugin-sharp and gatsby-transformer-sharp for goatly, without sharp: images are processed by libvips through a Rust addon (the libvips crate)",
   "keywords": [
     "gatsby-plugin",
