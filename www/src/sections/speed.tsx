@@ -23,7 +23,7 @@ export function SpeedSection() {
           eyebrow="Build speed"
           title={
             <>
-              Up to <span className="text-hat">2.8×</span> faster builds.
+              Up to <span className="text-hat">3.5×</span> faster builds.
             </>
           }
         />
@@ -33,16 +33,16 @@ export function SpeedSection() {
 
         <ul className="mt-24 grid gap-x-10 gap-y-14 md:mt-32 md:grid-cols-3">
           <li data-reveal="" className="stat rise">
-            <CountUp to={75} suffix="%" className="stat-number text-hat" />
+            <CountUp to={63} suffix="%" className="stat-number text-hat" />
             <span className="stat-label text-cream">less peak memory</span>
-            <Meter share={1057 / 4245} />
-            <span className="stat-note">Cold build on Node: 1,057 MB. Gatsby: 4,245 MB</span>
+            <Meter share={1579 / 4245} />
+            <span className="stat-note">Cold build on Node: 1,579 MB. Gatsby: 4,245 MB</span>
           </li>
           <li data-reveal="" className="stat rise" style={nth(1)}>
-            <CountUp to={20} suffix="×" className="stat-number text-hat" />
+            <CountUp to={15} suffix="×" className="stat-number text-hat" />
             <span className="stat-label text-cream">faster bundling</span>
-            <Meter share={0.8 / 16.3} />
-            <span className="stat-note">One phase of the cold build: 0.8 s. Gatsby: 16.3 s</span>
+            <Meter share={1.1 / 16.3} />
+            <span className="stat-note">One phase of the cold build: 1.1 s. Gatsby: 16.3 s</span>
           </li>
           <li data-reveal="" className="stat rise" style={nth(2)}>
             <CountUp to={2.7} decimals={1} suffix="×" className="stat-number text-hat" />

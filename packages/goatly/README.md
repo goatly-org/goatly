@@ -55,12 +55,12 @@ machine, Gatsby 5.16.1 against goatly with its defaults:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **44.2 s** (2.8× faster) | **35.7 s** (3.5× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.1 s** (7.7× faster) |
 | **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.7 s** (3.2× faster) |  **7.0 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
 
-Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on Node and
+Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,579 MB with goatly on Node and
 1,592 MB on Bun. More in [Benchmarks](../../docs/benchmarks.md):
 
 - [100k+ pages](../../docs/benchmarks.md#large-sites-100k-pages): a cold build of 105,022 pages takes 274 s
