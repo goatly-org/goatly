@@ -8,7 +8,8 @@ Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
 with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
--smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links. For MDX, use
+[`@goatly/mdx`](../goatly-mdx) (MDX 3) in place of `gatsby-plugin-mdx`.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
