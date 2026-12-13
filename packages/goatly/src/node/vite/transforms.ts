@@ -244,7 +244,8 @@ export interface CjsExports {
  * properties plus `default`, named imports of names the module doesn't export statically read
  * `module.exports`' properties, and the default import of a module compiled from ESM
  * (`__esModule`) is `exports.default`. Only those bindings become constants (initialized where the
- * import was); the others stay import bindings. `cjsExports(spec)`: `null` when `spec` doesn't
+ * import was); the others stay import bindings. Re-exports get the same (`export { a } from`,
+ * `export * as ns from`: see `reexportOfCjs`). `cjsExports(spec)`: `null` when `spec` doesn't
  * resolve to such a CommonJS module.
  */
 export async function transformCjsImportsInEsm(
@@ -252,7 +253,7 @@ export async function transformCjsImportsInEsm(
   id: string,
   cjsExports: (spec: string) => Promise<CjsExports | null>,
 ): Promise<{ code: string; map: any } | null> {
-  if (!/\bimport\s*(?:[\w$]+\s*(?:,|from\b)|[*{])/.test(code)) return null
+  if (!/\bimport\s*(?:[\w$]+\s*(?:,|from\b)|[*{])|\bexport\s*[*{]/.test(code)) return null
   const file = id.split("?")[0]!
   let parsed: any
   try {
@@ -265,6 +266,17 @@ export async function transformCjsImportsInEsm(
   const importedName = (sp: any) => sp.imported.name ?? sp.imported.value
   let changed = false
   for (const [i, stmt] of (parsed.program.body as any[]).entries()) {
+    if (
+      (stmt.type === "ExportNamedDeclaration" && stmt.source) ||
+      (stmt.type === "ExportAllDeclaration" && stmt.exported)
+    ) {
+      const out = await reexportOfCjs(stmt, i, cjsExports)
+      if (out) {
+        s.overwrite(stmt.start, stmt.end, out)
+        changed = true
+      }
+      continue
+    }
     if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue
     const specifiers = (stmt.specifiers as any[]).filter((sp) => sp.importKind !== "type")
     const namespace = specifiers.find((sp) => sp.type === "ImportNamespaceSpecifier")
@@ -309,6 +321,54 @@ export async function transformCjsImportsInEsm(
   if (!changed) return null
   s.append(`\n${CJS_NAMESPACE}\n`)
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+const exportName = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name))
+
+/**
+ * A re-export of a converted CommonJS module, as `transformCjsImportsInEsm` rewrites its imports:
+ * `export { a, default as b } from` (a barrel such as `export { Link, useTranslation } from
+ * "gatsby-plugin-react-i18next"`) and `export * as ns from`. `null` when it can stay as it is.
+ * (`export * from` gets the static names only: what a module sets at runtime can't be listed.)
+ */
+async function reexportOfCjs(
+  stmt: any,
+  i: number,
+  cjsExports: (spec: string) => Promise<CjsExports | null>,
+): Promise<string | null> {
+  if (stmt.exportKind === "type") return null
+  const specifiers =
+    stmt.type === "ExportAllDeclaration"
+      ? []
+      : (stmt.specifiers as any[]).filter((sp) => sp.exportKind !== "type")
+  if (stmt.type === "ExportNamedDeclaration" && !specifiers.length) return null
+  const target = await cjsExports(stmt.source.value)
+  if (!target) return null
+  const source = JSON.stringify(stmt.source.value)
+  const local = `__goatly_cjs_${i}`
+  const name = (n: any) => n.name ?? n.value
+  if (stmt.type === "ExportAllDeclaration")
+    return `import ${local} from ${source}; const ${local}_ns = __goatly_cjs_ns(${local}); export { ${local}_ns as ${exportName(name(stmt.exported))} };`
+  // names the converted module doesn't export (and exports.default of a module compiled from ESM)
+  const read = specifiers.filter((sp) =>
+    name(sp.local) === "default" ? target.esModule : !target.names.includes(name(sp.local)),
+  )
+  if (!read.length) return null
+  const kept = specifiers.filter((sp) => !read.includes(sp))
+  let out = `import ${local} from ${source};`
+  if (kept.length) {
+    const list = kept.map((sp) =>
+      name(sp.local) === name(sp.exported)
+        ? exportName(name(sp.local))
+        : `${exportName(name(sp.local))} as ${exportName(name(sp.exported))}`,
+    )
+    out += ` export { ${list.join(", ")} } from ${source};`
+  }
+  const constants = read.map((sp, k) => [`${local}_${k}`, sp] as const)
+  for (const [id, sp] of constants)
+    out += ` const ${id} = ${local}[${JSON.stringify(name(sp.local))}];`
+  out += ` export { ${constants.map(([id, sp]) => `${id} as ${exportName(name(sp.exported))}`).join(", ")} };`
+  return out
 }
 
 const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"
