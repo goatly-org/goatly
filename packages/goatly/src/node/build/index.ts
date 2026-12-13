@@ -733,14 +733,32 @@ async function runBuild(
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
           startedWorkers ||= queryWorkers.size
-          result = await queryWorkers.run(work, renderJob, {
-            onQueried: (n) => {
-              queried += n
-              workersNow = queryWorkers.size
-              progress.setStatus(liveStatus())
+          result = await queryWorkers.run(
+            work,
+            renderJob,
+            {
+              onQueried: (n) => {
+                queried += n
+                workersNow = queryWorkers.size
+                progress.setStatus(liveStatus())
+              },
+              onRendered: (n) => progress.tick(n),
             },
-            onRendered: (n) => progress.tick(n),
-          })
+            // (made by the main thread, see createDirectoriesAhead: like outputDirs, none for pages
+            // whose files probably exist – a cached result was read from their page-data.json)
+            {
+              outputDirs: {
+                root: publicDir,
+                of: (item) =>
+                  item.resultHash !== undefined || filesExist(item.page.path)
+                    ? undefined
+                    : [
+                        path.dirname(generateHtmlPath(publicDir, item.page.path)),
+                        path.dirname(generatePageDataPath(publicDir, item.page.path)),
+                      ],
+              },
+            },
+          )
         } finally {
           await started?.close()
         }

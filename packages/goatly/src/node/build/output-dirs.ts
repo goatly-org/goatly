@@ -38,6 +38,8 @@ export interface OutputFiles {
   pageDataStaticQueryHashes?: string
   /** an earlier build wrote the page's files (see writePageFile) */
   filesExist?: boolean
+  /** the main thread created the page's directories (see createDirectoriesAhead) */
+  dirsMade?: boolean
 }
 
 /**
@@ -45,12 +47,12 @@ export interface OutputFiles {
  * directories – unless the page was built before: its page-data.json was read (its result is
  * cached), or an earlier build wrote its files (so do pages whose result the renderer reads). Then
  * both are there (if not, the renderer creates them when the write fails), and its page-data.json is
- * written again only if its static queries changed.
+ * written again only if its static queries changed. Nor those the main thread created already.
  */
 export function outputDirs(tasks: Iterable<OutputFiles>): string[] {
   const dirs = new Set<string>()
   for (const task of tasks) {
-    if (task.pageDataStaticQueryHashes !== undefined || task.filesExist) continue
+    if (task.pageDataStaticQueryHashes !== undefined || task.filesExist || task.dirsMade) continue
     dirs.add(path.dirname(task.htmlFile))
     dirs.add(path.dirname(task.pageDataFile))
   }
@@ -199,6 +201,116 @@ export function createDirectoryMaker(
       return ensureAsync(made).then(() => {
         for (const dir of made) if (known.has(dir)) done.add(dir)
       })
+    },
+  }
+}
+
+/** items whose directories are made ahead of the next one handed out to the query workers */
+const AHEAD_ITEMS = 512
+/**
+ * the main thread makes directories until this long (ms) has passed, then other work gets a turn:
+ * a worker has one batch at a time, and one that finishes it meanwhile waits for the next (with 2
+ * ms, builds of large pages were no faster than with the workers' own mkdirs)
+ */
+const AHEAD_SLICE_MS = 0.5
+/**
+ * the items whose directories are asked for at a time: through the thread pool, they are made
+ * together (MKDIR_CONCURRENCY at a time), and the next ones wait for them
+ */
+const AHEAD_CHUNK = 8
+
+/**
+ * Creates the output directories of the pages query workers are about to build, in the main
+ * thread and ahead of handing the pages out, instead of in the workers. A large site writes all
+ * its pages into a few directories (`public/posts/<slug>/`, `public/page-data/posts/<slug>/`), and a
+ * mkdir holds its parent directory's lock: workers that create their pages' directories in the
+ * same parent at the same time wait for each other. On ext4, a mkdir took 17–19 µs of CPU from one
+ * thread and 31–35 µs from three (210,000 directories: 6.5–7.4 s of CPU instead of 3.5–3.9 s), and
+ * the slow ones (50 µs and more) made the workers hand their mkdirs to the thread pool and wait for
+ * them. The main thread mostly waits for the workers meanwhile, and makes them alone.
+ *
+ * `handedOut(next)`: the items before `next` were handed out – the directories of the items up to
+ * AHEAD_ITEMS after it are made, a slice of about AHEAD_SLICE_MS at a time (the main thread
+ * hands out pages in between). `made(item)` is told for each item whose directories exist: the
+ * worker that renders it doesn't make them. An item handed out before is not told, and its worker
+ * makes them as before. Synchronous mkdirs while the disk is fast; on a slow one through the
+ * thread pool, as createDirectoryMaker does it (and a directory it can't create is left to the
+ * renderer: it creates missing directories when a write fails). Then the next directories wait
+ * until those are made: the maker tries the disk again with synchronous mkdirs now and then, and
+ * one that waits for the parent directory's lock behind the pool's own mkdirs is slow. The main
+ * thread loses its CPU to the workers on a machine with few cores, and then finds mkdirs slow: on 2
+ * CPUs, a fifth to a quarter of a site's pages had their directories made through the pool while
+ * the tries didn't wait, and 6–8% since.
+ */
+export function createDirectoriesAhead<T>(
+  root: string,
+  items: readonly T[],
+  options: {
+    /** the directories the item's page writes into that may not exist (none: nothing to make) */
+    dirsOf(item: T): readonly string[] | undefined
+    made(item: T): void
+    /** (tests: the clock, the synchronous mkdir of a disk, and how the next slice runs) */
+    now?: () => number
+    mkdirSync?: (dir: string, options?: { recursive: true }) => unknown
+    schedule?: (next: () => void) => void
+  },
+) {
+  const now = options.now ?? (() => performance.now())
+  const schedule = options.schedule ?? ((next: () => void) => void setImmediate(next))
+  const maker = createDirectoryMaker(root, { sync: true, now, mkdirSync: options.mkdirSync })
+  /** the next item whose directories are made, and the item before which they are */
+  let at = 0
+  let until = 0
+  let scheduled = false
+  let stopped = false
+  /** directories are being made through the thread pool: the next ones wait for them */
+  let waiting = false
+  const next = () => {
+    if (at < until && !scheduled && !waiting && !stopped) {
+      scheduled = true
+      schedule(step)
+    }
+  }
+  const step = () => {
+    scheduled = false
+    if (stopped) return
+    const deadline = now() + AHEAD_SLICE_MS
+    while (at < until) {
+      const chunk: T[] = []
+      const dirs: string[] = []
+      for (const end = Math.min(until, at + AHEAD_CHUNK); at < end;) {
+        const item = items[at++]!
+        const of = options.dirsOf(item)
+        if (!of?.length) continue
+        chunk.push(item)
+        dirs.push(...of)
+      }
+      const pending = dirs.length ? maker.ensure(dirs) : undefined
+      if (pending) {
+        waiting = true
+        void pending.then(() => {
+          waiting = false
+          if (stopped) return
+          for (const item of chunk) options.made(item)
+          next()
+        })
+        return
+      }
+      for (const item of chunk) options.made(item)
+      if (now() >= deadline) break
+    }
+    next()
+  }
+  return {
+    handedOut(handed: number) {
+      // (those handed out already are their workers' to make)
+      at = Math.max(at, handed)
+      until = Math.max(until, Math.min(items.length, handed + AHEAD_ITEMS))
+      next()
+    },
+    /** no more directories are made (the run ended) */
+    stop() {
+      stopped = true
     },
   }
 }
