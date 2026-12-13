@@ -33,7 +33,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,343 packages, 442 MB, with 64 npm audit vulnerabilities; goatly 0.3.1 installs 50 packages, 53 MB, with 0 vulnerabilities." />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,342 packages, 443 MB, with 69 npm audit vulnerabilities; goatly 0.4.0 installs 47 packages, 54 MB, with 0 vulnerabilities." />
 </picture>
 
 How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size).
@@ -69,12 +69,12 @@ machine, Gatsby 5.16.1 against goatly with its defaults:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **44.2 s** (2.8× faster) | **35.7 s** (3.5× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.1 s** (7.7× faster) |
 | **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.7 s** (3.2× faster) |  **7.0 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
 
-Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on Node and
+Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,579 MB with goatly on Node and
 1,592 MB on Bun. More in [Benchmarks](docs/benchmarks.md):
 
 - [100k+ pages](docs/benchmarks.md#large-sites-100k-pages): a cold build of 105,022 pages takes 274 s
