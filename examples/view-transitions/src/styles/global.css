@@ -1,0 +1,176 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  --surface: light-dark(#ffffff, #1d2024);
+  --border: light-dark(#dcdfe3, #343a40);
+}
+
+body {
+  margin: 0;
+  background: light-dark(#f6f7f8, #121417);
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+a {
+  color: inherit;
+}
+
+.site-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  /* captured on its own: it does not take part in the page's slide or cross-fade */
+  view-transition-name: site-header;
+}
+
+.site-header nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.brand {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.active {
+  font-weight: 600;
+}
+
+.herd {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  text-decoration: none;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #ffffff;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  /* the goat's picture and name, for the selectors below */
+  view-transition-class: goat;
+}
+
+.avatar-small {
+  width: 4rem;
+  height: 4rem;
+  font-size: 1.5rem;
+}
+
+.avatar-large {
+  width: 12rem;
+  height: 12rem;
+  font-size: 5rem;
+}
+
+.goat h1 {
+  width: fit-content;
+  margin-bottom: 0;
+  view-transition-class: goat;
+}
+
+.breed {
+  margin-top: 0;
+  opacity: 0.7;
+}
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2rem;
+}
+
+/*
+ * View transitions. With no CSS, the browser cross-fades the pages and morphs the elements that
+ * have the same view-transition-name on both (a goat's picture and name, in the list and on its
+ * page). The rules below change that, and only for visitors who don't ask for reduced motion: they
+ * keep the cross-fade.
+ */
+
+::view-transition-group(*) {
+  animation-duration: 0.35s;
+}
+
+@keyframes slide-from-right {
+  from {
+    translate: 100vw 0;
+  }
+}
+@keyframes slide-to-left {
+  to {
+    translate: -100vw 0;
+  }
+}
+@keyframes slide-from-left {
+  from {
+    translate: -100vw 0;
+  }
+}
+@keyframes slide-to-right {
+  to {
+    translate: 100vw 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /*
+   * From one goat to the next ("goat-to-goat", added in gatsby-browser's onViewTransition): the
+   * page and the goats' pictures and names slide. "forward" and "back" are the direction: back in
+   * the history, or a link with viewTransition={{ types: ["back"] }}.
+   */
+  html:active-view-transition-type(goat-to-goat) {
+    &:active-view-transition-type(forward) {
+      &::view-transition-old(root),
+      &::view-transition-old(.goat) {
+        animation: 0.35s ease both slide-to-left;
+      }
+      &::view-transition-new(root),
+      &::view-transition-new(.goat) {
+        animation: 0.35s ease both slide-from-right;
+      }
+    }
+    &:active-view-transition-type(back) {
+      &::view-transition-old(root),
+      &::view-transition-old(.goat) {
+        animation: 0.35s ease both slide-to-right;
+      }
+      &::view-transition-new(root),
+      &::view-transition-new(.goat) {
+        animation: 0.35s ease both slide-from-left;
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* no morphing either: the elements cross-fade where they are */
+  ::view-transition-group(*) {
+    animation-duration: 0s;
+  }
+}

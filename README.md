@@ -371,6 +371,9 @@ forward that the browser has already animated itself, such as a swipe gesture
 viewTransitions: true, // default: false
 ```
 
+[`examples/view-transitions`](examples/view-transitions) is a small site that uses all of what this
+section describes.
+
 The page and its code are loaded before the transition starts, so the old page stays interactive
 while they load (`onPreRouteUpdate` and `onRouteUpdateDelayed` run then, as before). The browser
 captures the new page once it is rendered, scrolled (saved position, hash target or top) and
@@ -1135,6 +1138,7 @@ again. More in [`docs/`](docs/README.md).
   [`examples/gallery`](examples/gallery) (`gatsby-plugin-image` with `GatsbyImage` and
   `StaticImage`, `gatsby-plugin-sharp`, `gatsby-transformer-sharp`),
   [`examples/gallery-libvips`](examples/gallery-libvips) (the gallery with `@goatly/image`),
+  [`examples/view-transitions`](examples/view-transitions) (view transitions between pages),
   [`examples/benchmark`](examples/benchmark), [`examples/benchmark-api`](examples/benchmark-api)
   and [`examples/benchmark-graphql`](examples/benchmark-graphql).
 

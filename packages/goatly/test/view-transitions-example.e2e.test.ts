@@ -1,0 +1,124 @@
+import fs from "node:fs"
+import path from "node:path"
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+
+/**
+ * examples/view-transitions: viewTransitions: true, shared view-transition-names, the
+ * viewTransition option of <Link>, onViewTransition and CSS for the transition types.
+ */
+
+const site = path.resolve(import.meta.dirname, "../../../examples/view-transitions")
+const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
+const PORT = 9541
+const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
+
+describe("e2e: the view transitions example", () => {
+  let child: ChildProcess | undefined
+  beforeAll(async () => {
+    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+    execFileSync(process.execPath, [bin, "build"], { cwd: site, stdio: "pipe" })
+    child = spawn(process.execPath, [bin, "serve", "-p", String(PORT)], {
+      cwd: site,
+      stdio: "pipe",
+    })
+    await waitForOutput(child, `localhost:${PORT}`, "serve")
+  })
+  afterAll(() => stopProcess(child))
+
+  it("builds the herd and a page per goat, with the same view-transition-name", () => {
+    expect(read("index.html")).toContain("view-transition-name:goat-heidi")
+    for (const goat of ["heidi", "pepper", "clover", "biscuit"])
+      expect(read(`goats/${goat}/index.html`)).toContain(`view-transition-name:goat-${goat}`)
+  })
+
+  it.skipIf(!chromium)("animates the navigations as the example describes", async () => {
+    const browser = await chromium.launch()
+    try {
+      const { page, errors } = await newPage(browser, { warnings: true })
+      // each view transition: its types, and the animations of its pseudo-elements
+      await page.addInitScript(() => {
+        const start = document.startViewTransition.bind(document)
+        const w = window as any
+        w.__transitions = []
+        document.startViewTransition = ((options: any) => {
+          const transition = start(options)
+          const record: { types: string[]; animations: string[] } = { types: [], animations: [] }
+          w.__transitions.push(record)
+          void transition.ready.then(() => {
+            record.types = Array.from(transition.types).sort()
+            record.animations = document.documentElement
+              .getAnimations({ subtree: true })
+              .map((a: any) => `${a.effect.pseudoElement} ${a.animationName}`)
+              .filter((a: string) => a.includes("slide"))
+              .sort()
+          })
+          return transition
+        }) as typeof document.startViewTransition
+      })
+      const transitions = () => page.evaluate(() => (window as any).__transitions)
+      const heading = () => page.textContent("h1")
+      await page.goto(`http://localhost:${PORT}/`)
+      await page.waitForFunction(() => (window as any).___navigate)
+      await page.evaluate(() => ((window as any).__notReloaded = true))
+
+      // the herd to a goat: the picture morphs, nothing slides
+      await page.click("#goat-heidi")
+      await expect.poll(heading).toBe("Heidi")
+      await expect.poll(transitions).toEqual([{ types: ["forward"], animations: [] }])
+
+      // goat to goat: onViewTransition adds "goat-to-goat", and the CSS slides the page
+      const slides = (to: string, from: string) =>
+        [
+          `::view-transition-new(goat-name-${to}) slide-from-${from}`,
+          `::view-transition-new(goat-${to}) slide-from-${from}`,
+          `::view-transition-new(root) slide-from-${from}`,
+        ].sort()
+      await page.click("#next")
+      await expect.poll(heading).toBe("Pepper")
+      await expect
+        .poll(async () => (await transitions())[1])
+        .toEqual({
+          types: ["forward", "goat-to-goat"],
+          animations: [
+            ...slides("pepper", "right"),
+            "::view-transition-old(goat-heidi) slide-to-left",
+            "::view-transition-old(goat-name-heidi) slide-to-left",
+            "::view-transition-old(root) slide-to-left",
+          ].sort(),
+        })
+
+      // the previous goat (types: ["back"]) and the browser's back button slide the other way,
+      // forward as a link does
+      await page.click("#previous")
+      await expect.poll(heading).toBe("Heidi")
+      await page.goBack()
+      await expect.poll(heading).toBe("Pepper")
+      await page.goForward()
+      await expect.poll(heading).toBe("Heidi")
+      await expect
+        .poll(async () => (await transitions()).slice(2).map((t: any) => t.types))
+        .toEqual([
+          ["back", "goat-to-goat"],
+          ["back", "goat-to-goat"],
+          ["forward", "goat-to-goat"],
+        ])
+      expect((await transitions())[2].animations).toContain(
+        "::view-transition-new(root) slide-from-left",
+      )
+
+      // the About link (viewTransition={false}): no transition
+      await page.click("#to-about")
+      await expect.poll(heading).toBe("About")
+      await page.waitForTimeout(100)
+      expect(await transitions()).toHaveLength(5)
+
+      expect(await page.evaluate(() => (window as any).__notReloaded)).toBe(true)
+      expect(errors).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+})
