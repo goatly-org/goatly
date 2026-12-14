@@ -163,10 +163,11 @@ export class AssetResolver {
    * page has it already.)
    */
   /**
-   * Gatsby's `webpack.stats.json`, as far as plugins read it: `assetsByChunkName`, the files of the
-   * client entry (`app`) and of each page component, relative to public/. gatsby-plugin-offline
-   * precaches the entry's files and looks for its file by the name `app-*.js` at the root (see
-   * `entryFileNames` in vite/config.ts). `webpack-runtime` has no file of its own here.
+   * For plugins that read Gatsby's `public/webpack.stats.json` in onPostBuild (gatsby-plugin-offline,
+   * gatsby-plugin-netlify; the build writes it then, and removes it after): `assetsByChunkName`, the files of the
+   * client entry (`app`) and of each page component, relative to public/, from the Vite manifest.
+   * The plugin precaches the entry's files and looks for its file by the name `app-*.js` at the
+   * root (see `entryFileNames` in vite/config.ts). `webpack-runtime` has no file of its own here.
    */
   webpackStats(components: Map<string, string>): { assetsByChunkName: Record<string, string[]> } {
     const js = new Set<string>()

@@ -26,6 +26,10 @@ function build(args: string[] = []) {
   })
 }
 
+/** the client entry: app-*.js at the root of public/ (where the plugin looks for it) */
+const entry = () =>
+  fs.readdirSync(path.join(site, "public")).find((f) => /^app-[\w-]+\.js$/.test(f))!
+
 /** the URLs that sw.js precaches */
 const precached = () => [...read("sw.js").matchAll(/"url": "([^"]+)"/g)].map((m) => m[1])
 
@@ -36,31 +40,23 @@ describe("e2e: gatsby-plugin-offline", () => {
       output = build()
     })
 
-    it("writes webpack.stats.json with the files of the client entry and the page components", () => {
-      const { assetsByChunkName: stats } = JSON.parse(read("webpack.stats.json"))
-      // the client entry at the root of public/, named app-*.js, as Gatsby writes it
-      expect(stats.app[0]).toMatch(/^app-[\w-]+\.js$/)
-      expect(stats["webpack-runtime"]).toEqual([])
-      for (const name of [
-        "component---src-pages-index-jsx",
-        "component---src-pages-posts-first-jsx",
-        "component---cache-caches-gatsby-plugin-offline-app-shell-js",
-      ]) {
-        expect(stats[name].length).toBeGreaterThan(0)
-        for (const file of stats[name])
-          expect(fs.existsSync(path.join(site, "public", file))).toBe(true)
-      }
-      // (the layout, a chunk of its own, with the page components that import it)
-      expect(stats["component---src-pages-index-jsx"]).toHaveLength(2)
+    it("names the client entry app-*.js at the root of public/, and removes webpack.stats.json", () => {
+      expect(
+        fs.readdirSync(path.join(site, "public")).filter((f) => /^app-[\w-]+\.js$/.test(f)),
+      ).toEqual([entry()])
+      // (written for the plugin's onPostBuild only)
+      expect(fs.existsSync(path.join(site, "public/webpack.stats.json"))).toBe(false)
     })
 
     it("generates the service worker, which precaches the app, its app shell and the manifest", () => {
       expect(output).toMatch(/Generated public\/sw\.js, which will precache \d+ files/)
       const urls = precached()
-      const app = JSON.parse(read("webpack.stats.json")).assetsByChunkName.app[0]
+      const app = entry()
       expect(urls).toEqual(
         expect.arrayContaining([
           app,
+          // the app shell's chunk (from webpack.stats.json)
+          expect.stringMatching(/^assets\/app-shell-[\w-]+\.js$/),
           "offline-plugin-app-shell-fallback/index.html",
           "manifest.webmanifest",
         ]),
@@ -79,7 +75,7 @@ describe("e2e: gatsby-plugin-offline", () => {
     })
 
     it("looks for the client entry under the path prefix", () => {
-      const app = JSON.parse(read("webpack.stats.json")).assetsByChunkName.app[0]
+      const app = entry()
       expect(precached()).toContain(app)
       const sw = read("sw.js")
       expect(sw).toContain(`caches.match(\`/site/${app}\`)`)

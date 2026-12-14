@@ -893,8 +893,9 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
 - `gatsby-plugin-offline` (6.x), with `gatsby-plugin-manifest`
   ([`test/offline.e2e.test.ts`](packages/goatly/test/offline.e2e.test.ts)): its service worker
   precaches the app, the app shell and the web app manifest, and serves visited and prefetched pages
-  offline. The build writes the `webpack.stats.json` it reads (`assetsByChunkName`), and names the
-  client entry `app-[hash].js` at the root of `public/` (not in `assets/`) while the plugin is in
+  offline. While `onPostBuild` runs, the build writes the `public/webpack.stats.json` that the
+  plugin reads (`assetsByChunkName`, from Vite's manifest: goatly doesn't use webpack) and deletes it
+  afterwards; gatsby-plugin-netlify reads it there too. The build names the client entry `app-[hash].js` at the root of `public/` (not in `assets/`) while the plugin is in
   gatsby-config, because the plugin looks for that file. `getResourceURLsForPathname` lists a page's
   JS and CSS with its page data, like Gatsby's. Under pnpm, add `core-js: false` to `allowBuilds`:
   the plugin's `workbox-build` 4 installs `core-js` 2, whose install script only prints a message.
