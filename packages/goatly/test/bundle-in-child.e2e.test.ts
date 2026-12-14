@@ -102,17 +102,17 @@ describe("e2e: bundling in a child process", () => {
   }
 
   /** the first build of the site (each build() starts from a clean site) */
-  let firstBuild: ReturnType<typeof build> | undefined
+  let first: ReturnType<typeof build>
 
   beforeAll(() => {
     dir = createSite("bundle-in-child", { files })
+    first = build({})
   })
   afterAll(() => removeSite(dir))
 
   it("builds the bundles and pages, the same from build to build", () => {
-    const first = build({})
     expect(first.status, first.output).toBe(0)
-    firstBuild = first
+    // (public/ still holds the first build: no test before this one builds)
     const expected = readTree(path.join(dir, "public"))
     const second = build({})
     expect(second.status, second.output).toBe(0)
@@ -127,8 +127,7 @@ describe("e2e: bundling in a child process", () => {
   })
 
   it("runs the config hooks in the main process, onPluginInit and onCreateViteConfig in the child", () => {
-    // (the build of the test above, unless a filter left it out)
-    const { status, output, calls } = firstBuild ?? build({})
+    const { status, output, calls } = first
     expect(status, output).toBe(0)
     const main = calls.find((c) => c.api === "onPreInit")!.pid
     const where = (api: string) => calls.filter((c) => c.api === api).map((c) => c.pid)

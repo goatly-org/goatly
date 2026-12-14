@@ -11,10 +11,7 @@ const pkgDir = path.resolve(import.meta.dirname, "..")
 export const bin = path.join(pkgDir, "bin/goatly.js")
 
 /** the kitchen-sink fixture's node_modules: goatly as `gatsby`, React 19 and the plugins it uses */
-export const kitchenSinkModules = path.resolve(
-  import.meta.dirname,
-  "fixtures/kitchen-sink/node_modules",
-)
+const kitchenSinkModules = path.resolve(import.meta.dirname, "fixtures/kitchen-sink/node_modules")
 
 /**
  * The React 18 fixture, and what a copy of its site takes (with createSite's `copy`): not its
@@ -161,33 +158,25 @@ export async function freePort(): Promise<number> {
   throw new Error(`no free port left for test worker ${poolId}`)
 }
 
-/** writes files into a directory, by their relative paths; `null` removes one */
-export function writeFiles(dir: string, files: Record<string, string | Uint8Array | null>) {
+/** writes files into a directory, by their relative paths */
+export function writeFiles(dir: string, files: Record<string, string | Uint8Array>) {
   for (const [file, content] of Object.entries(files)) {
-    const target = path.join(dir, file)
-    if (content === null) {
-      fs.rmSync(target, { force: true })
-      continue
-    }
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, content)
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    fs.writeFileSync(path.join(dir, file), content)
   }
 }
 
 export interface SiteOptions {
-  /** files to write, by their path in the site (after `copy`); `null` removes one */
-  files?: Record<string, string | Uint8Array | null>
-  /**
-   * a directory to copy into the site first: the entries named (see react18Fixture), or all of it
-   * (then without a node_modules of its own)
-   */
-  copy?: { readonly dir: string; readonly entries?: readonly string[] }
+  /** files to write, by their path in the site (after `copy`) */
+  files?: Record<string, string | Uint8Array>
+  /** entries of a fixture to copy into the site first (see react18Fixture) */
+  copy?: { readonly dir: string; readonly entries: readonly string[] }
   /**
    * The site's node_modules: a node_modules directory to link as it (by default the copied
    * fixture's, or else the kitchen-sink fixture's), or "goatly" for one with links to this package
    * as `gatsby` and to its react and react-dom (React 19), which a test can add packages to.
    */
-  modules?: string | "goatly"
+  modules?: string
 }
 
 /**
@@ -198,7 +187,7 @@ export function createSite(name: string, options: SiteOptions = {}): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `goatly-${name}-`))
   const { copy } = options
   if (copy)
-    for (const entry of copy.entries ?? [""])
+    for (const entry of copy.entries)
       fs.cpSync(path.join(copy.dir, entry), path.join(dir, entry), { recursive: true })
   const modules = path.join(dir, "node_modules")
   if (options.modules === "goatly") {

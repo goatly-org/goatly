@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { freePort, createSite, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * `import` of a CommonJS file of the site in develop: the dev server converts the file to an ES

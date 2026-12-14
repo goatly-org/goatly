@@ -3,8 +3,9 @@ import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
-  freePort,
+  bin,
   chromium,
+  freePort,
   newPage,
   startDevelop,
   stopProcess,
@@ -17,7 +18,6 @@ import {
  */
 
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery")
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const PORT = await freePort()
 const DEV_PORT = await freePort()
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")

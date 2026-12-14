@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { freePort, createSite, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * Page files added or removed while `gatsby develop` runs. Develop then runs createPagesStatefully

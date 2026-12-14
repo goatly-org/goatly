@@ -56,14 +56,13 @@ const customHtml = `export default function HTML(props) {
 
 /** a copy of the React 18 fixture with the extra page: with its html.tsx, another one, or none */
 function siteWith(html: "fixture" | "custom" | "default"): string {
-  return createSite("html-document", {
+  const dir = createSite("html-document", {
     copy: react18Fixture,
-    files: {
-      "src/pages/extra.tsx": page,
-      ...(html !== "fixture" && { "src/html.tsx": null }),
-      ...(html === "custom" && { "src/html.jsx": customHtml }),
-    },
+    files: { "src/pages/extra.tsx": page },
   })
+  if (html !== "fixture") fs.rmSync(path.join(dir, "src/html.tsx"))
+  if (html === "custom") fs.writeFileSync(path.join(dir, "src/html.jsx"), customHtml)
+  return dir
 }
 
 const build = (dir: string) =>

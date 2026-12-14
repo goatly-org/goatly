@@ -86,8 +86,8 @@ export const query = graphql\`
 `,
 }
 
-/** `overrides`: files to replace (`null`: to leave out) */
-const newSite = (overrides: Record<string, string | null> = {}) =>
+/** `overrides`: files to replace */
+const newSite = (overrides: Record<string, string> = {}) =>
   createSite("worker-jobs", { files: { ...files, ...overrides } })
 
 function build(dir: string): string {
@@ -151,7 +151,6 @@ describe("e2e: a job of a plugin without a gatsby-worker in a query worker", () 
   // (not awaited, like gatsby-plugin-sharp's jobs: the rejection fails the build, as without workers)
   it("fails the build", () => {
     dir = newSite({
-      "plugins/job-plugin/gatsby-worker.mjs": null,
       "src/templates/page.jsx": `import { graphql } from "gatsby"
 export default function Page() {
   return <main />
@@ -161,6 +160,7 @@ export const query = graphql\`
 \`
 `,
     })
+    fs.rmSync(path.join(dir, "plugins/job-plugin/gatsby-worker.mjs"))
     let failure: { status: number; stdout: string; stderr: string } | undefined
     try {
       build(dir)

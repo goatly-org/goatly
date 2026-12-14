@@ -4,14 +4,14 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { execFile } from "./exec"
 import {
+  bin,
   chromium,
   freePort,
   newPage,
-  sendSignal,
+  removeSite,
   startDevelop,
   stopProcess,
   waitForOutput,
-  removeSite,
 } from "./e2e-helpers"
 import {
   readPartitionedHtmlState,
@@ -20,7 +20,6 @@ import {
 } from "../src/node/build/partitioned-state"
 
 const site = path.resolve(import.meta.dirname, "fixtures/kitchen-sink")
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 
 /** HTML and page-data of all pages */
@@ -38,35 +37,35 @@ function builtPages() {
   return files
 }
 /** the pages of the first build (a clean one, with the default store), which later ones change */
-let firstBuild: Record<string, string> | undefined
+let firstBuild: Record<string, string>
 
 /** runs `develop` until it is ready, then stops it like Ctrl+C (it persists its nodes) */
 async function developSession(port: number, env: Record<string, string> = {}) {
   const child = await startDevelop(site, { port, env: { ...process.env, ...env } })
-  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
-  sendSignal(child, "SIGTERM")
-  return exited
+  await stopProcess(child)
+  return child.exitCode
 }
 
-describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, trailingSlash never)", () => {
-  beforeAll(() => {
-    fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
-    fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
-    // left over from an earlier run (e.g. an older plugin version): conflicts with the fragment
-    // the local plugin writes, unless .cache/fragments is emptied first – as Gatsby does
-    fs.mkdirSync(path.join(site, ".cache/fragments"), { recursive: true })
-    fs.writeFileSync(
-      path.join(site, ".cache/fragments/stale.js"),
-      'import { graphql } from "gatsby"\nexport const f = graphql`fragment ProductPrice on Product { name }`\n',
-    )
-    execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
-      cwd: site,
-      stdio: "pipe",
-      env: { ...process.env, GOATLY_SILENT: "1" },
-    })
-    firstBuild = builtPages()
+// (for every test of the file, also when a filter leaves the first ones out)
+beforeAll(() => {
+  fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
+  fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+  // left over from an earlier run (e.g. an older plugin version): conflicts with the fragment
+  // the local plugin writes, unless .cache/fragments is emptied first – as Gatsby does
+  fs.mkdirSync(path.join(site, ".cache/fragments"), { recursive: true })
+  fs.writeFileSync(
+    path.join(site, ".cache/fragments/stale.js"),
+    'import { graphql } from "gatsby"\nexport const f = graphql`fragment ProductPrice on Product { name }`\n',
+  )
+  execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
+    cwd: site,
+    stdio: "pipe",
+    env: { ...process.env, GOATLY_SILENT: "1" },
   })
+  firstBuild = builtPages()
+})
 
+describe("e2e: kitchen sink (local TS plugin, collection routes, pathPrefix, trailingSlash never)", () => {
   it("leaves the generator meta tag out with generatorMeta: false", () => {
     expect(read("index.html")).not.toContain('<meta name="generator"')
   })
@@ -762,9 +761,8 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
 
   it("builds exactly the same site as the default logfile store (also with query workers)", () => {
     // (the first build of the file: the same pages, whatever CI, GOATLY_SILENT and the stale
-    // fragment it started with; built here when a filter left its tests out)
-    if (!firstBuild) build()
-    const expected = firstBuild ?? builtPages()
+    // fragment it started with)
+    const expected = firstBuild
     build({ KS_DATASTORE: "sqlite" })
     expect(fs.existsSync(path.join(site, ".cache/data/nodes.sqlite"))).toBe(true)
     expect(builtPages()).toEqual(expected)

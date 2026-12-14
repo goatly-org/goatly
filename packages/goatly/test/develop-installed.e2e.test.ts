@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   chromium,
   freePort,
-  kitchenSinkModules,
   newPage,
   removeSite,
   startDevelop,
@@ -41,7 +40,7 @@ function installedSite(): string {
   )
   for (const name of ["react", "react-dom"])
     fs.symlinkSync(
-      fs.realpathSync(path.join(kitchenSinkModules, name)),
+      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
       path.join(modules, name),
       "dir",
     )

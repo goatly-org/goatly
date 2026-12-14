@@ -81,7 +81,10 @@ export default function Page({ data }) {
 }
 export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }\`
 `,
-        ...Object.fromEntries([0, 1, 2, 3].map((i) => [`inputs/${i}.txt`, `input${i}`])),
+        "inputs/0.txt": "input0",
+        "inputs/1.txt": "input1",
+        "inputs/2.txt": "input2",
+        "inputs/3.txt": "input3",
       },
     })
   })

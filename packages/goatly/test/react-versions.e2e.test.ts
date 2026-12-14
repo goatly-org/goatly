@@ -6,8 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   bin,
   chromium,
-  freePort,
   createSite,
+  freePort,
   newPage,
   react18Fixture,
   removeSite,

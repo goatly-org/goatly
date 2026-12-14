@@ -4,13 +4,14 @@ import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
 import {
+  bin,
   chromium,
   freePort,
   newPage,
+  removeSite,
   startDevelop,
   stopProcess,
   waitForOutput,
-  removeSite,
 } from "./e2e-helpers"
 
 /**
@@ -20,7 +21,6 @@ import {
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const react18Modules = path.join(import.meta.dirname, "fixtures/react18/node_modules")
 
 const PAGE = `import { useRef, useState } from "react"

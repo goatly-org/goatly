@@ -3,10 +3,10 @@ import path from "node:path"
 import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
-  freePort,
   bin,
   chromium,
   createSite,
+  freePort,
   newPage,
   startDevelop,
   stopProcess,
@@ -24,7 +24,7 @@ const DEVELOP_PORT = await freePort()
 /** the fixture site in a temporary directory, with the plugin copied into node_modules like npm does */
 function npmSite(): string {
   const dir = createSite("npm-ts-plugin", {
-    copy: { dir: path.join(fixture, "site") },
+    copy: { dir: path.join(fixture, "site"), entries: ["gatsby-config.mjs", "src"] },
     modules: "goatly",
     files: {
       "package.json": JSON.stringify({ name: "npm-ts-plugin-site", private: true, type: "module" }),

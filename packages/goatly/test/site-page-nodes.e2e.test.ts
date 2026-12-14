@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { freePort, bin, createSite, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
+import { bin, createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 import { slash } from "../src/node/utils/paths"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 

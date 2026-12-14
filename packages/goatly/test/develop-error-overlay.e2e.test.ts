@@ -3,9 +3,9 @@ import path from "node:path"
 import type { ChildProcess } from "node:child_process"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import {
-  freePort,
   chromium,
   createSite,
+  freePort,
   removeSite,
   startDevelop,
   stopProcess,
