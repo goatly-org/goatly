@@ -136,7 +136,7 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
       expect
         .poll(() => fs.existsSync(path.join(dir, `${step}.started`)), {
           message: `the slow ${step} hook started`,
-          timeout: 60_000,
+          timeout: 45_000,
         })
         .toBe(true)
     const go = (step: string) => fs.writeFileSync(path.join(dir, `${step}.go`), "")

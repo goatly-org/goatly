@@ -98,6 +98,7 @@ const PORTS = 100
 const pool = Number(process.env.VITEST_POOL_ID ?? 1)
 let nextPort = 15_000 + pool * PORTS
 const lastPort = nextPort + PORTS - 1
+let lastError: string | undefined
 
 /**
  * A port for a server that a test starts (develop, serve). Test files run in parallel: each vitest
@@ -106,8 +107,11 @@ const lastPort = nextPort + PORTS - 1
  * (develop: waitForOutput) or as serve's exit.
  */
 export async function freePort(): Promise<number> {
-  for (let port; (port = nextPort++) <= lastPort;) if (await isFree(port)) return port
-  throw new Error(`no free port left for test worker ${pool}`)
+  while (nextPort <= lastPort) {
+    const port = nextPort++
+    if (await isFree(port)) return port
+  }
+  throw new Error(`no free port left for test worker ${pool} (last error: ${lastError})`)
 }
 
 /** free on the addresses `localhost` can be (a wildcard listen doesn't see them on macOS) */
@@ -117,10 +121,12 @@ const isFree = async (port: number) =>
 function canListen(port: number, host: string) {
   return new Promise<boolean>((resolve) => {
     const server = net.createServer()
-    // (no IPv6 on the machine: nothing listens on ::1; EACCES: a port Windows reserves)
-    server.once("error", (e: NodeJS.ErrnoException) =>
-      resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT"),
-    )
+    // free when the address doesn't exist (no IPv6); any other error (EADDRINUSE, or EACCES for a
+    // port Windows reserves): not free
+    server.once("error", (e: NodeJS.ErrnoException) => {
+      lastError = e.code
+      resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT")
+    })
     server.listen(port, host, () => server.close(() => resolve(true)))
   })
 }
