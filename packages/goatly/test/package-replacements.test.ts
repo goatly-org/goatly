@@ -221,7 +221,12 @@ describe("loadPlugins", () => {
       "other",
     ])
     const sharp = plugins.find((p) => p.name === "gatsby-plugin-sharp")!
-    expect(sharp).toMatchObject({ version: "2.0.0", resolve: replacer, nodeAPIs: [] })
+    // (the replacing plugin's directory, with forward slashes like every plugin's `resolve`)
+    expect(sharp).toMatchObject({
+      version: "2.0.0",
+      resolve: replacer.replaceAll("\\", "/"),
+      nodeAPIs: [],
+    })
     expect(sharp.browserAPIs).toEqual([])
     expect(sharp.ssrAPIs).toEqual([])
     expect(sharp.gatsbyNodePath).toBeUndefined()

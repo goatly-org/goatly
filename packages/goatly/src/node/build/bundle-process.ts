@@ -240,6 +240,10 @@ export function startBundleProcess(init: BundlerInit): BundleProcess {
     if (reporter.receiveChildOutput(msg)) return
     if (msg?.type === "done") done = { ssrOutDir: msg.ssrOutDir, cssCodeSplit: msg.cssCodeSplit }
     else if (msg?.type === "error") failure ??= deserializeError(msg.error)
+    else return
+    // the child exits once it is disconnected: had it exited right after sending, the message could
+    // be lost (on Windows, while this process was busy, e.g. with the page queries)
+    if (child.connected) child.disconnect()
   })
   const send = (msg: ToBundler) =>
     new Promise<void>((resolve, reject) => child.send(msg, (e) => (e ? reject(e) : resolve())))

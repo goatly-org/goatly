@@ -1,3 +1,4 @@
+import fs from "node:fs"
 import path from "node:path"
 import { createContentDigest } from "./content-digest"
 
@@ -8,6 +9,22 @@ export function slash(p: string): string {
   const isExtendedLengthPath = p.startsWith("\\\\?\\")
   if (isExtendedLengthPath) return p
   return p.replace(/\\/g, "/")
+}
+
+/**
+ * The site's directory, resolved, with the long names of Windows' 8.3 short names (C:/Users/RUNNER~1,
+ * e.g. in %TEMP%, is C:/Users/runneradmin). Vite resolves modules to their long names
+ * (fs.realpathSync.native): under a root with short names they would be outside it, and Vite
+ * refuses to serve a path with short names (the dev server answers 403).
+ */
+export function siteDirectory(dir: string): string {
+  const resolved = path.resolve(dir)
+  if (process.platform !== "win32" || !resolved.includes("~")) return resolved
+  try {
+    return fs.realpathSync.native(resolved)
+  } catch {
+    return resolved
+  }
 }
 
 export function applyTrailingSlashOption(input: string, option: TrailingSlash = "always"): string {
