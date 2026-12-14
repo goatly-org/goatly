@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   capacityAt,
   createMemorySampler,
@@ -348,7 +348,8 @@ describe("createMemorySampler (Linux)", () => {
       ...v2Level("build.slice/job.scope/", { max: 2 * GB, current: 1536 * MB }),
     })
     const procRoot = proc("0::/build.slice/job.scope\n")
-    const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot })
+    // (limitsMs: the limits are read for every sample)
+    const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot, limitsMs: 0 })
     expect(sampler.sample().availMb).toBe(512)
     fs.rmSync(path.join(cgroupRoot, "build.slice/job.scope/memory.stat"))
     expect(sampler.sample()).toMatchObject({ availMb: 1024, source: "cgroup-v2" })
@@ -365,6 +366,100 @@ describe("createMemorySampler (Linux)", () => {
     // (nothing to find at all)
     expect(() => createMemorySampler({ ...linux, procRoot, cgroupRoot }).sample()).not.toThrow()
   })
+})
+
+describe("cgroup levels and limits are found once in a while (Linux)", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("usage is read for every sample, the limits and the levels when they are older than limitsMs", () => {
+    const cgroupRoot = tree({
+      ...v2Level("build.slice/", { current: 1 * GB }),
+      ...v2Level("build.slice/job.scope/", { max: 4 * GB, current: 1 * GB }),
+      ...v2Level("other.scope/", { max: 2 * GB, current: 1 * GB }),
+    })
+    const procRoot = proc("0::/build.slice/job.scope\n")
+    const options = { ...linux, procRoot, cgroupRoot }
+    const max = path.join(cgroupRoot, "build.slice/job.scope/memory.max")
+    const current = path.join(cgroupRoot, "build.slice/job.scope/memory.current")
+    const cached = createMemorySampler({ ...options, limitsMs: 60_000 })
+    const following = createMemorySampler({ ...options, limitsMs: 0 })
+    expect(cached.sample()).toMatchObject({ availMb: 3072, limitMb: 4096 })
+    // usage: at once, whatever the limits' age
+    fs.writeFileSync(current, `${2 * GB}\n`)
+    expect(cached.sample()).toMatchObject({ availMb: 2048, limitMb: 4096 })
+    // a limit that changed: when the limits are read again
+    fs.writeFileSync(max, `${3 * GB}\n`)
+    expect(cached.sample()).toMatchObject({ availMb: 2048, limitMb: 4096 })
+    expect(following.sample()).toMatchObject({ availMb: 1024, limitMb: 3072 })
+    // the process moved to another cgroup: likewise
+    fs.writeFileSync(path.join(procRoot, "self/cgroup"), "0::/other.scope\n")
+    expect(cached.sample()).toMatchObject({ availMb: 2048, limitMb: 4096 })
+    expect(following.sample()).toMatchObject({ availMb: 1024, limitMb: 2048 })
+    // (a single sample of other options than the process's has nothing to reuse: all read now)
+    expect(sampleMemoryOnce(options)).toMatchObject({ availMb: 1024, limitMb: 2048 })
+  })
+
+  it("the default age is a second", async () => {
+    const cgroupRoot = tree(v2Level("job.scope/", { max: 4 * GB, current: 1 * GB }))
+    const procRoot = proc("0::/job.scope\n")
+    const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot })
+    expect(sampler.sample().limitMb).toBe(4096)
+    fs.writeFileSync(path.join(cgroupRoot, "job.scope/memory.max"), `${2 * GB}\n`)
+    expect(sampler.sample().limitMb).toBe(4096)
+    await new Promise((resolve) => setTimeout(resolve, 1050))
+    expect(sampler.sample().limitMb).toBe(2048)
+  })
+
+  it("a sample between two looks reads no limit, and nothing of a level without one", () => {
+    const cgroupRoot = tree({
+      ...v2Level("a.slice/", { current: 1 * GB }),
+      ...v2Level("a.slice/b.slice/", { max: 4 * GB, current: 1 * GB }),
+      ...v2Level("a.slice/b.slice/job.scope/", { current: 1 * GB }),
+    })
+    const procRoot = proc("0::/a.slice/b.slice/job.scope\n")
+    const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot, limitsMs: 60_000 })
+    sampler.sample()
+    const read = vi.spyOn(fs, "readFileSync")
+    const exists = vi.spyOn(fs, "existsSync")
+    expect(sampler.sample()).toMatchObject({ availMb: 3072, limitMb: 4096, psiSomeUs: 20013 })
+    expect(
+      read.mock.calls.map(([file]) =>
+        path.relative(os.tmpdir(), String(file)).split(path.sep).slice(1).join("/"),
+      ),
+    ).toEqual([
+      "meminfo",
+      "a.slice/b.slice/memory.current",
+      "a.slice/b.slice/memory.stat",
+      "pressure/memory",
+      "self/status",
+    ])
+    expect(exists).not.toHaveBeenCalled()
+  })
+
+  it.runIf(process.platform === "linux")(
+    "samplers and single samples of this process's memory share what was found",
+    () => {
+      const found = () => read.mock.calls.filter(([file]) => file === "/proc/self/cgroup").length
+      // (limits older than nothing: found now, whatever ran before)
+      sampleMemoryOnce({ maxAgeMs: 0 })
+      const read = vi.spyOn(fs, "readFileSync")
+      const a = createMemorySampler()
+      const b = createMemorySampler({ env: process.env })
+      const first = a.sample()
+      b.sample()
+      expect(sampleMemoryOnce().source).toBe(first.source)
+      expect(found()).toBe(0)
+      // (asked for: read now)
+      sampleMemoryOnce({ maxAgeMs: 0 })
+      expect(found()).toBe(1)
+      // another env, or another place to read from: a sampler of its own
+      createMemorySampler({ env: {} }).sample()
+      expect(found()).toBe(2)
+      a.close()
+      b.close()
+      b.close()
+    },
+  )
 })
 
 describe("GOATLY_TEST_MEMORY", () => {

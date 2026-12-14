@@ -441,7 +441,9 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
 export function planRenderWorkersFreed(
   options: HeapInputs & { wanted: number; batches: number },
   free: () => void,
-  memory: () => { availMb: number; ownMb: number } = sampleMemoryOnce,
+  /** `fresh`: after `free` – nothing of it may be a reading from before */
+  memory: (fresh?: boolean) => { availMb: number; ownMb: number } = (fresh) =>
+    sampleMemoryOnce(fresh ? { maxAgeMs: 0 } : {}),
 ): { count: number; heap: WorkerHeap } {
   const now = memory()
   // (as availableMemoryMb counts it)
@@ -450,7 +452,10 @@ export function planRenderWorkersFreed(
   if (planRenderWorkers({ ...options, availableMb: availableMb + now.ownMb }).count === plan.count)
     return plan
   free()
-  return planRenderWorkers({ ...options, availableMb: Math.max(0, Math.floor(memory().availMb)) })
+  return planRenderWorkers({
+    ...options,
+    availableMb: Math.max(0, Math.floor(memory(true).availMb)),
+  })
 }
 
 /** V8's heap growth (percent) of a build: by default, and while memory is plentiful */
