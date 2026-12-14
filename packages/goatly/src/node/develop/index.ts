@@ -26,7 +26,7 @@ import { inlineJson } from "../../runtime/inline-json"
 import { DATA_UPDATE_EVENT, DATA_VERSION_EVENT } from "../../runtime/data-update"
 import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
-import { slash, trailingSlashRedirect } from "../utils/paths"
+import { siteDirectory, slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
 import { hasJobsBeingCreated, waitUntilJobsCreated } from "../actions/jobs"
 import { createApp } from "./express-compat"
@@ -208,7 +208,7 @@ function publicFiles(publicDir: string) {
 export async function develop(options: DevelopOptions) {
   process.env.NODE_ENV = "development"
   if (options.reporter) reporter.setTransports(options.reporter)
-  const directory = path.resolve(options.directory)
+  const directory = siteDirectory(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
   const { queries } = await bootstrap({

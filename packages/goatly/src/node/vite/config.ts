@@ -15,6 +15,9 @@ import { getRenderer } from "../renderer"
 import { SSR_BUILD_DIR } from "../cache-layout"
 import { nodeModulesPluginNames, nodeModulesPlugins, nonSourceNodeModulesRe } from "./source-files"
 import { pluginCommonJsDeps } from "./plugin-deps"
+import { pluginCacheFilesPlugin } from "./plugin-cache-files"
+
+const hasPlugin = (name: string) => store.getState().flattenedPlugins.some((p) => p.name === name)
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -272,6 +275,7 @@ export async function createViteConfig({
       }),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      pluginCacheFilesPlugin(program.cacheDir, store.getState().flattenedPlugins),
       ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
@@ -328,6 +332,12 @@ export async function createViteConfig({
           modulePreload: { polyfill: false },
           rolldownOptions: {
             input: { app: clientEntry },
+            // gatsby-plugin-offline finds the client entry by its name `app-*.js` at the root of
+            // public/ (webpack.stats.json), as Gatsby writes it, and its service worker checks that
+            // this file is cached before it serves a page offline
+            output: hasPlugin("gatsby-plugin-offline")
+              ? { entryFileNames: "app-[hash].js" }
+              : undefined,
           },
         },
   }

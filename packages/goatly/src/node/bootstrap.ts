@@ -50,6 +50,7 @@ import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
+import { siteDirectory } from "./utils/paths"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
 
@@ -95,7 +96,7 @@ export const BOOTSTRAP_PHASES = [
 
 type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
-const GOATLY_VERSION = "0.3.3"
+const GOATLY_VERSION = "0.4.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
@@ -432,7 +433,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     phases[phase] = [phaseStart, end]
     phaseStart = end
   }
-  const directory = path.resolve(options.directory)
+  const directory = siteDirectory(options.directory)
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
   const metaFile = path.join(cacheDir, "goatly-cache.json")

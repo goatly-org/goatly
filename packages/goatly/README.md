@@ -8,7 +8,8 @@ Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
 with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
--smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links. For MDX, use
+[`@goatly/mdx`](../goatly-mdx) (MDX 3) in place of `gatsby-plugin-mdx`.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -55,12 +56,12 @@ machine, Gatsby 5.16.1 against goatly with its defaults:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **44.2 s** (2.8× faster) | **35.7 s** (3.5× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.1 s** (7.7× faster) |
 | **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.7 s** (3.2× faster) |  **7.0 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
 
-Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on Node and
+Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,579 MB with goatly on Node and
 1,592 MB on Bun. More in [Benchmarks](../../docs/benchmarks.md):
 
 - [100k+ pages](../../docs/benchmarks.md#large-sites-100k-pages): a cold build of 105,022 pages takes 274 s
@@ -94,7 +95,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.3",
+    "gatsby": "npm:goatly@^0.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -107,7 +108,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.3.3) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.4.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -137,7 +138,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.3.3`.
+`yarn add gatsby@npm:goatly@^0.4.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](../../examples/blog).)
 
@@ -831,6 +832,15 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
   `gatsby-plugin-google-tagmanager` (its `<head>` script, the `<noscript>` iframe and
   `gatsby-route-change` events), `gatsby-plugin-canonical-urls`, `gatsby-plugin-robots-txt`,
   `gatsby-plugin-remove-serviceworker`, `gatsby-transformer-yaml` and `gatsby-transformer-json`.
+- `gatsby-plugin-offline` (6.x), with `gatsby-plugin-manifest`
+  ([`test/offline.e2e.test.ts`](test/offline.e2e.test.ts)): its service worker
+  precaches the app, the app shell and the web app manifest, and serves visited and prefetched pages
+  offline. While `onPostBuild` runs, the build writes the `public/webpack.stats.json` that the
+  plugin reads (`assetsByChunkName`, from Vite's manifest: goatly doesn't use webpack) and deletes it
+  afterwards; gatsby-plugin-netlify reads it there too. The build names the client entry `app-[hash].js` at the root of `public/` (not in `assets/`) while the plugin is in
+  gatsby-config, because the plugin looks for that file. `getResourceURLsForPathname` lists a page's
+  JS and CSS with its page data, like Gatsby's. Under pnpm, add `core-js: false` to `allowBuilds`:
+  the plugin's `workbox-build` 4 installs `core-js` 2, whose install script only prints a message.
 - `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
   peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
   peer dependency warning).
@@ -884,9 +894,6 @@ slugify, as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
   imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
   the copy.
-- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
-  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
-  `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
@@ -945,7 +952,7 @@ again. More in [`docs/`](../../docs/README.md).
 ```bash
 pnpm install
 pnpm build          # build the packages (tsdown)
-pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
+pnpm test           # vitest: unit and end-to-end tests (pnpm test:unit, pnpm test:e2e)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt

@@ -419,10 +419,13 @@ function historyNavigate(to: string, options: NavigateOptions) {
   }
 }
 
-function registerServiceWorker() {
+async function registerServiceWorker() {
   if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return
   if (!runner.apiRunner("registerServiceWorker", {}).some(Boolean)) return
   if (window.location.protocol !== "https:" && window.location.hostname !== "localhost") return
+  // (once chunk-map.json is loaded: getResourceURLsForPathname lists the pages' files from it, for
+  // the service worker to cache, e.g. in gatsby-plugin-offline's onServiceWorkerActive)
+  await loader.loadChunkMap()
   navigator.serviceWorker.register(`${__BASE_PATH__}/sw.js`).then((reg) => {
     reg.addEventListener("updatefound", () => {
       runner.apiRunner("onServiceWorkerUpdateFound", { serviceWorker: reg })
@@ -502,7 +505,11 @@ export async function startClient() {
 
   const browserLoc = globalHistory.location
   const here = browserLoc.pathname + browserLoc.search
-  const pagePath = window.pagePath
+  // gatsby-plugin-offline's service worker answers navigations with the HTML of its app shell page
+  // offline: like Gatsby, the page is the URL's, and the URL stays
+  const pagePath = /^\/offline-plugin-app-shell-fallback\/?$/.test(window.pagePath ?? "")
+    ? undefined
+    : window.pagePath
   // the page of the URL: a client-only route's (production), else the URL's path
   const urlPage = normalizePagePath(findPath(browserLoc.pathname))
   const urlPath = normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
@@ -695,7 +702,7 @@ export async function startClient() {
     (replaced.find((r) => typeof r === "function") as typeof defaultRenderer | undefined) ??
     defaultRenderer
   renderer(element, container)
-  registerServiceWorker()
+  void registerServiceWorker()
 
   if (hot) {
     const refresh = async () => {

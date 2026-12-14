@@ -42,18 +42,6 @@ const THEME_CONFIG_KEYS = new Set(["plugins", "siteMetadata"])
 /** Gatsby plugins whose functionality is built into goatly. */
 const BUILT_IN_REPLACEMENTS = new Set(["gatsby-plugin-page-creator"])
 
-/** npm Gatsby plugins that cannot work with goatly, and what to do instead. */
-const UNSUPPORTED_PLUGINS = new Map<string, string>([
-  [
-    "gatsby-plugin-offline",
-    `"gatsby-plugin-offline" is not supported by goatly: it generates its service worker from webpack's build output (public/webpack.stats.json), which goatly doesn't produce.
-
-To migrate, remove it from your plugins:
-  - If the site was deployed with it, add "gatsby-plugin-remove-serviceworker" for a while. It replaces public/sw.js with a service worker that removes itself, so visitors' browsers stop serving the old cached site.
-  - To keep offline support, generate public/sw.js yourself after the build (e.g. with workbox-build in onPostBuild of your gatsby-node) and export \`registerServiceWorker = () => true\` from gatsby-browser.`,
-  ],
-])
-
 function normalizeRef(ref: PluginRef): {
   resolve: string
   options: Record<string, any>
@@ -119,8 +107,6 @@ async function resolvePluginRefs(
   const out: ResolvedPluginRef[] = []
   for (const raw of plugins) {
     const ref = normalizeRef(raw)
-    const unsupported = UNSUPPORTED_PLUGINS.get(ref.resolve)
-    if (unsupported) reporter.panic(unsupported)
     if (BUILT_IN_REPLACEMENTS.has(ref.resolve)) {
       out.push({ ...ref, info: builtInInfo(ref.resolve) })
       continue

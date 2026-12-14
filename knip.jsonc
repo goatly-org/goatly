@@ -62,7 +62,7 @@
       "ignore": ["scripts/platform.d.mts"],
       // scripts/build-native.mjs asks Homebrew where its libvips' dependencies are, on macOS, and
       // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
-      "ignoreBinaries": ["brew", "cargo-zigbuild"],
+      "ignoreBinaries": ["brew", "cargo-zigbuild", "rustup"],
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
@@ -75,6 +75,14 @@
         "test/run-original.cjs",
       ],
       "project": ["src/**", "test/**"],
+    },
+    "packages/goatly-mdx": {
+      "tsdown": false,
+      // the package's exports (gatsby-node.js loads dist/gatsby-node.js)
+      "entry": ["src/{index,gatsby-node}.ts"],
+      "project": ["src/**", "test/**"],
+      // not imported: goatly ("gatsby") is a dependency so that `pnpm -r build` builds it first
+      "ignoreDependencies": ["gatsby"],
     },
     // test fixtures: sites built by the tests
     "packages/*/test/fixtures/*": {
@@ -96,6 +104,18 @@
       "entry": ["static/*.js"],
       // kitchen-sink's local plugin, in its plugins directory
       "ignoreUnresolved": ["local-products"],
+    },
+    "packages/goatly-mdx/test/fixtures/mdx-blog": {
+      "gatsby": true,
+      // the site's local gatsby-remark plugin, in its plugins directory
+      "entry": ["plugins/*/index.js"],
+      "ignoreUnresolved": ["gatsby-remark-shout"],
+      // the MDX content and the component it imports: knip does not compile MDX
+      "ignore": ["**/*.mdx", "src/components/counter.tsx"],
+    },
+    "packages/goatly-mdx/test/fixtures/remark-plugins": {
+      "gatsby": true,
+      "ignore": ["**/*.mdx"],
     },
     "examples/*": {
       // the benchmark scripts, run by hand or by bench.mjs (see docs/benchmarks.md)

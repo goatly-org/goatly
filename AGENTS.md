@@ -44,6 +44,9 @@ package also needs a changeset (see "Versions and releases").
   for a new kind of file that no test uses, and never one that skips tests that a change can break.
 - Test files are `*.test.ts(x)` in `packages/<name>/test` or `scripts/test` (the latter run for
   any change). Change `scripts/affected-tests.mjs` together with `include` in `vitest.config.ts`.
+- A test that runs goatly or a package's CLI as a process, or drives a browser, goes in a
+  `*.e2e.test.ts(x)` file (`pnpm test:e2e`); every other file is a unit test (`pnpm test:unit`,
+  20 s timeouts). See "Development setup" in CONTRIBUTING.md.
 
 ## Versions and releases
 

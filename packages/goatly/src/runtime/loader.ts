@@ -232,6 +232,10 @@ class PageLoader {
   private prefetchDisabled: boolean | undefined
   /** chunk-map.json (build): the JS and CSS files of each page component */
   private chunkMap: Promise<Record<string, string[]> | null> | undefined
+  /** chunk-map.json, once loaded */
+  private chunkMapValue: Record<string, string[]> | null = null
+  /** the component chunk names of the pages whose page data was loaded, by page path */
+  private chunkNames = new Map<string, string>()
   private prefetchedUrls = new Set<string>()
   private componentPromises = new Map<string, Promise<any>>()
   /** page-data of 404 pages by page path (production) */
@@ -289,7 +293,10 @@ class PageLoader {
   async loadPageDataJson(rawPath: string, signal?: AbortSignal): Promise<LoadedPageData> {
     const pagePath = findPath(rawPath)
     const pageData = await fetchJson<PageData>(createPageDataUrl(pagePath), signal)
-    if (pageData) return { pageData, notFound: false }
+    if (pageData) {
+      this.chunkNames.set(pagePath, pageData.componentChunkName)
+      return { pageData, notFound: false }
+    }
     signal?.throwIfAborted()
     return { pageData: await this.notFoundPageData(rawPath, pagePath), notFound: true }
   }
@@ -543,16 +550,28 @@ class PageLoader {
     }
   }
 
-  private loadChunkMap() {
+  loadChunkMap() {
     // (develop serves modules on demand: there are no chunks)
     if (isDev) return Promise.resolve(null)
-    this.chunkMap ??= fetchJson<Record<string, string[]>>(`${__PATH_PREFIX__}/chunk-map.json`)
+    this.chunkMap ??= fetchJson<Record<string, string[]>>(`${__PATH_PREFIX__}/chunk-map.json`).then(
+      (map) => (this.chunkMapValue = map),
+    )
     return this.chunkMap
   }
 
+  /**
+   * The files of a page, like Gatsby's: its component's JS and CSS (from chunk-map.json, once
+   * loaded) and its page data. gatsby-plugin-offline caches them, and serves the page offline only
+   * when all of them are cached.
+   */
   getResourceURLsForPathname(rawPath: string): string[] {
     const pagePath = findPath(rawPath)
-    const urls = [createPageDataUrl(pagePath)]
+    const chunkName =
+      this.resources.get(pagePath)?.value?.page.componentChunkName ?? this.chunkNames.get(pagePath)
+    const urls = [
+      ...((chunkName && this.chunkMapValue?.[chunkName]) || []),
+      createPageDataUrl(pagePath),
+    ]
     // an unknown URL: the page-data of the 404 page it got, too (gatsby-plugin-offline caches them)
     const loaded = this.resources.get(pagePath)?.value
     if (loaded?.notFound) urls.push(createPageDataUrl(loaded.page.path))

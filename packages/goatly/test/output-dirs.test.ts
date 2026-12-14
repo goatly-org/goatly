@@ -2,7 +2,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
-import { createDirectoryMaker, outputDirs } from "../src/node/build/output-dirs"
+import {
+  createDirectoriesAhead,
+  createDirectoryMaker,
+  outputDirs,
+} from "../src/node/build/output-dirs"
 import { createRenderer, type RenderTask } from "../src/node/build/render-worker"
 import {
   applyTrailingSlashOption,
@@ -341,5 +345,217 @@ describe("output directories of a thread that renders the pages itself", () => {
     expect(dirs.ensure(outputDirs(pages(publicDir, 1700, 1750)))).toBeUndefined()
     expect(mkdir).not.toHaveBeenCalled()
     expect(fs.existsSync(path.join(publicDir, "page-data", "p", "1749"))).toBe(true)
+  })
+})
+
+describe("output directories made ahead by the main thread", () => {
+  type Item = { path: string; dirsMade?: boolean; built?: boolean }
+  const itemsOf = (n: number): Item[] =>
+    Array.from({ length: n }, (_, i) => ({ path: `/p/${i}/`, built: i % 7 === 3 }))
+  const dirsOf = (publicDir: string) => (item: Item) =>
+    item.built
+      ? undefined
+      : [
+          path.dirname(generateHtmlPath(publicDir, item.path)),
+          path.dirname(generatePageDataPath(publicDir, item.path)),
+        ]
+  const exists = (publicDir: string, i: number) =>
+    fs.existsSync(path.join(publicDir, "p", String(i))) &&
+    fs.existsSync(path.join(publicDir, "page-data", "p", String(i)))
+  /** a clock that moves `ms` with each synchronous mkdir, and the slices to run by hand */
+  const manual = (ms: number) => {
+    let t = 0
+    const slices: Array<() => void> = []
+    return {
+      slices,
+      now: () => t,
+      mkdirSync: (dir: string, options?: { recursive: true }) => {
+        t += ms
+        return fs.mkdirSync(dir, options)
+      },
+      schedule: (next: () => void) => void slices.push(next),
+      /** runs the slices until none is left; how many ran */
+      drain() {
+        let ran = 0
+        while (slices.length) {
+          slices.shift()!()
+          ran++
+        }
+        return ran
+      },
+    }
+  }
+
+  it("makes the directories of the items after those handed out, and tells which", () => {
+    const publicDir = freshDir()
+    const items = itemsOf(1200)
+    const clock = manual(0.001)
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+    })
+    // (nothing before it is asked)
+    expect(clock.slices).toHaveLength(0)
+    // the first 10 were handed out: the next 512 are made, not those 10
+    ahead.handedOut(10)
+    expect(clock.slices).toHaveLength(1)
+    // (asked again before it ran: one slice still)
+    ahead.handedOut(10)
+    expect(clock.slices).toHaveLength(1)
+    clock.drain()
+    for (let i = 0; i < items.length; i++) {
+      const ahead = i >= 10 && i < 522 && !items[i]!.built
+      expect(items[i]!.dirsMade === true, `item ${i}`).toBe(ahead)
+      expect(exists(publicDir, i), `item ${i}`).toBe(ahead)
+    }
+    // further: up to 512 past the next one handed out, and never past the end
+    ahead.handedOut(1000)
+    clock.drain()
+    expect(items.slice(522, 1000).some((item) => item.dirsMade)).toBe(false)
+    expect(items.slice(1000).every((item) => (item.dirsMade === true) === !item.built)).toBe(true)
+    expect(exists(publicDir, 1199)).toBe(true)
+    ahead.handedOut(1200)
+    expect(clock.slices).toHaveLength(0)
+  })
+
+  it("gives the main thread back after a slice", () => {
+    const publicDir = freshDir()
+    const items = itemsOf(600)
+    // (0.04 ms a mkdir: a slice of 0.5 ms asks for 8 items' directories at a time, and ends after them)
+    const clock = manual(0.04)
+    const mkdir = vi.spyOn(fs.promises, "mkdir")
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+    })
+    ahead.handedOut(0)
+    clock.slices.shift()!()
+    const last = items.findLastIndex((item) => item.dirsMade)
+    expect(last).toBe(7)
+    // the next slice was scheduled; meanwhile pages were handed out
+    expect(clock.slices).toHaveLength(1)
+    ahead.handedOut(100)
+    expect(clock.slices).toHaveLength(1)
+    expect(clock.drain()).toBeGreaterThan(10)
+    // (skipped: those handed out meanwhile)
+    expect(items.slice(last + 1, 100).some((item) => item.dirsMade)).toBe(false)
+    expect(items.slice(100).every((item) => (item.dirsMade === true) === !item.built)).toBe(true)
+    // (all synchronous)
+    expect(mkdir).not.toHaveBeenCalled()
+  })
+
+  it("stops with the run", () => {
+    const publicDir = freshDir()
+    const items = itemsOf(100)
+    const clock = manual(0.001)
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+    })
+    ahead.handedOut(0)
+    ahead.stop()
+    clock.drain()
+    ahead.handedOut(50)
+    expect(clock.slices).toHaveLength(0)
+    expect(items.some((item) => item.dirsMade)).toBe(false)
+    expect(fs.existsSync(publicDir)).toBe(false)
+  })
+
+  it("tells of those made through the thread pool when they are made", async () => {
+    const publicDir = freshDir()
+    const items = itemsOf(100)
+    const mkdir = vi.spyOn(fs.promises, "mkdir")
+    // (a slow disk: 2 ms a synchronous mkdir)
+    const clock = manual(2)
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+    })
+    ahead.handedOut(0)
+    await vi.waitFor(() => {
+      clock.drain()
+      expect(items.every((item) => (item.dirsMade === true) === !item.built)).toBe(true)
+    })
+    expect(mkdir).toHaveBeenCalled()
+    for (let i = 0; i < items.length; i++) expect(exists(publicDir, i)).toBe(!items[i]!.built)
+  })
+
+  it("makes no more directories while those through the thread pool are made", async () => {
+    const publicDir = freshDir()
+    const items = itemsOf(1200)
+    const real = fs.promises.mkdir.bind(fs.promises)
+    let active = 0
+    vi.spyOn(fs.promises, "mkdir").mockImplementation(async (...args) => {
+      active++
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        return await real(...args)
+      } finally {
+        active--
+      }
+    })
+    // (a slow disk: 2 ms a synchronous mkdir; the pool's mkdirs in flight at each one)
+    const clock = manual(2)
+    const meanwhile: number[] = []
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: dirsOf(publicDir),
+      made: (item) => (item.dirsMade = true),
+      ...clock,
+      mkdirSync: (dir, options) => {
+        meanwhile.push(active)
+        return clock.mkdirSync(dir, options)
+      },
+    })
+    ahead.handedOut(0)
+    clock.drain()
+    // (waiting for the pool: pages handed out meanwhile don't start a slice)
+    expect(active).toBeGreaterThan(0)
+    ahead.handedOut(10)
+    expect(clock.slices).toHaveLength(0)
+    ahead.handedOut(600)
+    await vi.waitFor(
+      () => {
+        clock.drain()
+        expect(
+          items.slice(600, 1112).every((item) => (item.dirsMade === true) === !item.built),
+        ).toBe(true)
+      },
+      { timeout: 10_000, interval: 1 },
+    )
+    // the disk was tried again (synchronously) after 1,024 directories, while none was being made
+    expect(meanwhile.length).toBeGreaterThan(8)
+    expect(meanwhile.every((n) => n === 0)).toBe(true)
+  })
+
+  it("a page whose directories it made renders without making them, to the same files", async () => {
+    const publicDir = freshDir()
+    const items = pagePaths.map((p) => ({ path: p, dirsMade: false }))
+    const ahead = createDirectoriesAhead(publicDir, items, {
+      dirsOf: (item) => outputDirs([taskFor(publicDir, item.path)]),
+      made: (item) => (item.dirsMade = true),
+      // (a fast disk: synchronous mkdirs)
+      now: () => 0,
+      schedule: (next) => next(),
+    })
+    ahead.handedOut(0)
+    expect(items.every((item) => item.dirsMade)).toBe(true)
+    expect(dirsUnder(publicDir)).toEqual(expectedDirs)
+    // (the renderer writes synchronously, see writePageFile)
+    const mkdir = vi.spyOn(fs, "mkdirSync")
+    const tasks = items.map((item) => taskFor(publicDir, item.path, { dirsMade: true }))
+    // (not even asked to make them)
+    expect(outputDirs(tasks)).toEqual([])
+    expect((await (await renderer(publicDir)).renderBatch(tasks)).errors).toEqual([])
+    expect(mkdir).not.toHaveBeenCalled()
+    const without = freshDir()
+    expect(
+      (await (await renderer(without)).renderBatch(pagePaths.map((p) => taskFor(without, p))))
+        .errors,
+    ).toEqual([])
+    expect(filesUnder(publicDir)).toEqual(filesUnder(without))
   })
 })

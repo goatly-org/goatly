@@ -7,6 +7,9 @@
 //                                                 libvips from sharp's @img/sharp-libvips-<platform>
 //                                                 package (not the system's), and resizes an image
 //                                                 (and the checks of verify for this addon)
+//   node scripts/prebuilt.mjs check <file name>   after build-native.mjs --arch, which cross-compiles
+//                                                 an addon this machine can't load: the checks of
+//                                                 verify for this addon only
 //   node scripts/prebuilt.mjs verify              before packing: native/ holds exactly the
 //                                                 prebuilt addons, each built for its platform and
 //                                                 the oldest glibc or macOS its libvips runs on, and
@@ -194,6 +197,16 @@ function checkHeader(name) {
   return { file, runsOn }
 }
 
+// a cross-compiled addon (build-native.mjs --arch), which this machine can't load: only what its
+// file says it is built for, and the oldest glibc or macOS it needs
+function check(name) {
+  if (!prebuilt.includes(name)) fail(`${name}: not a prebuilt addon (${prebuilt.join(", ")})`)
+  const { file, runsOn } = checkHeader(name)
+  console.log(
+    `${name} (${Math.round(fs.statSync(file).size / 1024)} KiB): ${runsOn} (not loaded: built for another architecture)`,
+  )
+}
+
 async function smoke(name) {
   if (!prebuilt.includes(name)) fail(`${name}: not a prebuilt addon (${prebuilt.join(", ")})`)
   if (binaryName() !== name) fail(`${name}: this machine builds ${binaryName()}`)
@@ -256,5 +269,6 @@ function verify() {
 
 const [command, arg] = process.argv.slice(2)
 if (command === "smoke" && arg) await smoke(arg)
+else if (command === "check" && arg) check(arg)
 else if (command === "verify") verify()
-else fail("usage: node scripts/prebuilt.mjs smoke <file name> | verify")
+else fail("usage: node scripts/prebuilt.mjs smoke <file name> | check <file name> | verify")

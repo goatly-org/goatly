@@ -6,6 +6,7 @@ packages:
   - packages/goatly-preact/test/fixtures/*
   - packages/goatly-devtools/test/fixtures/*
   - packages/goatly-source-filesystem/test/fixtures/*
+  - packages/goatly-mdx/test/fixtures/*
   - examples/*
   - www
 
@@ -15,6 +16,9 @@ packages:
 allowBuilds:
   lmdb: false
   msgpackr-extract: false
+  # core-js 2 (gatsby-plugin-offline > workbox-build 4, test/fixtures/offline): its postinstall only
+  # prints a message
+  core-js: false
 
 # Install native bindings for this machine only: without `libc`, pnpm installs both the glibc and
 # the musl builds on Linux.
