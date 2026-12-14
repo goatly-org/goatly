@@ -12,10 +12,12 @@ const MB = 1024 * 1024
  * Memory (MB) the process can still use now (see sampleMemoryOnce): free + reclaimable memory, the
  * lowest of the system's and every cgroup level's headroom on Linux (other processes in a container
  * count, its clean page cache is free), Activity Monitor's "available" on macOS, os.freemem()
- * elsewhere.
+ * elsewhere. What a sample doesn't read every time – the cgroup limits, macOS's `vm_stat` – may be
+ * a second or so old (the process's own growth since counts); `fresh`: read now, for a decision
+ * right after memory was freed or ran out.
  */
-export function availableMemoryMb(): number {
-  return Math.max(0, Math.floor(sampleMemoryOnce().availMb))
+export function availableMemoryMb(fresh = false): number {
+  return Math.max(0, Math.floor(sampleMemoryOnce(fresh ? { maxAgeMs: 0 } : {}).availMb))
 }
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
@@ -338,7 +340,7 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
   const ladder = heap.ladder
   const wanted = ladder[Math.min(rung, ladder.length - 1)]!
   if (rung === 0 || wanted <= ladder[0]!) return ladder[0]
-  return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb() - REPLACEMENT_RESERVE_MB))
+  return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb(true) - REPLACEMENT_RESERVE_MB))
 }
 
 /**

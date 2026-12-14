@@ -391,7 +391,7 @@ describe("cgroup levels and limits are found once in a while (Linux)", () => {
     fs.writeFileSync(max, `${3 * GB}\n`)
     expect(cached.sample()).toMatchObject({ availMb: 2048, limitMb: 4096 })
     expect(following.sample()).toMatchObject({ availMb: 1024, limitMb: 3072 })
-    // the process moved to another cgroup: likewise
+    // the process moved to another cgroup: when that is looked up again
     fs.writeFileSync(path.join(procRoot, "self/cgroup"), "0::/other.scope\n")
     expect(cached.sample()).toMatchObject({ availMb: 2048, limitMb: 4096 })
     expect(following.sample()).toMatchObject({ availMb: 1024, limitMb: 2048 })
@@ -399,15 +399,67 @@ describe("cgroup levels and limits are found once in a while (Linux)", () => {
     expect(sampleMemoryOnce(options)).toMatchObject({ availMb: 1024, limitMb: 2048 })
   })
 
-  it("the default age is a second", async () => {
-    const cgroupRoot = tree(v2Level("job.scope/", { max: 4 * GB, current: 1 * GB }))
-    const procRoot = proc("0::/job.scope\n")
-    const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot })
-    expect(sampler.sample().limitMb).toBe(4096)
-    fs.writeFileSync(path.join(cgroupRoot, "job.scope/memory.max"), `${2 * GB}\n`)
-    expect(sampler.sample().limitMb).toBe(4096)
-    await new Promise((resolve) => setTimeout(resolve, 1050))
-    expect(sampler.sample().limitMb).toBe(2048)
+  it("the default age of a limit is a second, and a move is seen within 30", () => {
+    vi.useFakeTimers({ toFake: ["performance"] })
+    try {
+      const cgroupRoot = tree({
+        ...v2Level("job.scope/", { max: 4 * GB, current: 1 * GB }),
+        ...v2Level("other.scope/", { max: 3 * GB, current: 1 * GB }),
+      })
+      const procRoot = proc("0::/job.scope\n")
+      const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot })
+      expect(sampler.sample().limitMb).toBe(4096)
+      fs.writeFileSync(path.join(cgroupRoot, "job.scope/memory.max"), `${2 * GB}\n`)
+      fs.writeFileSync(path.join(procRoot, "self/cgroup"), "0::/other.scope\n")
+      vi.advanceTimersByTime(999)
+      expect(sampler.sample().limitMb).toBe(4096)
+      vi.advanceTimersByTime(1)
+      expect(sampler.sample().limitMb).toBe(2048)
+      vi.advanceTimersByTime(28_999)
+      expect(sampler.sample().limitMb).toBe(2048)
+      vi.advanceTimersByTime(1)
+      expect(sampler.sample().limitMb).toBe(3072)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("a file that can't be read once hides no limit: what was read stays, and is read again", () => {
+    vi.useFakeTimers({ toFake: ["performance"] })
+    try {
+      const cgroupRoot = tree({
+        ...v2Level("job.scope/", { max: 2 * GB, current: 1 * GB }),
+        "job.scope/memory.pressure": psi(777),
+      })
+      const procRoot = proc("0::/job.scope\n")
+      const sampler = createMemorySampler({ ...linux, procRoot, cgroupRoot })
+      const limited = { availMb: 1024, limitMb: 2048, psiSomeUs: 777, source: "cgroup-v2" }
+      expect(sampler.sample()).toMatchObject(limited)
+      // (as when the process has too many files open)
+      const failing = (name: string) => {
+        const read = fs.readFileSync
+        return vi.spyOn(fs, "readFileSync").mockImplementation(((file: any, ...rest: any[]) => {
+          if (String(file).endsWith(name)) throw new Error("EMFILE")
+          return (read as any)(file, ...rest)
+        }) as typeof fs.readFileSync)
+      }
+      for (const name of ["memory.high", "cgroup", "memory.pressure"]) {
+        vi.advanceTimersByTime(30_000)
+        const spy = failing(name)
+        // (the pressure is read for every sample: none this once – from the same file afterwards)
+        const sample = sampler.sample()
+        expect(sample).toMatchObject({ availMb: 1024, limitMb: 2048, source: "cgroup-v2" })
+        expect(sample.psiSomeUs).toBe(name === "memory.pressure" ? undefined : 777)
+        spy.mockRestore()
+        const read = vi.spyOn(fs, "readFileSync")
+        expect(sampler.sample()).toMatchObject(limited)
+        // read again at once, not a second (or 30) later
+        expect(read.mock.calls.some(([file]) => String(file).endsWith(name))).toBe(true)
+        read.mockRestore()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("a sample between two looks reads no limit, and nothing of a level without one", () => {
@@ -422,14 +474,13 @@ describe("cgroup levels and limits are found once in a while (Linux)", () => {
     const read = vi.spyOn(fs, "readFileSync")
     const exists = vi.spyOn(fs, "existsSync")
     expect(sampler.sample()).toMatchObject({ availMb: 3072, limitMb: 4096, psiSomeUs: 20013 })
-    expect(
-      read.mock.calls.map(([file]) =>
-        path.relative(os.tmpdir(), String(file)).split(path.sep).slice(1).join("/"),
-      ),
-    ).toEqual([
-      "meminfo",
+    const files = read.mock.calls.map(([file]) =>
+      path.relative(os.tmpdir(), String(file)).split(path.sep).slice(1).join("/"),
+    )
+    expect(files.sort()).toEqual([
       "a.slice/b.slice/memory.current",
       "a.slice/b.slice/memory.stat",
+      "meminfo",
       "pressure/memory",
       "self/status",
     ])
