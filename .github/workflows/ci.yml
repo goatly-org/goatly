@@ -153,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.windows && inputs.macos && '["windows-latest", "macos-latest"]' || inputs.windows && '["windows-latest"]' || '["macos-latest"]') }}
+        os: ${{ fromJSON(inputs.windows && inputs.macos && '["avrea-windows-2025-4-vcpu", "avrea-macos-26-8-vcpu"]' || inputs.windows && '["avrea-windows-2025-4-vcpu"]' || '["avrea-macos-26-8-vcpu"]') }}
     steps:
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.
@@ -282,9 +282,9 @@ jobs:
         include:
           - { target: linux-x64-gnu, os: ubuntu-24.04 }
           - { target: linux-arm64-gnu, os: ubuntu-24.04-arm }
-          - { target: win32-x64-msvc, os: windows-2025 }
+          - { target: win32-x64-msvc, os: avrea-windows-2025-4-vcpu }
           - { target: win32-arm64-msvc, os: windows-11-arm }
-          - { target: darwin-arm64, os: macos-15 }
+          - { target: darwin-arm64, os: avrea-macos-26-8-vcpu }
           - { target: darwin-x64, os: macos-15-intel }
     env:
       ADDON: goatly-image.${{ matrix.target }}.node
@@ -435,7 +435,7 @@ jobs:
       matrix:
         # Linux always; Windows (Bun's own fs layer, a libuv fork, and worker_threads) only when
         # the workflow is started by hand with the windows input
-        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"windows-latest"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
+        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
       run:
