@@ -147,13 +147,13 @@ jobs:
   # runs when the workflow is started by hand with its input (inputs.windows and inputs.macos
   # are empty on push and pull_request, so the job is skipped there).
   os:
-    name: Windows / macOS
+    name: ${{ matrix.name || 'Windows / macOS' }}
     if: inputs.windows || inputs.macos
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.windows && inputs.macos && '["avrea-windows-2025-4-vcpu", "avrea-macos-26-8-vcpu"]' || inputs.windows && '["avrea-windows-2025-4-vcpu"]' || '["avrea-macos-26-8-vcpu"]') }}
+        include: ${{ fromJSON(inputs.windows && inputs.macos && '[{"name":"Windows","os":"avrea-windows-2025-4-vcpu"},{"name":"macOS","os":"avrea-macos-26-8-vcpu"}]' || inputs.windows && '[{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || '[{"name":"macOS","os":"avrea-macos-26-8-vcpu"}]') }}
     steps:
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.
