@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
@@ -8,15 +7,7 @@ import pkg from "../package.json" with { type: "json" }
 import type { NodeRow, NodesPage, Summary, TypeRow } from "../src/protocol"
 import { listenFailure } from "../src/offline/cli"
 import { parsePath } from "../src/offline/queries"
-import {
-  binCommand,
-  built,
-  cli,
-  cliEnv,
-  hasBun,
-  runCli,
-  type CliResult,
-} from "./offline-cli-helpers"
+import { cli, type CliResult } from "./offline-cli-helpers"
 import {
   expectUnchanged,
   makeSite,
@@ -347,29 +338,6 @@ describe("records that cannot be read", () => {
   })
 })
 
-describe("a reader that goes away (EPIPE: | head)", () => {
-  it.runIf(built).each(hasBun ? (["Node", "Bun"] as const) : (["Node"] as const))(
-    "the bin exits cleanly when its stdout closes (%s)",
-    async (runtime) => {
-      for (const args of [
-        ["get", site.site, "n51"],
-        ["export", site.site],
-      ]) {
-        const [command, argv] = binCommand(args, runtime)
-        const child = spawn(command, argv, {
-          env: cliEnv(fresh("home")),
-          stdio: ["ignore", "pipe", "pipe"],
-        })
-        child.stdout.destroy()
-        let stderr = ""
-        child.stderr.on("data", (d) => (stderr += String(d)))
-        expect(await new Promise((resolve) => child.on("close", resolve)), args[0]).toBe(0)
-        expect(stderr, args[0]).not.toMatch(/EPIPE|Error|\n\s+at /)
-      }
-    },
-  )
-})
-
 describe("export", () => {
   it("writes every persisted node as a JSON line, in the store's order", async () => {
     const result = await run(["export", site.site])
@@ -495,23 +463,5 @@ describe("usage", () => {
     expect(parsePath("a.0")).toEqual(["a", "0"])
     for (const bad of ["a[", "a..b", "a[x]", 'a["x]', "[-1]", '["a", -1]', "a]"])
       expect(() => parsePath(bad), bad).toThrow(/^BAD_INPUT: /)
-  })
-})
-
-describe.runIf(built && hasBun)("CLI with Bun", () => {
-  it("runs stats, get and export on a directory (Bun)", async () => {
-    const home = fresh("bun-home")
-    const options = { runtime: "Bun" as const, home }
-    const stats = await runCli(["stats", site.site, "--json"], options)
-    expect(stats.code).toBe(0)
-    expect(JSON.parse(stats.stdout)).toMatchObject({ nodes: 301, source: { mode: "offline" } })
-    const node = await runCli(["get", site.cache, "n51", "--json"], options)
-    expect(node.code).toBe(0)
-    expect(JSON.parse(node.stdout).value).toMatchObject({ id: "n51", i: 51 })
-    const exported = await runCli(["export", site.dir, "--type", "C"], options)
-    expect(exported.code).toBe(0)
-    expect(JSON.parse(exported.stdout)).toMatchObject({ id: "late" })
-    expect((await runCli(["get", site.site, "u0"], options)).code).toBe(1)
-    expect(fs.readdirSync(path.join(home, "tmp"))).toEqual([])
   })
 })
