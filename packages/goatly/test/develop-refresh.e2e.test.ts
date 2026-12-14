@@ -29,7 +29,10 @@ const count = (api) => {
 const slow = async (step) => {
   if (!fs.existsSync("slow.json")) return
   fs.writeFileSync(step + ".started", "")
-  while (!fs.existsSync(step + ".go")) await new Promise((resolve) => setTimeout(resolve, 10))
+  for (const end = Date.now() + 60_000; !fs.existsSync(step + ".go"); ) {
+    if (Date.now() > end) throw new Error(step + ": the test did not go on")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }
 export const createSchemaCustomization = async ({ actions }) => {
   if (count("createSchemaCustomization") > 1) await slow("customization")
@@ -118,7 +121,12 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
 
   it("keeps serving the current schema and resolver context while it reloads", async () => {
     const started = (step: string) =>
-      expect.poll(() => fs.existsSync(path.join(dir, `${step}.started`))).toBe(true)
+      expect
+        .poll(() => fs.existsSync(path.join(dir, `${step}.started`)), {
+          message: `the slow ${step} hook started`,
+          timeout: 45_000,
+        })
+        .toBe(true)
     const go = (step: string) => fs.writeFileSync(path.join(dir, `${step}.go`), "")
     const probe = () =>
       graphql(`
@@ -150,10 +158,9 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
       expect((await probe()).data).toEqual(served)
     } finally {
       // (also when a check failed: the refresh must end)
+      fs.rmSync(path.join(dir, "slow.json"))
       for (const step of ["customization", "sourcing"]) go(step)
       expect((await refresh).status).toBe(200)
-      const markers = ["customization", "sourcing"].flatMap((s) => [`${s}.started`, `${s}.go`])
-      for (const file of ["slow.json", ...markers]) fs.rmSync(path.join(dir, file), { force: true })
     }
     await expect
       .poll(

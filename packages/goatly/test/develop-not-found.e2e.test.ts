@@ -189,10 +189,11 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
         async () => (await fetch(url("/data/four/"), { headers: { accept: "text/html" } })).status,
       )
       .toBe(200)
-    // the page asked after the update, and the dev server handled the question: it answers
-    // another question on the same websocket after it (an answer "found" would have come first).
-    // (`page.evaluate` gets a string: Vitest would transform the `import()` of a function.)
-    await expect.poll(() => questions).toBeGreaterThan(asked)
+    await expect
+      .poll(() => questions, { message: "the page asked after the update" })
+      .toBeGreaterThan(asked)
+    // A round trip on the page's websocket: the server handled the question, and an answer
+    // "found" would have come first. (A string: Vitest would transform a function's `import()`.)
     await other.page.evaluate(`import("/@vite/client").then(({ createHotContext }) => {
       const hot = createHotContext("/__test-probe")
       return new Promise((resolve, reject) => {

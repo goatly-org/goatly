@@ -42,17 +42,9 @@ export function waitForOutput(child: ChildProcess, text: string, name: string) {
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${name} did not start:\n${output}`)), 60_000)
     let output = ""
-    // (develop moves to the next port when its port is in use: the test would talk to the server
-    // of another process on it)
-    const inUse = () => {
-      if (!/Port \d+ is in use/.test(output)) return false
-      clearTimeout(timer)
-      reject(new Error(`${name}: its port is in use:\n${output}`))
-      return true
-    }
     const onData = (d: unknown) => {
       output += String(d)
-      if (!inUse() && output.includes(text)) {
+      if (output.includes(text)) {
         clearTimeout(timer)
         resolve()
       }
@@ -60,7 +52,12 @@ export function waitForOutput(child: ChildProcess, text: string, name: string) {
     child.stdout!.on("data", onData)
     child.stderr!.on("data", (d) => {
       output += String(d)
-      inUse()
+      // (develop moves to the next port when its port is in use, `reporter.warn` in
+      // src/node/develop/index.ts: the test would talk to another process's server on it)
+      if (/Port \d+ is in use/.test(output)) {
+        clearTimeout(timer)
+        reject(new Error(`${name}: its port is in use:\n${output}`))
+      }
     })
     child.on("exit", (code) => reject(new Error(`${name} exited with ${code}:\n${output}`)))
   })
@@ -123,39 +120,41 @@ export function removeSite(dir: string) {
   }
 }
 
-/** ports each test process can take (see freePort) */
-const PORTS_PER_POOL = 100
-const poolId = Number(process.env.VITEST_POOL_ID)
-let nextPort = Number.isInteger(poolId) && poolId > 0 ? 15_000 + poolId * PORTS_PER_POOL : 0
-const lastPort = nextPort + PORTS_PER_POOL - 1
-
-/** whether a server can listen on `port` (on all interfaces: develop's `localhost` is either) */
-function canListen(port: number) {
-  return new Promise<number | undefined>((resolve) => {
-    const server = net.createServer()
-    server.once("error", () => resolve(undefined))
-    server.listen(port, () => {
-      const { port } = server.address() as net.AddressInfo
-      server.close(() => resolve(port))
-    })
-  })
-}
+const PORTS = 100
+const pool = Number(process.env.VITEST_POOL_ID ?? 1)
+let nextPort = 15_000 + pool * PORTS
+const lastPort = nextPort + PORTS - 1
+let lastError: string | undefined
 
 /**
- * A port for a server that a test starts (develop, serve), in place of a fixed one: test files run
- * in parallel, and a fixed port can be another file's, or a server's left over.
- *
- * Each vitest worker (`VITEST_POOL_ID`) takes its ports from a range of its own, so the files that
- * run at the same time never get the same port, and the ports are below the OS's ephemeral range,
- * so an outgoing connection (fetch, the browser) doesn't take one before the server listens. A port
- * a server of another process listens on is skipped. (Without a pool id: a port the OS picks.)
- * Another process can still take the port before the test's server does: serve then exits, and
- * develop says so (waitForOutput fails at once), instead of moving to the next port.
+ * A port for a server that a test starts (develop, serve). Test files run in parallel: each vitest
+ * worker takes ports from a range of its own, below the OS's ephemeral range (outgoing connections
+ * don't take them), and skips a port in use. A port taken in between shows up as "port in use"
+ * (develop: waitForOutput) or as serve's exit.
  */
 export async function freePort(): Promise<number> {
-  if (nextPort === 0) return (await canListen(0))!
-  for (; nextPort <= lastPort; nextPort++) if (await canListen(nextPort)) return nextPort++
-  throw new Error(`no free port left for test worker ${poolId}`)
+  while (nextPort <= lastPort) {
+    const port = nextPort++
+    if (await isFree(port)) return port
+  }
+  throw new Error(`no free port left for test worker ${pool} (last error: ${lastError})`)
+}
+
+/** free on the addresses `localhost` can be (a wildcard listen doesn't see them on macOS) */
+const isFree = async (port: number) =>
+  (await canListen(port, "127.0.0.1")) && (await canListen(port, "::1"))
+
+function canListen(port: number, host: string) {
+  return new Promise<boolean>((resolve) => {
+    const server = net.createServer()
+    // free when the address doesn't exist (no IPv6); any other error (EADDRINUSE, or EACCES for a
+    // port Windows reserves): not free
+    server.once("error", (e: NodeJS.ErrnoException) => {
+      lastError = e.code
+      resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT")
+    })
+    server.listen(port, host, () => server.close(() => resolve(true)))
+  })
 }
 
 /** writes files into a directory, by their relative paths */
