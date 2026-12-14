@@ -879,7 +879,7 @@ export async function develop(options: DevelopOptions) {
     "ADD_CHILD_NODE_TO_PARENT_NODE",
   ]) {
     emitter.on(type, (action: any) => {
-      // (the changes a refresh makes itself, until it checked the node changes)
+      // (a refresh's own changes come before it checked the node changes)
       if ((refreshing && !nodesChecked) || isInternal(action)) return
       if (refreshing) queued = true
       else scheduleRefresh()

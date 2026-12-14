@@ -17,29 +17,29 @@ import {
 
 const documentCache = new Map<
   string,
-  { schema: string; document: DocumentNode; errors: readonly GraphQLError[] }
+  { fingerprint: string; document: DocumentNode; errors: readonly GraphQLError[] }
 >()
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
 
-function prepare(query: string, graphqlSchema: GraphQLSchema) {
+function prepare(query: string, schema: GraphQLSchema) {
   // (valid for a schema built again with the same types, e.g. develop's on a data change)
-  const schema = schemaFingerprint(graphqlSchema)
+  const fingerprint = schemaFingerprint(schema)
   const cached = documentCache.get(query)
-  if (cached && cached.schema === schema) return cached
+  if (cached && cached.fingerprint === fingerprint) return cached
   let document: DocumentNode
   try {
     document = parse(query)
   } catch (e) {
     const entry = {
-      schema,
+      fingerprint,
       document: { kind: "Document", definitions: [] } as any,
       errors: [e as GraphQLError],
     }
     documentCache.set(query, entry)
     return entry
   }
-  const errors = validate(graphqlSchema, document, rules)
-  const entry = { schema, document, errors }
+  const errors = validate(schema, document, rules)
+  const entry = { fingerprint, document, errors }
   documentCache.set(query, entry)
   return entry
 }
