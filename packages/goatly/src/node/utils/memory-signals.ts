@@ -420,10 +420,11 @@ function darwinSource() {
   const record = (out: string, ownMb: number, t: number) => {
     const availMb = parseVmStatAvailableMb(out, os.totalmem())
     if (availMb === undefined) return undefined
-    const read = { availMb, ownMb, t }
-    // (a background run that began before a synchronous one arrives after it: the later one counts)
-    if (!(reading && reading.t > t)) reading = read
-    return read
+    const taken = { availMb, ownMb, t }
+    // (a background run that began before a synchronous one arrives after it: the later one stays,
+    // also for a sampler that opened in between)
+    if (!reading || reading.t <= t) reading = taken
+    return taken
   }
   const next = () => {
     const ownMb = rssMb()
@@ -469,6 +470,7 @@ function darwinSource() {
       }
     },
     start() {
+      // (counted once the run has started: when execFile throws, the next sampler starts one)
       if (samplers === 0) next()
       samplers++
     },
@@ -490,11 +492,14 @@ let darwinShared: ReturnType<typeof darwinSource> | undefined
  * A sampler of the thread's source on macOS. `poll`: it keeps `vm_stat` running in the background
  * until it is closed, and its samples are of what was read since it opened – its first one runs
  * `vm_stat` synchronously when that is nothing yet (the background run has not answered, or the
- * event loop was kept from it). Without `poll`: every sample runs `vm_stat`.
+ * event loop was kept from it). Without `poll`: every sample runs `vm_stat`, and the open
+ * samplers read from that too. The pressure level of either is the background's last one.
  */
 function darwinSampler(poll: boolean): MemorySampler {
+  // (no source of its own to keep: one lives as long as its loop)
+  const single = () => (darwinShared ?? darwinSource()).sample(Infinity, true)
+  if (!poll) return { sample: single, close() {} }
   const source = (darwinShared ??= darwinSource())
-  if (!poll) return { sample: () => source.sample(Infinity, true), close() {} }
   // (taken before the background run starts: that is a reading since it opened)
   const since = performance.now()
   source.start()

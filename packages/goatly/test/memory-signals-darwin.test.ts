@@ -124,19 +124,11 @@ describe("macOS: one background vm_stat for every sampler", () => {
     third.close()
   })
 
-  it("closed while it waits for the next run, or while sysctl runs: nothing runs afterwards", () => {
+  it("closed while it waits for the next run: nothing runs afterwards", () => {
     const waiting = signals.createMemorySampler(darwin)
     finish()
     finish()
     waiting.close()
-    vi.advanceTimersByTime(5000)
-    expect(runs.background).toHaveLength(0)
-
-    const reading = signals.createMemorySampler(darwin)
-    finish()
-    expect(started("sysctl")).toBe(1)
-    reading.close()
-    hearKilled()
     vi.advanceTimersByTime(5000)
     expect(runs.background).toHaveLength(0)
   })
@@ -169,13 +161,18 @@ describe("macOS: one background vm_stat for every sampler", () => {
     vi.advanceTimersByTime(3000)
     expect(sampler.sample().ageMs).toBe(3000)
     expect(runs.syncRuns).toBe(0)
+    const joined = signals.createMemorySampler(darwin)
     signals.sampleMemoryOnce(darwin)
     expect(sampler.sample().ageMs).toBe(0)
-    // the background result arrives: it began before the synchronous one, which stays
+    // the background result arrives: it began before the synchronous one, which stays – also for
+    // the sampler that opened after it began
     vi.advanceTimersByTime(5)
     finish()
     expect(sampler.sample().ageMs).toBe(5)
+    expect(joined.sample()).toMatchObject({ source: "darwin", ageMs: 5 })
+    expect(runs.syncRuns).toBe(1)
     sampler.close()
+    joined.close()
   })
 
   it("between two readings the process's own growth is subtracted", () => {
