@@ -430,7 +430,7 @@ describe("schema", () => {
         contextValue: createGraphQLContext("/"),
       }) as Promise<any>
     const first = run()
-    await resolving
+    await Promise.race([resolving, first])
     // a node is created while the query waits for its resolvers
     await createNode(node("Item", "i3", { n: 3 }))
     waitForGate = false

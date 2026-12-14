@@ -46,7 +46,7 @@ exports.createPages = async ({ getNodesByType }) => {
     throw new Error("cache-probe: failing build")
   }
 }
-/** waits until \`key\` is in a cache file that is not committed (the run's), as the test reads it */
+/** waits until \`key\` is in a cache file that is not committed (the run's): uncommittedValues() */
 async function written(key) {
   const { DatabaseSync } = require("node:sqlite")
   const lsm = path.join(process.cwd(), ".cache/caches-lsm")
@@ -263,7 +263,8 @@ describe("e2e: plugin cache lifecycle", () => {
     // fails before its nodes are persisted
     expect(() => build("8", { CACHE_PROBE_ITEMS: "1,2,3,4,5", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("8", "createPages").items).toEqual([1, 2, 3, 4, 5])
-    // (the write-behind wrote since = 5 into the run's file before the build failed)
+    // (the write-behind wrote since = 5 into the run's file before the build failed: the plugin
+    // waits for that)
     expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([5])
     // the nodes of build 7 are restored: the source plugin must resume from since = 3
     build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })

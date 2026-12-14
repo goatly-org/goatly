@@ -134,7 +134,6 @@ describe.each([
       stdio: pipeStdio,
       env: { ...process.env, GOATLY_SILENT: "" },
     })
-    // (on its own port: develop takes the next one when the port is in use)
     await waitForOutput(child, `:${port}/___graphql`, "dev server")
   })
   afterAll(async () => {

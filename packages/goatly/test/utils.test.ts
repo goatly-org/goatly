@@ -1362,7 +1362,7 @@ describe("watchGarbageCollections", () => {
       const majors = seen.filter((collection) => collection.major).length
       collectGarbage(false)
       collectGarbage(true)
-      // (none is reported: a turn of the event loop is enough to see that one was)
+      // (a collection would be reported within a turn of the event loop)
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(seen.filter((collection) => collection.major).length).toBe(majors)
     } finally {
