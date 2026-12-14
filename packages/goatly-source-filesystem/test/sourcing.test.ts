@@ -256,7 +256,8 @@ describe("sourceNodes", () => {
       },
     )
     vi.unstubAllEnvs()
-    await vi.waitFor(() => expect(created).toContain(late))
+    // (a File node's absolutePath has forward slashes)
+    await vi.waitFor(() => expect(created).toContain(late.replaceAll("\\", "/")))
   })
 
   it("publicURL: fails the query when the file can't be copied (no panic)", () => {

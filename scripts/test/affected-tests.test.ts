@@ -21,7 +21,9 @@ afterAll(() => {
 
 /** a directory with `files` (path → text, or an object written as JSON) */
 function directory(files: Record<string, unknown>) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-affected-"))
+  // (with long names: Vitest finds the test files by them, and lists them relative to the working
+  // directory, which would otherwise keep the 8.3 short names of %TEMP% on Windows)
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-affected-")))
   temporary.push(dir)
   write(dir, files)
   return dir

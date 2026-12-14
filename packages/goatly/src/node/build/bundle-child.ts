@@ -6,11 +6,10 @@ import type { BundleInput, BundlerInit, FromBundler, ToBundler, BuildStage } fro
  * `init`, bundles when it sends `bundle`, then exits – which gives Rolldown's memory back.
  */
 function main() {
-  // the main process is gone (e.g. it failed): nothing to bundle for
+  // the main process disconnects once it has the result ("done" or "error"), or it is gone (e.g. it
+  // failed): nothing (more) to bundle for
   let finished = false
-  process.on("disconnect", () => {
-    if (!finished) process.exit(1)
-  })
+  process.on("disconnect", () => process.exit(finished ? 0 : 1))
   const send = (msg: FromBundler) =>
     new Promise<void>((resolve) => {
       if (!process.connected) return resolve()
@@ -20,7 +19,8 @@ function main() {
   const fail = async (e: unknown) => {
     const { serializeError } = await import("./bundle-process")
     await send({ type: "error", error: serializeError(e) })
-    process.exit(1)
+    // (exits once disconnected, see above)
+    if (!process.connected) process.exit(1)
   }
   // (listening before anything is awaited: no message is missed)
   process.on("message", (msg: ToBundler) => {
@@ -38,7 +38,8 @@ function main() {
           finishCaches()
           finished = true
           await send({ type: "done", ...result })
-          process.exit(0)
+          // (exits once disconnected, see above)
+          if (!process.connected) process.exit(0)
         } catch (e) {
           await fail(e)
         }
