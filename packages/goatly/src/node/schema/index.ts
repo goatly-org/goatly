@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -6,6 +7,7 @@ import {
   isNamedType,
   isSpecifiedScalarType,
   parse,
+  printSchema,
   type GraphQLSchema,
 } from "../gql"
 import {
@@ -63,6 +65,20 @@ let currentContext: Record<string, unknown> | null = null
 export function getSchema(): GraphQLSchema {
   if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
   return currentSchema
+}
+
+const fingerprints = new WeakMap<GraphQLSchema, string>()
+/**
+ * A hash of the schema's types as SDL (what validating a query depends on): the same for a schema
+ * built again from the same types, as develop does on every data change.
+ */
+export function schemaFingerprint(schema: GraphQLSchema): string {
+  let fingerprint = fingerprints.get(schema)
+  if (fingerprint === undefined) {
+    fingerprint = crypto.createHash("sha1").update(printSchema(schema)).digest("hex")
+    fingerprints.set(schema, fingerprint)
+  }
+  return fingerprint
 }
 
 /**
