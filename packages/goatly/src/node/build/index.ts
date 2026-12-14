@@ -356,13 +356,16 @@ async function runBuild(
   const prepareRender = (cssCodeSplit: boolean) => {
     const manifest = readManifest(publicDir)
     fs.rmSync(path.join(publicDir, ".vite"), { recursive: true, force: true })
+    const assets = new AssetResolver(manifest, program.directory, base, cssCodeSplit)
+    const components = getPageComponents()
     fs.writeFileSync(
       path.join(publicDir, "chunk-map.json"),
-      JSON.stringify(
-        new AssetResolver(manifest, program.directory, base, cssCodeSplit).chunkMap(
-          getPageComponents(),
-        ),
-      ),
+      JSON.stringify(assets.chunkMap(components)),
+    )
+    // (read by plugins, such as gatsby-plugin-offline in onPostBuild)
+    fs.writeFileSync(
+      path.join(publicDir, "webpack.stats.json"),
+      JSON.stringify(assets.webpackStats(components)),
     )
     const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")

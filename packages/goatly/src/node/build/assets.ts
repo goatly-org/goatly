@@ -162,6 +162,38 @@ export class AssetResolver {
    * without running page code. (Not the stylesheet of a build without CSS code splitting: every
    * page has it already.)
    */
+  /**
+   * Gatsby's `webpack.stats.json`, as far as plugins read it: `assetsByChunkName`, the files of the
+   * client entry (`app`) and of each page component, relative to public/. gatsby-plugin-offline
+   * precaches the entry's files and looks for its file by the name `app-*.js` at the root (see
+   * `entryFileNames` in vite/config.ts). `webpack-runtime` has no file of its own here.
+   */
+  webpackStats(components: Map<string, string>): { assetsByChunkName: Record<string, string[]> } {
+    const js = new Set<string>()
+    const css = new Set<string>()
+    const seen = new Set<string>()
+    if (this.cssBundle) css.add(this.cssBundle)
+    this.collect(this.entryKey, js, css, seen)
+    const assetsByChunkName: Record<string, string[]> = {
+      app: [...js, ...css],
+      "webpack-runtime": [],
+    }
+    for (const [chunkName, componentPath] of components) {
+      const key = this.keyFor(componentPath)
+      if (!key) continue
+      const files = { js: new Set<string>(), css: new Set<string>() }
+      this.collect(key, files.js, files.css, new Set(seen))
+      assetsByChunkName[chunkName] = [...files.js, ...[...files.css].filter((c) => !css.has(c))]
+    }
+    // gatsby-plugin-offline precaches its app shell's files by this name (Gatsby's HTML also lists
+    // them as scripts, which it precaches too; goatly's as modulepreloads, which it doesn't read)
+    const appShell =
+      assetsByChunkName["component---cache-caches-gatsby-plugin-offline-app-shell-js"]
+    if (appShell)
+      assetsByChunkName["component---node-modules-gatsby-plugin-offline-app-shell-js"] = appShell
+    return { assetsByChunkName }
+  }
+
   chunkMap(components: Map<string, string>): Record<string, string[]> {
     const entryJs = new Set<string>()
     const entryCss = new Set<string>()
