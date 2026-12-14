@@ -63,7 +63,7 @@ beforeEach(async () => {
 })
 afterEach(() => vi.useRealTimers())
 
-describe("macOS: one vm_stat for every sampler and single sample", () => {
+describe("macOS: one background vm_stat for every sampler", () => {
   it("two samplers share the background run; it stops when the last one closes", () => {
     const a = signals.createMemorySampler(darwin)
     const b = signals.createMemorySampler(darwin)
@@ -110,23 +110,18 @@ describe("macOS: one vm_stat for every sampler and single sample", () => {
     expect(signals.sampleMemoryOnce(darwin).pressureLevel).toBeUndefined()
   })
 
-  it("a single sample runs no vm_stat while the background run keeps the reading fresh", () => {
+  it("a single sample runs vm_stat, as ever – and the samplers have its reading", () => {
     const sampler = signals.createMemorySampler(darwin)
     finish()
     finish()
     sampler.sample()
-    for (let i = 0; i < 5; i++) {
-      expect(signals.sampleMemoryOnce(darwin)).toMatchObject({ source: "darwin", ageMs: i * 250 })
-      vi.advanceTimersByTime(250)
-    }
+    // the event loop is kept from the background run's result: a sampler's samples get older
+    vi.advanceTimersByTime(3000)
+    expect(sampler.sample().ageMs).toBe(3000)
     expect(runs.sync).toBe(0)
-    // the event loop was kept from the background run's result: the reading is too old for a
-    // single sample (not for the sampler's own, as before)
-    vi.advanceTimersByTime(1000)
-    expect(sampler.sample().ageMs).toBe(2250)
-    expect(runs.sync).toBe(0)
+    expect(signals.sampleMemoryOnce(darwin)).toMatchObject({ source: "darwin", ageMs: 0 })
     expect(signals.sampleMemoryOnce(darwin).ageMs).toBe(0)
-    expect(runs.sync).toBe(1)
+    expect(runs.sync).toBe(2)
     // the background result arrives: it began before the synchronous one, which stays
     vi.advanceTimersByTime(5)
     finish()
@@ -134,26 +129,28 @@ describe("macOS: one vm_stat for every sampler and single sample", () => {
     sampler.close()
   })
 
-  it("without a sampler: a single sample runs vm_stat when the last reading is too old, or when asked", () => {
-    expect(signals.sampleMemoryOnce(darwin)).toMatchObject({ source: "darwin", ageMs: 0 })
-    vi.advanceTimersByTime(1500)
-    signals.sampleMemoryOnce(darwin)
-    expect(runs.sync).toBe(1)
-    expect(signals.sampleMemoryOnce({ ...darwin, fresh: true }).ageMs).toBe(0)
-    expect(runs.sync).toBe(2)
-    vi.advanceTimersByTime(1501)
-    signals.sampleMemoryOnce(darwin)
-    expect(runs.sync).toBe(3)
-    expect(runs.background).toHaveLength(0)
+  it("between two readings the process's own growth is subtracted", () => {
+    let rss = 1000 * 1024 * 1024
+    const usage = vi.spyOn(process.memoryUsage, "rss").mockImplementation(() => rss)
+    const sampler = signals.createMemorySampler(darwin)
+    const read = sampler.sample()
+    rss += 300 * 1024 * 1024
+    expect(sampler.sample()).toMatchObject({ availMb: read.availMb - 300, ownMb: 1300 })
+    sampler.close()
+    usage.mockRestore()
   })
 
-  it("a sampler's first sample is no older than a single one, whatever another sampler left", () => {
+  it("a sampler's first sample is no older than a second and a half, whatever another one left", () => {
     const first = signals.createMemorySampler(darwin)
     finish()
     finish()
     first.sample()
+    vi.advanceTimersByTime(1499)
+    const young = signals.createMemorySampler(darwin)
+    expect(young.sample().ageMs).toBe(1499)
+    expect(runs.sync).toBe(0)
     // the event loop was busy for 4 s: the background run was not heard of
-    vi.advanceTimersByTime(4000)
+    vi.advanceTimersByTime(2501)
     expect(first.sample().ageMs).toBe(4000)
     const second = signals.createMemorySampler(darwin)
     expect(second.sample().ageMs).toBe(0)
@@ -162,8 +159,7 @@ describe("macOS: one vm_stat for every sampler and single sample", () => {
     vi.advanceTimersByTime(2000)
     expect(second.sample().ageMs).toBe(2000)
     expect(runs.sync).toBe(1)
-    first.close()
-    second.close()
+    for (const sampler of [first, young, second]) sampler.close()
   })
 
   it("a vm_stat that fails: os.freemem(), one synchronous run per sampler, the loop goes on", () => {
@@ -177,12 +173,10 @@ describe("macOS: one vm_stat for every sampler and single sample", () => {
     expect(runs.sync).toBe(1)
     vi.advanceTimersByTime(1000)
     expect(started("vm_stat")).toBe(1)
-    // it works again: the reading of the background
+    // it works again: the reading of the background – which is not a single sample's
     finish()
     expect(sampler.sample().source).toBe("darwin")
-    // a reading too old for a single sample, and none to be had: the old one, with its age
-    vi.advanceTimersByTime(5000)
-    expect(signals.sampleMemoryOnce(darwin)).toMatchObject({ source: "darwin", ageMs: 5000 })
+    expect(signals.sampleMemoryOnce(darwin).source).toBe("os")
     expect(runs.sync).toBe(2)
     sampler.close()
   })

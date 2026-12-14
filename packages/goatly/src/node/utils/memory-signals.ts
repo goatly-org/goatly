@@ -18,10 +18,10 @@ const SYSCTL = "/usr/sbin/sysctl"
 /** how often macOS's `vm_stat` runs in the background (ms; one run takes ~10 ms) */
 const VM_STAT_INTERVAL_MS = 1000
 /**
- * the oldest `vm_stat` reading (ms) a single sample, or a sampler's first one, is made of: one and
- * a half of the background's intervals – while that runs, they start no `vm_stat` of their own
+ * the oldest `vm_stat` reading (ms) a sampler's first sample is made of: one and a half of the
+ * background's intervals – while that runs as it should, the sample starts no `vm_stat` of its own
  */
-const ONCE_MAX_AGE_MS = 1.5 * VM_STAT_INTERVAL_MS
+const FIRST_MAX_AGE_MS = 1.5 * VM_STAT_INTERVAL_MS
 
 type MemorySource = "cgroup-v2" | "cgroup-v1" | "meminfo" | "darwin" | "os" | "test"
 
@@ -60,18 +60,6 @@ export interface MemorySamplerOptions {
   /** where cgroups are mounted, /sys/fs/cgroup (for tests) */
   cgroupRoot?: string
   platform?: NodeJS.Platform
-}
-
-/** what a sampler reads from – on macOS one for all of them (see darwinSource) */
-interface SampleSource {
-  /**
-   * `maxAgeMs` (macOS): the oldest `vm_stat` reading the sample may be made of – an older one is
-   * read again, synchronously
-   */
-  sample(progress?: { queried: number }, maxAgeMs?: number): MemorySample
-  /** a sampler opened, or closed: what runs in the background (macOS) runs while one is open */
-  start?(): void
-  stop?(): void
 }
 
 /** a cgroup level whose memory limit applies to this process: its own, or an ancestor */
@@ -417,19 +405,17 @@ function linuxSampler(options: MemorySamplerOptions): MemorySampler {
 
 /**
  * macOS: `vm_stat` (Activity Monitor's available memory) runs every second in the background
- * while a sampler is open (`start`, `stop`) – one run for all samplers of a thread: the build's
- * heap growth and its adaptive pool each have one, and the planners' single samples take its
- * reading, too; in between, the process's own growth since is
- * subtracted. A sample that asks for a reading no older than `maxAgeMs` runs it synchronously when
- * there is none, or an older one (nothing runs in the background, or the event loop was kept from
- * it). After each background run, `sysctl` reads the memory pressure level (macOS compresses and
- * swaps out idle memory before it runs out: the level, not the available memory, says when that
- * slows the system down).
+ * while a sampler is open (`start`, `stop`) – one run for all samplers of a thread (the build's
+ * heap growth and its adaptive pool each have one); in between, the process's own growth since is
+ * subtracted. A sample that asks for a reading younger than `maxAgeMs` runs it synchronously when
+ * there is none, or an older one (os.freemem() when that fails). After each background run, `sysctl` reads the memory pressure
+ * level (macOS compresses and swaps out idle memory before it runs out: the level, not the
+ * available memory, says when that slows the system down).
  */
-function darwinSource(): SampleSource {
+function darwinSource() {
   let reading: { availMb: number; ownMb: number; t: number } | undefined
   let pressureLevel: MemorySample["pressureLevel"]
-  /** the samplers open, and the background loops started so far: a stopped one ends by its number */
+  /** the samplers open, and the background loops stopped so far: a stopped one ends by its number */
   let samplers = 0
   let run = 0
   let timer: NodeJS.Timeout | undefined
@@ -449,7 +435,6 @@ function darwinSource(): SampleSource {
       const args = ["-n", "kern.memorystatus_vm_pressure_level"]
       child = execFile(SYSCTL, args, { encoding: "utf8", timeout: 2000 }, (failed, level) => {
         if (id !== run) return
-        child = undefined
         pressureLevel = failed ? undefined : parsePressureLevel(level)
         timer = setTimeout(() => next(id), VM_STAT_INTERVAL_MS)
         timer.unref()
@@ -457,18 +442,23 @@ function darwinSource(): SampleSource {
     })
   }
   return {
-    sample(_progress, maxAgeMs = Infinity) {
+    sample(maxAgeMs: number): MemorySample {
       const t = performance.now()
-      if (reading ? t - reading.t > maxAgeMs : maxAgeMs < Infinity) {
+      let failed = !reading
+      if (maxAgeMs < Infinity && !(reading && t - reading.t < maxAgeMs)) {
+        const last = reading
         try {
           const ownMb = rssMb()
           const at = performance.now()
           record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, at)
         } catch {}
+        // (no reading young enough to be had: none, as when there never was one)
+        failed = reading === last
       }
       const ownMb = rssMb()
       const limitMb = totalMb()
-      if (!reading) return { t, availMb: os.freemem() / MB, ownMb, limitMb, ageMs: 0, source: "os" }
+      if (!reading || failed)
+        return { t, availMb: os.freemem() / MB, ownMb, limitMb, ageMs: 0, source: "os" }
       return {
         t,
         availMb: Math.max(0, reading.availMb - (ownMb - reading.ownMb)),
@@ -480,7 +470,7 @@ function darwinSource(): SampleSource {
       }
     },
     start() {
-      if (samplers++ === 0) next(++run)
+      if (samplers++ === 0) next(run)
     },
     stop() {
       if (--samplers > 0) return
@@ -489,6 +479,33 @@ function darwinSource(): SampleSource {
       child?.kill()
       // (the pressure level is only read in the background: none without it)
       pressureLevel = undefined
+    },
+  }
+}
+
+/** what every sampler of this thread reads from on macOS (see darwinSource) */
+let darwin: ReturnType<typeof darwinSource> | undefined
+
+/**
+ * A sampler of the thread's source on macOS. `poll`: it keeps `vm_stat` running in the background
+ * until it is closed, and only its first sample runs it synchronously, when what the background
+ * read is older than FIRST_MAX_AGE_MS (it has not read yet, or the event loop was kept from it).
+ * Without `poll`: every sample runs `vm_stat`.
+ */
+function darwinSampler(poll: boolean): MemorySampler {
+  const source = (darwin ??= darwinSource())
+  if (poll) source.start()
+  let maxAgeMs = poll ? FIRST_MAX_AGE_MS : 0
+  let open = poll
+  return {
+    sample() {
+      const sample = source.sample(maxAgeMs)
+      if (poll) maxAgeMs = Infinity
+      return sample
+    },
+    close() {
+      if (open) source.stop()
+      open = false
     },
   }
 }
@@ -507,16 +524,13 @@ function testSampler(steps: Array<[number, number]>, own: () => number): MemoryS
   }
 }
 
-/** the source of every sampler and single sample of this thread on macOS (see darwinSource) */
-let darwin: SampleSource | undefined
-
-function createSource(options: MemorySamplerOptions): SampleSource {
+function createSampler(options: MemorySamplerOptions, poll: boolean): MemorySampler {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const steps = env.GOATLY_TEST_MEMORY ? parseTestMemory(env.GOATLY_TEST_MEMORY) : []
   if (steps.length > 0) return testSampler(steps, ownMemory(platform, options.procRoot ?? "/proc"))
   if (platform === "linux") return linuxSampler(options)
-  if (platform === "darwin") return (darwin ??= darwinSource())
+  if (platform === "darwin") return darwinSampler(poll)
   return {
     sample: () => ({
       t: performance.now(),
@@ -526,6 +540,7 @@ function createSource(options: MemorySamplerOptions): SampleSource {
       ageMs: 0,
       source: "os",
     }),
+    close() {},
   }
 }
 
@@ -533,40 +548,20 @@ function createSource(options: MemorySamplerOptions): SampleSource {
  * A sampler of the memory this process may still use (see MemorySample). Linux: the cgroup levels
  * are found once, their files read on every sample – the lowest of MemAvailable and each level's
  * headroom (limit − usage, page cache counted as free). macOS: `vm_stat` every second in the
- * background (close() stops it, when no other sampler is open: they share it, see darwinSource).
- * Elsewhere (Windows): os.freemem() only – no pressure, commit
- * charge or job-object limit is read there. GOATLY_TEST_MEMORY (tests, every
- * OS): a capacity by pages queried, see parseTestMemory.
+ * background, one run for all samplers (close() stops it when no other is open). Elsewhere
+ * (Windows): os.freemem() only – no pressure, commit charge or job-object limit is read there.
+ * GOATLY_TEST_MEMORY (tests, every OS): a capacity by pages queried, see parseTestMemory.
  */
 export function createMemorySampler(options: MemorySamplerOptions = {}): MemorySampler {
-  const source = createSource(options)
-  source.start?.()
-  let closed = false
-  // (macOS: its first sample is of a reading as young as a single sample's – what another
-  // sampler's background run read may be as old as the event loop was busy)
-  let maxAgeMs: number | undefined = ONCE_MAX_AGE_MS
-  return {
-    sample(progress) {
-      const sample = source.sample(progress, maxAgeMs)
-      maxAgeMs = undefined
-      return sample
-    },
-    close() {
-      if (!closed) source.stop?.()
-      closed = true
-    },
-  }
+  return createSampler(options, true)
 }
 
-/**
- * One sample, synchronously, for a decision made now and then (a plan, a replacement worker).
- * macOS: `vm_stat` runs for it only when the last reading is older than ONCE_MAX_AGE_MS – not
- * while a sampler's background run keeps it fresh (the process's own growth since the reading is
- * subtracted) – or when it has to be `fresh`: for a decision right after memory was freed or ran
- * out.
- */
-export function sampleMemoryOnce(
-  options: MemorySamplerOptions & { fresh?: boolean } = {},
-): MemorySample {
-  return createSource(options).sample(undefined, options.fresh ? 0 : ONCE_MAX_AGE_MS)
+/** one sample, synchronously (macOS: runs `vm_stat`) */
+export function sampleMemoryOnce(options: MemorySamplerOptions = {}): MemorySample {
+  const sampler = createSampler(options, false)
+  try {
+    return sampler.sample()
+  } finally {
+    sampler.close()
+  }
 }

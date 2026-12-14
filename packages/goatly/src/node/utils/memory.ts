@@ -12,11 +12,10 @@ const MB = 1024 * 1024
  * Memory (MB) the process can still use now (see sampleMemoryOnce): free + reclaimable memory, the
  * lowest of the system's and every cgroup level's headroom on Linux (other processes in a container
  * count, its clean page cache is free), Activity Monitor's "available" on macOS, os.freemem()
- * elsewhere. On macOS the reading may be a second or so old (the process's own growth since
- * counts); `fresh`: read now, for a decision right after memory was freed or ran out.
+ * elsewhere.
  */
-export function availableMemoryMb(options: { fresh?: boolean } = {}): number {
-  return Math.max(0, Math.floor(sampleMemoryOnce(options).availMb))
+export function availableMemoryMb(): number {
+  return Math.max(0, Math.floor(sampleMemoryOnce().availMb))
 }
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
@@ -339,10 +338,7 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
   const ladder = heap.ladder
   const wanted = ladder[Math.min(rung, ladder.length - 1)]!
   if (rung === 0 || wanted <= ladder[0]!) return ladder[0]
-  return Math.max(
-    ladder[0]!,
-    Math.min(wanted, availableMemoryMb({ fresh: true }) - REPLACEMENT_RESERVE_MB),
-  )
+  return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb() - REPLACEMENT_RESERVE_MB))
 }
 
 /**
@@ -445,9 +441,7 @@ export function planRenderWorkers(options: HeapInputs & { wanted: number; batche
 export function planRenderWorkersFreed(
   options: HeapInputs & { wanted: number; batches: number },
   free: () => void,
-  /** `fresh`: after `free` – nothing of it may be a reading from before */
-  memory: (fresh?: boolean) => { availMb: number; ownMb: number } = (fresh) =>
-    sampleMemoryOnce({ fresh }),
+  memory: () => { availMb: number; ownMb: number } = sampleMemoryOnce,
 ): { count: number; heap: WorkerHeap } {
   const now = memory()
   // (as availableMemoryMb counts it)
@@ -456,10 +450,7 @@ export function planRenderWorkersFreed(
   if (planRenderWorkers({ ...options, availableMb: availableMb + now.ownMb }).count === plan.count)
     return plan
   free()
-  return planRenderWorkers({
-    ...options,
-    availableMb: Math.max(0, Math.floor(memory(true).availMb)),
-  })
+  return planRenderWorkers({ ...options, availableMb: Math.max(0, Math.floor(memory().availMb)) })
 }
 
 /** V8's heap growth (percent) of a build: by default, and while memory is plentiful */

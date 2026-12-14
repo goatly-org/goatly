@@ -820,21 +820,17 @@ describe("worker heap limits", () => {
     ) => {
       let freed = 0
       let samples = 0
-      /** which samples had to be read anew: the one after memory was freed, no other */
-      const fresh: boolean[] = []
       const { count, heap } = planRenderWorkersFreed(
         { ...machine, runtime: "node", wanted: 3, batches: 300, pages: 9600, ...options },
         () => {
           freed++
           own -= back
         },
-        (anew) => {
+        () => {
           samples++
-          fresh.push(!!anew)
           return { availMb: capacity - own, ownMb: own }
         },
       )
-      expect(fresh).toEqual(freed ? [false, true] : [false])
       return { count, youngMb: heap.youngMb, limitMb: heap.limitMb, freed, samples }
     }
     // memory to spare: the first plan stands – nothing is freed, the memory is read once
