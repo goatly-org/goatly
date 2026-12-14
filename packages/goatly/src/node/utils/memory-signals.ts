@@ -402,103 +402,108 @@ function linuxSampler(options: MemorySamplerOptions): MemorySampler {
  * macOS: `vm_stat` (Activity Monitor's available memory) runs every second in the background
  * while a sampler is open (`start`, `stop`) – one run for all samplers of a thread (the build's
  * heap growth and its adaptive pool each have one); in between, the process's own growth since is
- * subtracted. A sample that asks for a reading taken no earlier than `since` runs it synchronously
- * when there is none (os.freemem() when that fails). After each background run, `sysctl` reads the
- * memory pressure level (macOS compresses and swaps out idle memory before it runs out: the level,
- * not the available memory, says when that slows the system down).
+ * subtracted. After each background run, `sysctl` reads the memory pressure level (macOS
+ * compresses and swaps out idle memory before it runs out: the level, not the available memory,
+ * says when that slows the system down).
  */
 function darwinSource() {
   let reading: { availMb: number; ownMb: number; t: number } | undefined
   let pressureLevel: MemorySample["pressureLevel"]
-  /** the samplers open */
+  /** the samplers open: the background loop runs while there is one */
   let samplers = 0
-  /** the number of the background loop: `stop` raises it, so what a stopped loop still hears ends it */
-  let run = 0
   let timer: NodeJS.Timeout | undefined
   let child: ChildProcess | undefined
   /**
    * `ownMb` and `t`: when vm_stat ran (not when its output arrived: the build grew meanwhile).
-   * Returns whether it could be read.
+   * Returns the reading, when the output can be parsed.
    */
   const record = (out: string, ownMb: number, t: number) => {
     const availMb = parseVmStatAvailableMb(out, os.totalmem())
+    if (availMb === undefined) return undefined
+    const read = { availMb, ownMb, t }
     // (a background run that began before a synchronous one arrives after it: the later one counts)
-    if (availMb !== undefined && !(reading && reading.t > t)) reading = { availMb, ownMb, t }
-    return availMb !== undefined
+    if (!(reading && reading.t > t)) reading = read
+    return read
   }
-  const next = (id: number) => {
+  const next = () => {
     const ownMb = rssMb()
     const t = performance.now()
     child = execFile(VM_STAT, { encoding: "utf8", timeout: 2000 }, (error, out) => {
-      if (id !== run) return
+      if (!samplers) return
       if (!error) record(out, ownMb, t)
       const args = ["-n", "kern.memorystatus_vm_pressure_level"]
       child = execFile(SYSCTL, args, { encoding: "utf8", timeout: 2000 }, (failed, level) => {
-        if (id !== run) return
+        if (!samplers) return
         pressureLevel = failed ? undefined : parsePressureLevel(level)
-        timer = setTimeout(() => next(id), VM_STAT_INTERVAL_MS)
+        timer = setTimeout(next, VM_STAT_INTERVAL_MS)
         timer.unref()
       })
     })
   }
   return {
-    sample(since: number): MemorySample {
+    /**
+     * A sample of the last reading taken at `since` or later. Without one, `sync` runs `vm_stat`
+     * now – and with none even so (it failed), the sample is of os.freemem().
+     */
+    sample(since: number, sync: boolean): MemorySample {
       const t = performance.now()
-      let failed = false
-      if (since > -Infinity && !(reading && reading.t >= since)) {
+      let from = reading && reading.t >= since ? reading : undefined
+      if (!from && sync) {
         try {
           const ownMb = rssMb()
-          failed = !record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, t)
-        } catch {
-          failed = true
-        }
+          const at = performance.now()
+          from = record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, at)
+        } catch {}
       }
       const ownMb = rssMb()
       const limitMb = totalMb()
-      if (!reading || failed)
-        return { t, availMb: os.freemem() / MB, ownMb, limitMb, ageMs: 0, source: "os" }
+      if (!from) return { t, availMb: os.freemem() / MB, ownMb, limitMb, ageMs: 0, source: "os" }
       return {
         t,
-        availMb: Math.max(0, reading.availMb - (ownMb - reading.ownMb)),
+        availMb: Math.max(0, from.availMb - (ownMb - from.ownMb)),
         ownMb,
         limitMb,
         ...(pressureLevel ? { pressureLevel } : {}),
-        ageMs: Math.max(0, performance.now() - reading.t),
+        ageMs: Math.max(0, performance.now() - from.t),
         source: "darwin",
       }
     },
     start() {
-      if (samplers++ === 0) next(run)
+      if (samplers === 0) next()
+      samplers++
     },
     stop() {
       if (--samplers > 0) return
-      run++
+      // the source ends with its loop: the next sampler gets a new one, and what a killed run
+      // still calls back finds no sampler here
+      darwinShared = undefined
       clearTimeout(timer)
       child?.kill()
-      // (the pressure level is only read in the background: none without it)
-      pressureLevel = undefined
     },
   }
 }
 
-/** what every sampler of this thread reads from on macOS (see darwinSource) */
-let darwin: ReturnType<typeof darwinSource> | undefined
+/** what the samplers of this thread read from on macOS (see darwinSource) */
+let darwinShared: ReturnType<typeof darwinSource> | undefined
 
 /**
  * A sampler of the thread's source on macOS. `poll`: it keeps `vm_stat` running in the background
- * until it is closed, and only its first sample runs it synchronously – when nothing was read
- * since it opened (its background run has not answered yet, or no one heard of it: the event loop
- * was busy). Without `poll`: every sample runs `vm_stat`.
+ * until it is closed, and its samples are of what was read since it opened – its first one runs
+ * `vm_stat` synchronously when that is nothing yet (the background run has not answered, or the
+ * event loop was kept from it). Without `poll`: every sample runs `vm_stat`.
  */
 function darwinSampler(poll: boolean): MemorySampler {
-  const source = (darwin ??= darwinSource())
-  let since = poll ? performance.now() : Infinity
-  if (poll) source.start()
-  let open = poll
+  const source = (darwinShared ??= darwinSource())
+  if (!poll) return { sample: () => source.sample(Infinity, true), close() {} }
+  // (taken before the background run starts: that is a reading since it opened)
+  const since = performance.now()
+  source.start()
+  let first = true
+  let open = true
   return {
     sample() {
-      const sample = source.sample(since)
-      if (poll) since = -Infinity
+      const sample = source.sample(since, first)
+      first = false
       return sample
     },
     close() {
