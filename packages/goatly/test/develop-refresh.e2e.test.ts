@@ -132,7 +132,6 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
   })
 
   it("keeps serving the current schema and resolver context while it reloads", async () => {
-    const steps = ["customization", "sourcing"]
     const started = (step: string) =>
       expect
         .poll(() => fs.existsSync(path.join(dir, `${step}.started`)), {
@@ -171,12 +170,9 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
       expect((await probe()).data).toEqual(served)
     } finally {
       // (also when a check failed: the refresh must end)
-      for (const step of steps) go(step)
-      expect((await refresh).status).toBe(200)
       fs.rmSync(path.join(dir, "slow.json"))
-      for (const step of steps)
-        for (const file of [`${step}.started`, `${step}.go`])
-          fs.rmSync(path.join(dir, file), { force: true })
+      for (const step of ["customization", "sourcing"]) go(step)
+      expect((await refresh).status).toBe(200)
     }
     await expect
       .poll(

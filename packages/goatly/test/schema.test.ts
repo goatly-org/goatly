@@ -430,7 +430,8 @@ describe("schema", () => {
         contextValue: createGraphQLContext("/"),
       }) as Promise<any>
     const first = run()
-    await Promise.race([resolving, first])
+    const ended = first.then(() => "the query ended before a resolver reached the gate")
+    expect(await Promise.race([resolving.then(() => "at the gate"), ended])).toBe("at the gate")
     // a node is created while the query waits for its resolvers
     await createNode(node("Item", "i3", { n: 3 }))
     waitForGate = false

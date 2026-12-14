@@ -41,36 +41,10 @@ exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDige
 exports.createPages = async ({ getNodesByType }) => {
   log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
   if (process.env.CACHE_PROBE_FAIL) {
-    // (after the cache's write-behind (2 s) wrote what sourceNodes wrote into the run's file)
-    await written("since")
+    // (after the cache's write-behind (2 s) wrote what sourceNodes wrote: its timer was set
+    // earlier, and Node runs timers in the order they expire, also under load)
+    await new Promise((resolve) => setTimeout(resolve, 2500))
     throw new Error("cache-probe: failing build")
-  }
-}
-/** waits until \`key\` is in a cache file that is not committed (the run's): uncommittedValues() */
-async function written(key) {
-  const { DatabaseSync } = require("node:sqlite")
-  const lsm = path.join(process.cwd(), ".cache/caches-lsm")
-  const query = (file, sql, ...args) => {
-    const db = new DatabaseSync(path.join(lsm, file), { readOnly: true })
-    try {
-      return db.prepare(sql).all(...args)
-    } finally {
-      db.close()
-    }
-  }
-  const has = () => {
-    try {
-      return query("meta.sqlite", "SELECT file FROM files WHERE committed = 0").some(
-        ({ file }) =>
-          query(file, "SELECT 1 FROM cache WHERE name = ? AND key = ? AND tombstone = 0", "cache-probe", key).length > 0,
-      )
-    } catch {
-      return false // (a file not written yet)
-    }
-  }
-  for (const end = Date.now() + 30_000; !has(); ) {
-    if (Date.now() > end) throw new Error("cache-probe: " + key + " was not written")
-    await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
 `
@@ -237,8 +211,7 @@ describe("e2e: plugin cache lifecycle", () => {
     // persisted
     expect(() => build("3", { CACHE_PROBE_ITEMS: "1,2,3", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("3", "createPages").items).toEqual([1, 2, 3])
-    // (cache.ts wrote since = 3 into the run's file after 2 s, before the build failed: the plugin
-    // waits for that)
+    // (cache.ts wrote since = 3 into the run's file after 2 s, before the build failed)
     expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([3])
     // nothing to restore: the source plugin must not resume from since = 3
     build("4", { CACHE_PROBE_ITEMS: "1,2,3" })
@@ -263,8 +236,7 @@ describe("e2e: plugin cache lifecycle", () => {
     // fails before its nodes are persisted
     expect(() => build("8", { CACHE_PROBE_ITEMS: "1,2,3,4,5", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("8", "createPages").items).toEqual([1, 2, 3, 4, 5])
-    // (the write-behind wrote since = 5 into the run's file before the build failed: the plugin
-    // waits for that)
+    // (the write-behind wrote since = 5 into the run's file before the build failed)
     expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([5])
     // the nodes of build 7 are restored: the source plugin must resume from since = 3
     build("9", { CACHE_PROBE_ITEMS: "1,2,3,4,5" })
