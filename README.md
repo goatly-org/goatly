@@ -1018,7 +1018,7 @@ again. More in [`docs/`](docs/README.md).
 ```bash
 pnpm install
 pnpm build          # build the packages (tsdown)
-pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
+pnpm test           # vitest: unit and end-to-end tests (pnpm test:unit, pnpm test:e2e)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt

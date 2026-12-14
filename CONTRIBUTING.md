@@ -9,7 +9,9 @@ Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the
 ```bash
 pnpm install
 pnpm build          # build the packages
-pnpm test           # vitest (unit + e2e build of examples/blog)
+pnpm test           # vitest: the unit and the end-to-end tests
+pnpm test:unit      # the unit tests (seconds)
+pnpm test:e2e       # the end-to-end tests: builds, develop servers, browsers (minutes)
 pnpm typecheck      # TypeScript
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt (CI runs pnpm fmt:check)
@@ -25,6 +27,22 @@ output of a test that never ended (its worker crashed, or the run was stopped wh
 Run processes with `execFile` rather than `execFileSync`: without `stdio`, `execFileSync` copies
 the process's stderr into the output of every run, and with it, the stderr is lost when the
 process succeeds and the test then fails on its output.
+
+The tests are two Vitest projects, by the name of the file (`vitest.config.ts`):
+
+- `*.e2e.test.ts(x)`, the `e2e` project: a test that runs goatly or a tool of a package as a user
+  does, as a process (the CLI on a fixture, an example or a site it writes: `build`, `develop`,
+  `serve`), or that drives a browser. 120 seconds per test and hook.
+- `*.test.ts(x)`, the `unit` project: a test of the modules in its own process, also when it
+  starts worker threads or a short process of its own (`node -e` to load a module in a fresh
+  process, `tsc` on the type declarations). 20 seconds per test and hook: a test that is slow by
+  design gives itself a longer timeout.
+
+What a test does decides, not the modules it imports: unit tests also use helpers of an
+`e2e-helpers.ts`. A file holds tests of one kind: put the end-to-end tests of a module in a
+`.e2e.test.ts` file of their own (`cache-runfiles.test.ts` and `cache-runfiles.e2e.test.ts`).
+`pnpm test:watch` watches the unit tests. `pnpm test:unit` and `pnpm test:e2e` take the options of
+`pnpm test` (`pnpm test:e2e --changed`), and file names of their own project.
 
 Test files run at the same time, so a server that a test starts needs a port that no other test
 file uses: a test that finds another file's server on its port fails on what that server answers.

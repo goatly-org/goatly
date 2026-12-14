@@ -198,6 +198,31 @@ export function testInputs(root) {
 }
 
 /**
+ * The modules in the test directories (not in their fixtures) that a module there imports by a
+ * relative path, with and without their extensions: a test of another Vitest project than the
+ * run's can import one (`pnpm test:e2e --changed` sees only the imports of the e2e tests), and a
+ * deleted module that a test still imports is listed too. Paths from the root of the repository.
+ */
+export function importedTestModules(root) {
+  const imported = new Set()
+  for (const dir of directories(root, "packages")) {
+    for (const file of testDirectoryFiles(root, `${dir}/test`)) {
+      if (!moduleExtensions.includes(path.extname(file)) || !path.extname(file)) continue
+      const text = fs.readFileSync(path.join(root, file), "utf8")
+      const specifiers = text.matchAll(
+        /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"']+)["']/g,
+      )
+      for (const [, specifier] of specifiers) {
+        const module = path.posix.join(path.posix.dirname(file), specifier)
+        for (const candidate of [module, `${module}/index`])
+          for (const extension of moduleExtensions) imported.add(candidate + extension)
+      }
+    }
+  }
+  return imported
+}
+
+/**
  * The tests that a change of `files` (paths from the root of the repository) selects besides the
  * ones that import a changed file, which Vitest finds:
  *
@@ -205,8 +230,8 @@ export function testInputs(root) {
  *   unknown   the files that select every test because no rule knows them
  *   packages  "packages/<name>" → the files that select all tests of the package
  *
- * `inputs` is testInputs(). `isModule(file)` tells whether a test of the run imports the file
- * (Vitest's module graph).
+ * `inputs` is testInputs(). `isModule(file)` tells whether a test imports the file (Vitest's
+ * module graph of the run, and importedTestModules()).
  */
 export function selectTests(files, { inputs, isModule }) {
   const projects = new Set([...inputs.values()].flatMap((used) => [...used]))
@@ -301,7 +326,8 @@ export const affectedTests = {
     }
     const changed = changedFiles(root, changedSince)
     if (!changed.length) return []
-    const graph = new Set(modules)
+    // (and the modules that tests outside the run import: the tests of the other project)
+    const graph = new Set([...modules, ...importedTestModules(root)])
     const inputs = testInputs(root)
     const { all, unknown, packages } = selectTests(changed, {
       inputs,

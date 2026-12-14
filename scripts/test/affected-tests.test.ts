@@ -148,18 +148,25 @@ const plugin = path.resolve(packageDirectory, "../plugin/dist/index.js")
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
     )
-    const files = execFileSync(process.execPath, [vitest, "list", "--filesOnly"], {
-      cwd: root,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((name) => name.replaceAll("\\", "/"))
+    const listed = projectFiles(
+      execFileSync(process.execPath, [vitest, "list", "--filesOnly"], {
+        cwd: root,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    )
+    const files = listed.map(({ file }) => file)
     expect(files.length).toBeGreaterThan(100)
     expect(
       files.filter((name) => !isTestFile(name) || !/^(packages\/[^/]+|scripts)\/test\//.test(name)),
+    ).toEqual([])
+    // each in one project, by its name: `pnpm test:unit` and `pnpm test:e2e` together run all
+    expect(new Set(files).size).toBe(files.length)
+    expect(
+      listed.filter(
+        ({ project, file }) => project !== (/\.e2e\.test\.tsx?$/.test(file) ? "e2e" : "unit"),
+      ),
     ).toEqual([])
   })
 
@@ -320,10 +327,22 @@ describe("affected tests: what a change selects", () => {
   })
 })
 
+/** the lines of `vitest list --filesOnly`: "[project] file", the project's name and the file */
+function projectFiles(stdout: string) {
+  return stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [, project, file] = /^\[(\w+)\] (.+)$/.exec(line) ?? [undefined, undefined, line]
+      return { project, file: file.replaceAll("\\", "/") }
+    })
+}
+
 // `vitest list --changed` in a repository of its own, with this repository's vitest.config.ts: the
 // provider is an experimental option of Vitest, and without it --changed would silently run
 // fewer tests
-describe("affected tests: vitest --changed", () => {
+// (a test starts Vitest up to 9 times: seconds each on Windows)
+describe("affected tests: vitest --changed", { timeout: 60_000 }, () => {
   const git = (dir: string, ...args: string[]) =>
     execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
 
@@ -364,10 +383,8 @@ describe("affected tests: vitest --changed", () => {
         [vitest, "list", "--changed", since, "--filesOnly", ...filters],
         { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       )
-      return stdout
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((file) => file.replaceAll("\\", "/"))
+      return projectFiles(stdout)
+        .map(({ file }) => file)
         .sort()
     } catch (e: any) {
       throw new Error(`vitest list --changed ${since} failed:\n${e.stdout}\n${e.stderr}`, {
@@ -423,6 +440,17 @@ describe("affected tests: vitest --changed", () => {
     expect(affected(dir, "HEAD")).toEqual([check])
     // (the filter of the command line still applies)
     expect(affected(dir, "HEAD", "packages/core")).toEqual([])
+    // and so does the project of `pnpm test:unit` and `pnpm test:e2e`
+    write(dir, { "packages/plugin/src/index.ts": "export const two = 1 + 1\n" })
+    expect(affected(dir, "HEAD", "--project", "e2e")).toEqual([tests.plugin])
+    expect(affected(dir, "HEAD", "--project", "unit")).toEqual([tests.tools, check])
+    git(dir, "checkout", "--quiet", "--", "packages/plugin")
+    // a module that only the tests of the other project import selects no test of this one: the
+    // unit tests don't use it by its path
+    write(dir, { "packages/core/test/helpers.ts": `export const fixture = "fixtures/site"\n` })
+    expect(affected(dir, "HEAD", "--project", "unit")).toEqual([check])
+    expect(affected(dir, "HEAD", "--project", "e2e")).toEqual([tests.cli])
+    git(dir, "checkout", "--quiet", "--", "packages/core")
     // every test: also the ones that the rules don't list
     write(dir, { "tools/generate.mjs": "" })
     expect(affected(dir, "HEAD")).toEqual([...Object.values(tests), check].sort())
