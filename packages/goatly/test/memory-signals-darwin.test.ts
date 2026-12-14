@@ -6,6 +6,8 @@ const runs = vi.hoisted(() => ({
   syncFails: false,
   background: [] as Array<{ file: string; done: (error: Error | null, out: string) => void }>,
   killed: 0,
+  /** killed ones, whose callbacks are still to come */
+  late: [] as Array<{ done: (error: Error | null, out: string) => void }>,
 }))
 
 vi.mock("node:child_process", () => {
@@ -32,11 +34,12 @@ vi.mock("node:child_process", () => {
       }
       runs.background.push(run)
       return {
-        // (as Node does: the callback of a killed child is called with an error)
+        // (as Node does: the callback of a killed child is called with an error – later)
         kill: () => {
+          const at = runs.background.indexOf(run)
+          if (at < 0) return
           runs.killed++
-          runs.background.splice(runs.background.indexOf(run), 1)
-          callback(new Error("killed"), "")
+          runs.late.push(...runs.background.splice(at, 1))
         },
       }
     },
@@ -51,6 +54,10 @@ let signals: typeof import("../src/node/utils/memory-signals")
 const finish = () => {
   for (const run of runs.background.splice(0)) run.done(null, "")
 }
+/** the killed runs call back */
+const hearKilled = () => {
+  for (const run of runs.late.splice(0)) run.done(new Error("killed"), "")
+}
 const started = (name: string) => runs.background.filter((run) => run.file.endsWith(name)).length
 
 beforeEach(async () => {
@@ -59,6 +66,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
   Object.assign(runs, { sync: 0, syncFails: false, killed: 0 })
   runs.background.length = 0
+  runs.late.length = 0
   signals = await import("../src/node/utils/memory-signals")
 })
 afterEach(() => vi.useRealTimers())
@@ -87,9 +95,37 @@ describe("macOS: one background vm_stat for every sampler", () => {
     expect(runs.killed).toBe(0)
     b.close()
     expect(runs.killed).toBe(1)
+    hearKilled()
     vi.advanceTimersByTime(5000)
     expect(runs.background).toHaveLength(0)
     expect(runs.sync).toBe(1)
+  })
+
+  it("opened again before the killed run calls back: one background run, not two", () => {
+    signals.createMemorySampler(darwin).close()
+    const again = signals.createMemorySampler(darwin)
+    hearKilled()
+    expect(runs.background.map((run) => run.file)).toEqual(["/usr/bin/vm_stat"])
+    finish()
+    finish()
+    vi.advanceTimersByTime(1000)
+    expect(started("vm_stat")).toBe(1)
+    again.close()
+  })
+
+  it("single samples neither start nor stop the background run", () => {
+    signals.sampleMemoryOnce(darwin)
+    vi.advanceTimersByTime(5000)
+    expect(runs.background).toHaveLength(0)
+    const sampler = signals.createMemorySampler(darwin)
+    signals.sampleMemoryOnce(darwin)
+    expect(runs.killed).toBe(0)
+    finish()
+    finish()
+    vi.advanceTimersByTime(1000)
+    expect(started("vm_stat")).toBe(1)
+    sampler.close()
+    expect(runs.killed).toBe(1)
   })
 
   it("closed while it waits for the next run, or while sysctl runs: nothing runs afterwards", () => {
@@ -104,13 +140,14 @@ describe("macOS: one background vm_stat for every sampler", () => {
     finish()
     expect(started("sysctl")).toBe(1)
     reading.close()
+    hearKilled()
     vi.advanceTimersByTime(5000)
     expect(runs.background).toHaveLength(0)
     // (the pressure level is the background's: none without it)
     expect(signals.sampleMemoryOnce(darwin).pressureLevel).toBeUndefined()
   })
 
-  it("a single sample runs vm_stat, as ever – and the samplers have its reading", () => {
+  it("a single sample runs vm_stat, as before – and the samplers have its reading", () => {
     const sampler = signals.createMemorySampler(darwin)
     finish()
     finish()
@@ -140,26 +177,25 @@ describe("macOS: one background vm_stat for every sampler", () => {
     usage.mockRestore()
   })
 
-  it("a sampler's first sample is no older than a second and a half, whatever another one left", () => {
+  it("a sampler's first sample is of a reading since it opened: its own, or the background's", () => {
     const first = signals.createMemorySampler(darwin)
     finish()
     finish()
-    first.sample()
-    vi.advanceTimersByTime(1499)
-    const young = signals.createMemorySampler(darwin)
-    expect(young.sample().ageMs).toBe(1499)
+    // (the background answered since: no run of its own)
+    expect(first.sample().ageMs).toBe(0)
     expect(runs.sync).toBe(0)
-    // the event loop was busy for 4 s: the background run was not heard of
-    vi.advanceTimersByTime(2501)
-    expect(first.sample().ageMs).toBe(4000)
+    vi.advanceTimersByTime(500)
+    // another one opens: what the first one's background read is from before
     const second = signals.createMemorySampler(darwin)
     expect(second.sample().ageMs).toBe(0)
     expect(runs.sync).toBe(1)
     // (its next ones: any reading, like every sampler's)
-    vi.advanceTimersByTime(2000)
-    expect(second.sample().ageMs).toBe(2000)
+    vi.advanceTimersByTime(3000)
+    expect(second.sample().ageMs).toBe(3000)
+    expect(first.sample().ageMs).toBe(3000)
     expect(runs.sync).toBe(1)
-    for (const sampler of [first, young, second]) sampler.close()
+    first.close()
+    second.close()
   })
 
   it("a vm_stat that fails: os.freemem(), one synchronous run per sampler, the loop goes on", () => {

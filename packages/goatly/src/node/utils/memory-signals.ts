@@ -17,11 +17,6 @@ const VM_STAT = "/usr/bin/vm_stat"
 const SYSCTL = "/usr/sbin/sysctl"
 /** how often macOS's `vm_stat` runs in the background (ms; one run takes ~10 ms) */
 const VM_STAT_INTERVAL_MS = 1000
-/**
- * the oldest `vm_stat` reading (ms) a sampler's first sample is made of: one and a half of the
- * background's intervals – while that runs as it should, the sample starts no `vm_stat` of its own
- */
-const FIRST_MAX_AGE_MS = 1.5 * VM_STAT_INTERVAL_MS
 
 type MemorySource = "cgroup-v2" | "cgroup-v1" | "meminfo" | "darwin" | "os" | "test"
 
@@ -407,24 +402,29 @@ function linuxSampler(options: MemorySamplerOptions): MemorySampler {
  * macOS: `vm_stat` (Activity Monitor's available memory) runs every second in the background
  * while a sampler is open (`start`, `stop`) – one run for all samplers of a thread (the build's
  * heap growth and its adaptive pool each have one); in between, the process's own growth since is
- * subtracted. A sample that asks for a reading younger than `maxAgeMs` runs it synchronously when
- * there is none, or an older one (os.freemem() when that fails). After each background run, `sysctl` reads the memory pressure
- * level (macOS compresses and swaps out idle memory before it runs out: the level, not the
- * available memory, says when that slows the system down).
+ * subtracted. A sample that asks for a reading taken no earlier than `since` runs it synchronously
+ * when there is none (os.freemem() when that fails). After each background run, `sysctl` reads the
+ * memory pressure level (macOS compresses and swaps out idle memory before it runs out: the level,
+ * not the available memory, says when that slows the system down).
  */
 function darwinSource() {
   let reading: { availMb: number; ownMb: number; t: number } | undefined
   let pressureLevel: MemorySample["pressureLevel"]
-  /** the samplers open, and the background loops stopped so far: a stopped one ends by its number */
+  /** the samplers open */
   let samplers = 0
+  /** the number of the background loop: `stop` raises it, so what a stopped loop still hears ends it */
   let run = 0
   let timer: NodeJS.Timeout | undefined
   let child: ChildProcess | undefined
-  /** `ownMb` and `t`: when vm_stat ran (not when its output arrived: the build grew meanwhile) */
+  /**
+   * `ownMb` and `t`: when vm_stat ran (not when its output arrived: the build grew meanwhile).
+   * Returns whether it could be read.
+   */
   const record = (out: string, ownMb: number, t: number) => {
     const availMb = parseVmStatAvailableMb(out, os.totalmem())
     // (a background run that began before a synchronous one arrives after it: the later one counts)
     if (availMb !== undefined && !(reading && reading.t > t)) reading = { availMb, ownMb, t }
+    return availMb !== undefined
   }
   const next = (id: number) => {
     const ownMb = rssMb()
@@ -442,18 +442,16 @@ function darwinSource() {
     })
   }
   return {
-    sample(maxAgeMs: number): MemorySample {
+    sample(since: number): MemorySample {
       const t = performance.now()
-      let failed = !reading
-      if (maxAgeMs < Infinity && !(reading && t - reading.t < maxAgeMs)) {
-        const last = reading
+      let failed = false
+      if (since > -Infinity && !(reading && reading.t >= since)) {
         try {
           const ownMb = rssMb()
-          const at = performance.now()
-          record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, at)
-        } catch {}
-        // (no reading young enough to be had: none, as when there never was one)
-        failed = reading === last
+          failed = !record(execFileSync(VM_STAT, { encoding: "utf8", timeout: 2000 }), ownMb, t)
+        } catch {
+          failed = true
+        }
       }
       const ownMb = rssMb()
       const limitMb = totalMb()
@@ -488,19 +486,19 @@ let darwin: ReturnType<typeof darwinSource> | undefined
 
 /**
  * A sampler of the thread's source on macOS. `poll`: it keeps `vm_stat` running in the background
- * until it is closed, and only its first sample runs it synchronously, when what the background
- * read is older than FIRST_MAX_AGE_MS (it has not read yet, or the event loop was kept from it).
- * Without `poll`: every sample runs `vm_stat`.
+ * until it is closed, and only its first sample runs it synchronously – when nothing was read
+ * since it opened (its background run has not answered yet, or no one heard of it: the event loop
+ * was busy). Without `poll`: every sample runs `vm_stat`.
  */
 function darwinSampler(poll: boolean): MemorySampler {
   const source = (darwin ??= darwinSource())
+  let since = poll ? performance.now() : Infinity
   if (poll) source.start()
-  let maxAgeMs = poll ? FIRST_MAX_AGE_MS : 0
   let open = poll
   return {
     sample() {
-      const sample = source.sample(maxAgeMs)
-      if (poll) maxAgeMs = Infinity
+      const sample = source.sample(since)
+      if (poll) since = -Infinity
       return sample
     },
     close() {
