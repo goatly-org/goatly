@@ -140,6 +140,8 @@ jobs:
       - name: Test the selection of the affected tests
         if: env.CHANGED != ''
         run: pnpm vitest run scripts/test
+      # both projects (unit and e2e) in one run: their test files share the workers, and --changed
+      # sees what the tests of both import (scripts/affected-tests.mjs)
       - run: pnpm test $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
@@ -506,7 +508,7 @@ jobs:
           grep -q "query workers: 2, heap budget 16 MB (GOATLY_WORKER_HEAP_MB)" build.log
           grep -q "dropped its caches" build.log
       - name: info with Bun
-        run: pnpm vitest run packages/goatly/test/info.test.ts -t Bun $CHANGED
+        run: pnpm vitest run packages/goatly/test/info.e2e.test.ts -t Bun $CHANGED
       # builds its site with Node and with Bun (renderer hooks differ between the runtimes)
       - name: Renderer test with Bun
         run: pnpm vitest run packages/goatly/test/renderer.e2e.test.ts $CHANGED
@@ -532,7 +534,7 @@ jobs:
         run: >-
           pnpm vitest run
           packages/goatly-devtools/test/panel.e2e.test.ts
-          packages/goatly-devtools/test/offline-cli.test.ts
+          packages/goatly-devtools/test/offline-cli.e2e.test.ts
           packages/goatly-devtools/test/offline-serve.e2e.test.ts
           -t Bun $CHANGED
       # gatsby-core-utils' remote file database on Bun (its own lmdb 2.5.3 does not load there)

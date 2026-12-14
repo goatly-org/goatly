@@ -9,7 +9,9 @@ Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the
 ```bash
 pnpm install
 pnpm build          # build the packages
-pnpm test           # vitest (unit + e2e build of examples/blog)
+pnpm test           # vitest: the unit and the end-to-end tests
+pnpm test:unit      # the unit tests (seconds)
+pnpm test:e2e       # the end-to-end tests: builds, develop servers, browsers (minutes)
 pnpm typecheck      # TypeScript
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt (CI runs pnpm fmt:check)
@@ -25,6 +27,20 @@ output of a test that never ended (its worker crashed, or the run was stopped wh
 Run processes with `execFile` rather than `execFileSync`: without `stdio`, `execFileSync` copies
 the process's stderr into the output of every run, and with it, the stderr is lost when the
 process succeeds and the test then fails on its output.
+
+The tests are two Vitest projects, by the name of the file:
+
+- `e2e`, `*.e2e.test.ts(x)` (`pnpm test:e2e`): tests that run goatly or a package's CLI as a
+  process (`build`, `develop`, `serve` of a fixture, an example or a site the test writes), or
+  drive a browser. 120 seconds per test and hook.
+- `unit`, every other test file (`pnpm test:unit`): tests of the modules in the test's process,
+  also with worker threads or a short process of their own (`node -e` to load a module, `tsc`).
+  20 seconds per test and hook; a test that is slow by design sets its own timeout.
+
+What a test does decides, not what it imports (unit tests use helpers from `e2e-helpers.ts` too).
+A unit test file holds no end-to-end test: move those into a `.e2e.test.ts` file of their own
+(`cache-runfiles.test.ts` and `cache-runfiles.e2e.test.ts`). An e2e file may keep fast tests of the
+feature it runs. `pnpm test:watch` watches the unit tests.
 
 Test files run at the same time, so a server that a test starts needs a port that no other test
 file uses: a test that finds another file's server on its port fails on what that server answers.
