@@ -1,43 +1,30 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, freePort, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  createSite,
+  newPage,
+  react18Fixture,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * The same site (test/fixtures/react18) built, served and developed with React 18 (the fixture
  * itself) and React 19 (a temporary copy using the package's own React 19).
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
-const fixture = path.join(import.meta.dirname, "fixtures/react18")
+const fixture = react18Fixture.dir
 const SITE_TITLE = "React 18 fixture"
 
-function react19Copy(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-react19-"))
-  for (const entry of [
-    "src",
-    "static",
-    "gatsby-config.mjs",
-    "gatsby-ssr.tsx",
-    "gatsby-browser.tsx",
-    "package.json",
-  ])
-    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
-  const modules = path.join(dir, "node_modules")
-  fs.mkdirSync(modules)
-  fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
-  for (const name of ["react", "react-dom"])
-    fs.symlinkSync(
-      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
-      path.join(modules, name),
-      "dir",
-    )
-  return dir
-}
+const react19Copy = () => createSite("react19", { copy: react18Fixture, modules: "goatly" })
 
 const variants = [
   { major: 18, makeSite: () => fixture, serve: await freePort(), develop: await freePort() },
@@ -643,11 +630,7 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
     let child: ChildProcess
     const base = `http://localhost:${develop}`
     beforeAll(async () => {
-      child = spawn(process.execPath, [bin, "develop", "-p", String(develop)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(site, { port: develop })
     })
     afterAll(() => stopProcess(child))
 

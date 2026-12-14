@@ -1,7 +1,36 @@
 import fs from "node:fs"
 import net from "node:net"
+import os from "node:os"
+import path from "node:path"
 import { createRequire } from "node:module"
-import type { ChildProcess, StdioOptions } from "node:child_process"
+import { spawn, type ChildProcess, type StdioOptions } from "node:child_process"
+
+const pkgDir = path.resolve(import.meta.dirname, "..")
+
+/** the CLI of this package (`gatsby` and `goatly`) */
+export const bin = path.join(pkgDir, "bin/goatly.js")
+
+/** the kitchen-sink fixture's node_modules: goatly as `gatsby`, React 19 and the plugins it uses */
+export const kitchenSinkModules = path.resolve(
+  import.meta.dirname,
+  "fixtures/kitchen-sink/node_modules",
+)
+
+/**
+ * The React 18 fixture, and what a copy of its site takes (with createSite's `copy`): not its
+ * tsconfig.json, whose paths point into its own node_modules, nor what a build left in it.
+ */
+export const react18Fixture = {
+  dir: path.resolve(import.meta.dirname, "fixtures/react18"),
+  entries: [
+    "src",
+    "static",
+    "gatsby-config.mjs",
+    "gatsby-ssr.tsx",
+    "gatsby-browser.tsx",
+    "package.json",
+  ],
+} as const
 
 /** Playwright is optional (browser tests are skipped without it) */
 export const chromium: any = (() => {
@@ -130,4 +159,104 @@ export async function freePort(): Promise<number> {
   if (nextPort === 0) return (await canListen(0))!
   for (; nextPort <= lastPort; nextPort++) if (await canListen(nextPort)) return nextPort++
   throw new Error(`no free port left for test worker ${poolId}`)
+}
+
+/** writes files into a directory, by their relative paths; `null` removes one */
+export function writeFiles(dir: string, files: Record<string, string | Uint8Array | null>) {
+  for (const [file, content] of Object.entries(files)) {
+    const target = path.join(dir, file)
+    if (content === null) {
+      fs.rmSync(target, { force: true })
+      continue
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, content)
+  }
+}
+
+export interface SiteOptions {
+  /** files to write, by their path in the site (after `copy`); `null` removes one */
+  files?: Record<string, string | Uint8Array | null>
+  /**
+   * a directory to copy into the site first: the entries named (see react18Fixture), or all of it
+   * (then without a node_modules of its own)
+   */
+  copy?: { readonly dir: string; readonly entries?: readonly string[] }
+  /**
+   * The site's node_modules: a node_modules directory to link as it (by default the copied
+   * fixture's, or else the kitchen-sink fixture's), or "goatly" for one with links to this package
+   * as `gatsby` and to its react and react-dom (React 19), which a test can add packages to.
+   */
+  modules?: string | "goatly"
+}
+
+/**
+ * A test site in a new temporary directory (`goatly-<name>-*`), for a test to build or develop.
+ * Remove it with removeSite.
+ */
+export function createSite(name: string, options: SiteOptions = {}): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `goatly-${name}-`))
+  const { copy } = options
+  if (copy)
+    for (const entry of copy.entries ?? [""])
+      fs.cpSync(path.join(copy.dir, entry), path.join(dir, entry), { recursive: true })
+  const modules = path.join(dir, "node_modules")
+  if (options.modules === "goatly") {
+    fs.mkdirSync(modules)
+    fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
+    for (const pkg of ["react", "react-dom"])
+      fs.symlinkSync(
+        fs.realpathSync(path.join(pkgDir, "node_modules", pkg)),
+        path.join(modules, pkg),
+        "dir",
+      )
+  } else {
+    const linked =
+      options.modules ??
+      (options.copy ? path.join(options.copy.dir, "node_modules") : kitchenSinkModules)
+    fs.symlinkSync(fs.realpathSync(linked), modules, "dir")
+  }
+  writeFiles(dir, options.files ?? {})
+  return dir
+}
+
+export interface DevelopOptions {
+  /** the port (`-p`, e.g. from freePort): the start fails when it is in use */
+  port: number
+  /** the environment of the process (process.env by default) */
+  env?: NodeJS.ProcessEnv
+  /** more arguments, after `develop -p <port>` */
+  args?: string[]
+  /** the CLI to run (this package's by default) */
+  bin?: string
+  /** gets each chunk of what the process prints to stdout and stderr */
+  onOutput?: (text: string) => void
+}
+
+/**
+ * Starts `goatly develop` in a site and waits until it serves on the port. Stop it with
+ * stopProcess (develop persists its state when it stops).
+ */
+export async function startDevelop(dir: string, options: DevelopOptions): Promise<ChildProcess> {
+  const { port, env = process.env, args = [], onOutput } = options
+  const child = spawn(
+    process.execPath,
+    [options.bin ?? bin, "develop", "-p", String(port), ...args],
+    { cwd: dir, stdio: pipeStdio, env },
+  )
+  if (onOutput) {
+    child.stdout!.on("data", (d) => onOutput(String(d)))
+    child.stderr!.on("data", (d) => onOutput(String(d)))
+  }
+  const exited = new Promise((resolve) => child.once("exit", resolve))
+  try {
+    await waitForOutput(child, `:${port}/___graphql`, "dev server")
+  } catch (error) {
+    // (a server that didn't come up on the port is no use to the test, and must not outlive it:
+    // ended at once, it has no state worth persisting)
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+    await exited
+    throw error
+  }
+  return child
 }

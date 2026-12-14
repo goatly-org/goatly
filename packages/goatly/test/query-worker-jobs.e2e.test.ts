@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Jobs (createJobV2) that resolvers create in query workers run in the main thread, like Gatsby's
@@ -12,8 +11,6 @@ import { removeSite } from "./e2e-helpers"
  * job of its own (not awaited) and one that fails.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const COUNT = 24
 
 const files: Record<string, string> = {
@@ -90,20 +87,8 @@ export const query = graphql\`
 }
 
 /** `overrides`: files to replace (`null`: to leave out) */
-function createSite(overrides: Record<string, string | null> = {}): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-worker-jobs-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries({ ...files, ...overrides })) {
-    if (content === null) continue
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
+const newSite = (overrides: Record<string, string | null> = {}) =>
+  createSite("worker-jobs", { files: { ...files, ...overrides } })
 
 function build(dir: string): string {
   const env = { ...process.env }
@@ -125,7 +110,7 @@ describe("e2e: jobs of query workers run in the main thread", () => {
       .split("\n")
       .filter(Boolean)
   beforeAll(() => {
-    dir = createSite()
+    dir = newSite()
     output = build(dir)
   }, 120_000)
   afterAll(() => {
@@ -165,7 +150,7 @@ describe("e2e: a job of a plugin without a gatsby-worker in a query worker", () 
 
   // (not awaited, like gatsby-plugin-sharp's jobs: the rejection fails the build, as without workers)
   it("fails the build", () => {
-    dir = createSite({
+    dir = newSite({
       "plugins/job-plugin/gatsby-worker.mjs": null,
       "src/templates/page.jsx": `import { graphql } from "gatsby"
 export default function Page() {

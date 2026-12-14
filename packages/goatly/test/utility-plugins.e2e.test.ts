@@ -2,7 +2,14 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
+import {
+  freePort,
+  chromium,
+  newPage,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * Small plugins from npm that many Gatsby sites use, unchanged, in one site
@@ -198,11 +205,7 @@ describe("e2e: utility plugins", () => {
     let child: ChildProcess | undefined
     let browser: any
     beforeAll(async () => {
-      child = spawn(process.execPath, [bin, "develop", "-p", String(DEV_PORT)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(site, { port: DEV_PORT })
       browser = await chromium.launch()
     })
     afterAll(async () => {

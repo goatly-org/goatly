@@ -1,9 +1,18 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
+import {
+  chromium,
+  freePort,
+  kitchenSinkModules,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  writeFiles,
+} from "./e2e-helpers"
 
 /**
  * `gatsby develop` with goatly installed in node_modules, as sites get it from npm. The
@@ -14,11 +23,10 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } f
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const fixtureModules = path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")
 const PORT = await freePort()
 
 /** A site whose node_modules/gatsby is a copy of the built package (not a link). */
-function createSite(): string {
+function installedSite(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-installed-"))
   const modules = path.join(dir, "node_modules")
   const gatsby = path.join(modules, "gatsby")
@@ -33,11 +41,11 @@ function createSite(): string {
   )
   for (const name of ["react", "react-dom"])
     fs.symlinkSync(
-      fs.realpathSync(path.join(fixtureModules, name)),
+      fs.realpathSync(path.join(kitchenSinkModules, name)),
       path.join(modules, name),
       "dir",
     )
-  const files: Record<string, string> = {
+  writeFiles(dir, {
     "package.json": JSON.stringify({ name: "installed-site", private: true, type: "module" }),
     "gatsby-config.mjs": "export default {}\n",
     "src/pages/index.jsx": `import { useState } from "react"
@@ -46,11 +54,7 @@ export default function Index() {
   return <button id="counter" onClick={() => setCount(count + 1)}>clicked {count}</button>
 }
 `,
-  }
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
+  })
   return dir
 }
 
@@ -58,13 +62,11 @@ describe.skipIf(!chromium)("e2e: develop with goatly installed in node_modules",
   let dir: string
   let child: ChildProcess | undefined
   beforeAll(async () => {
-    dir = createSite()
-    child = spawn(
-      process.execPath,
-      [path.join(dir, "node_modules/gatsby/bin/goatly.js"), "develop", "-p", String(PORT)],
-      { cwd: dir, stdio: "pipe" },
-    )
-    await waitForOutput(child, "/___graphql", "dev server")
+    dir = installedSite()
+    child = await startDevelop(dir, {
+      port: PORT,
+      bin: path.join(dir, "node_modules/gatsby/bin/goatly.js"),
+    })
   })
   afterAll(async () => {
     await stopProcess(child)

@@ -1,9 +1,15 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { chromium, freePort, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  freePort,
+  chromium,
+  createSite,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * develop shows the errors that Vite's overlay does not know of in it: uncaught errors in the
@@ -11,8 +17,6 @@ import { chromium, freePort, removeSite, stopProcess, waitForOutput } from "./e2
  * with its place in the source file and a code frame. Without it, a component that throws or a
  * broken query leaves a blank page, and the error is only in the console or the terminal.
  */
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 
 const queryPage = (field: string, mark = "") => `import { graphql } from "gatsby"
 export default function Query({ data }: any) {
@@ -134,21 +138,13 @@ function overlayTests(react: string, fixture: string, PORT: number) {
     }
 
     beforeAll(async () => {
-      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-overlay-")))
-      fs.symlinkSync(
-        fs.realpathSync(path.join(import.meta.dirname, fixture, "node_modules")),
-        path.join(dir, "node_modules"),
-        "dir",
+      dir = fs.realpathSync(
+        createSite("dev-overlay", {
+          files,
+          modules: path.join(import.meta.dirname, fixture, "node_modules"),
+        }),
       )
-      for (const [name, content] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(file(name)), { recursive: true })
-        fs.writeFileSync(file(name), content)
-      }
-      child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-        cwd: dir,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(dir, { port: PORT })
       if (chromium) browser = await chromium.launch()
     })
     // (a test that failed with a broken query must not fail the ones after it)

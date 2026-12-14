@@ -16,14 +16,22 @@ const PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 
+/** public/ holds the output of a build() without a path prefix */
+let unprefixed = false
+
 function build(args: string[] = []) {
-  fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
-  fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
-  return execFileSync(process.execPath, [bin, "build", ...args], {
+  unprefixed = false
+  // (with retries: on Windows, the serve that ran before may not have released its files yet)
+  const retry = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }
+  fs.rmSync(path.join(site, ".cache"), retry)
+  fs.rmSync(path.join(site, "public"), retry)
+  const output = execFileSync(process.execPath, [bin, "build", ...args], {
     cwd: site,
     encoding: "utf8",
     stdio: "pipe",
   })
+  unprefixed = !args.includes("--prefix-paths")
+  return output
 }
 
 /** the client entry: app-*.js at the root of public/ (where the plugin looks for it) */
@@ -69,23 +77,11 @@ describe("e2e: gatsby-plugin-offline", () => {
     })
   })
 
-  describe("build --prefix-paths", () => {
-    beforeAll(() => {
-      build(["--prefix-paths"])
-    })
-
-    it("looks for the client entry under the path prefix", () => {
-      const app = entry()
-      expect(precached()).toContain(app)
-      const sw = read("sw.js")
-      expect(sw).toContain(`caches.match(\`/site/${app}\`)`)
-    })
-  })
-
   describe.skipIf(!chromium)("serve", () => {
     let server: ChildProcess | undefined
     beforeAll(async () => {
-      build()
+      // (the build of the tests above, unless a filter left them out)
+      if (!unprefixed) build()
       server = spawn(process.execPath, [bin, "serve", "-p", String(PORT)], {
         cwd: site,
         stdio: "pipe",
@@ -174,6 +170,19 @@ describe("e2e: gatsby-plugin-offline", () => {
       } finally {
         await browser.close()
       }
+    })
+  })
+
+  describe("build --prefix-paths", () => {
+    beforeAll(() => {
+      build(["--prefix-paths"])
+    })
+
+    it("looks for the client entry under the path prefix", () => {
+      const app = entry()
+      expect(precached()).toContain(app)
+      const sw = read("sw.js")
+      expect(sw).toContain(`caches.match(\`/site/${app}\`)`)
     })
   })
 })

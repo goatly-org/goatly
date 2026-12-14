@@ -1,9 +1,18 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  createSite,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * `require()` in the site's code (webpack accepted it in ES modules, and Gatsby sites use it for
@@ -13,7 +22,6 @@ import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } f
  * unbundled and rewrites the calls to imports, where the build has Rolldown's `require`.
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const PORT = await freePort()
 
 // a 1×1 PNG
@@ -133,16 +141,7 @@ describe("e2e: require() in develop and in the build", () => {
   const url = (pathname: string) => `http://localhost:${PORT}${pathname}`
 
   beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-site-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
+    dir = createSite("require-site", { files })
   })
   afterAll(async () => {
     await stopProcess(child)
@@ -162,12 +161,7 @@ describe("e2e: require() in develop and in the build", () => {
   })
 
   it("develop gives the same, also to CommonJS files", async () => {
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
-    })
-    child.stdout!.on("data", (d) => (output += String(d)))
-    await waitForOutput(child, "/___graphql", "dev server")
+    child = await startDevelop(dir, { port: PORT, onOutput: (text) => (output += text) })
     const res = await fetch(url("/"), { headers: { accept: "text/html" } })
     const html = await res.text()
     expect(res.status).toBe(200)

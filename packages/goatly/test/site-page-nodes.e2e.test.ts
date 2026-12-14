@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { freePort, pipeStdio, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { freePort, bin, createSite, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 import { slash } from "../src/node/utils/paths"
 import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
 
@@ -24,8 +23,6 @@ import { readPartitionedQueryState } from "../src/node/build/partitioned-state"
  * while the server runs.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const POSTS = 24
 const MENUS = 4
 const PAGES = POSTS + MENUS
@@ -111,18 +108,9 @@ export const query = graphql\`
 `
 
 const sites: string[] = []
-function createSite(extra: Record<string, string> = {}): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-site-page-nodes-"))
+function newSite(extra: Record<string, string> = {}): string {
+  const dir = createSite("site-page-nodes", { files: { ...files, ...extra } })
   sites.push(dir)
-  fs.symlinkSync(
-    fs.realpathSync(path.join(pkgDir, "test/fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries({ ...files, ...extra })) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
   return dir
 }
 afterAll(() => {
@@ -219,7 +207,7 @@ const LEFT_TO_MAIN = /Building \d+ page\(s\) in the main thread: their queries r
 
 describe("SitePage nodes in builds", () => {
   it("are not created when nothing reads them", () => {
-    const dir = createSite()
+    const dir = newSite()
     const { lazy, eager } = compareWithEager(dir, [
       QUERY_WORKERS,
       QUERY_WORKERS,
@@ -233,7 +221,7 @@ describe("SitePage nodes in builds", () => {
   })
 
   it("read by a resolver in query workers: their pages are built again in workers, warm builds create them up front", () => {
-    const dir = createSite()
+    const dir = newSite()
     const read = { ...QUERY_WORKERS, SP_READ: "resolver" }
     const { lazy } = compareWithEager(dir, [read, read, { ...read, SP_CONTEXT: "3" }])
     const [cold, warm, edited] = lazy as [Build, Build, Build]
@@ -251,7 +239,7 @@ describe("SitePage nodes in builds", () => {
   })
 
   it("read by a resolver in query workers: a few pages are built in the main thread", () => {
-    const dir = createSite()
+    const dir = newSite()
     // (query workers for 20+ queries: the menu pages, and those whose queries ran meanwhile, are
     // fewer)
     const { lazy } = compareWithEager(dir, [
@@ -268,7 +256,7 @@ describe("SitePage nodes in builds", () => {
   })
 
   it("read while the nodes are persisted for query workers (bundling): the workers don't get them", () => {
-    const dir = createSite()
+    const dir = newSite()
     // onCreateBabelConfig runs while the main thread persists the nodes for the query workers: the
     // nodes it creates are not in theirs, so the menu pages' resolver must not trust them
     const { lazy } = compareWithEager(dir, [{ ...QUERY_WORKERS, SP_READ: "bundling,resolver" }])
@@ -277,7 +265,7 @@ describe("SitePage nodes in builds", () => {
   })
 
   it("selected by a page query: created when the query is compiled, before query workers start", () => {
-    const dir = createSite({ "src/pages/sitemap.jsx": sitemapPage })
+    const dir = newSite({ "src/pages/sitemap.jsx": sitemapPage })
     const { lazy } = compareWithEager(dir, [QUERY_WORKERS])
     expect(lazy[0]!.out).toMatch(/SitePage nodes are read \(the page query of .*sitemap\.jsx\)/)
     expect(lazy[0]!.out).not.toMatch(LEFT_TO_WORKERS)
@@ -286,7 +274,7 @@ describe("SitePage nodes in builds", () => {
   })
 
   it("read in onPostBuild, then not, then again: the same files and queries as before", () => {
-    const dir = createSite()
+    const dir = newSite()
     const postBuild = { ...QUERY_WORKERS, SP_READ: "postbuild" }
     const { lazy, eager } = compareWithEager(dir, [
       postBuild,
@@ -319,15 +307,13 @@ describe("SitePage nodes in builds", () => {
 /** a running `develop` (verbose) of the site in `dir` */
 async function develop(dir: string, env: Record<string, string> = {}) {
   const port = await freePort()
-  const child = spawn(process.execPath, [bin, "develop", "-H", "127.0.0.1", "-p", String(port)], {
-    cwd: dir,
-    stdio: pipeStdio,
-    env: { ...cleanEnv(), GOATLY_VERBOSE: "1", ...env },
-  })
   let out = ""
-  child.stdout!.on("data", (d) => (out += String(d)))
-  child.stderr!.on("data", (d) => (out += String(d)))
-  await waitForOutput(child, "/___graphql", "dev server")
+  const child = await startDevelop(dir, {
+    port,
+    args: ["-H", "127.0.0.1"],
+    env: { ...cleanEnv(), GOATLY_VERBOSE: "1", ...env },
+    onOutput: (text) => (out += text),
+  })
   const url = (pathname: string) => `http://127.0.0.1:${port}${pathname}`
   const graphql = async (query: string) => {
     const res = await fetch(url("/___graphql"), {
@@ -408,7 +394,7 @@ describe("SitePage nodes in develop", () => {
   }
 
   it("keep the SitePage type in the schema; a query creates them; pages added and removed while it runs get and lose theirs", async () => {
-    const dir = createSite(index)
+    const dir = newSite(index)
     const lazy = await session(dir)
     // GraphiQL's introspection and a page request read no SitePage nodes; allSitePage creates them
     // before it is answered
@@ -449,8 +435,8 @@ describe("SitePage nodes in develop", () => {
         await dev.stop()
       }
     }
-    const dir = createSite(index)
-    const eagerDir = createSite(index)
+    const dir = newSite(index)
+    const eagerDir = newSite(index)
     expect(await browse(dir)).not.toMatch(NODES_READ)
     expect(record(dir)).toEqual({ version: 1, wanted: false })
     await browse(eagerDir, EAGER)

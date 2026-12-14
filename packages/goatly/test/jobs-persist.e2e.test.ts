@@ -1,18 +1,14 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { closeCaches, getCache, setCacheRoot } from "../src/node/cache"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Completed jobs (createJobV2) over several builds of a site whose page queries create a job each
  * (in a resolver, like gatsby-plugin-sharp's), run by query workers or by the main thread.
  */
-
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 
 const PLUGIN = `
 const path = require("path")
@@ -71,35 +67,23 @@ exports.SLOW = async ({ inputPaths, outputDir, args }) => {
 describe("e2e: completed jobs between builds", () => {
   let site: string
   beforeAll(() => {
-    site = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-jobs-e2e-"))
-    const write = (file: string, content: string) => {
-      fs.mkdirSync(path.dirname(path.join(site, file)), { recursive: true })
-      fs.writeFileSync(path.join(site, file), content)
-    }
-    write("package.json", JSON.stringify({ name: "jobs-site", private: true }))
-    write("gatsby-config.js", `module.exports = { plugins: ["processor"] }\n`)
-    write("plugins/processor/package.json", JSON.stringify({ name: "processor", version: "1.0.0" }))
-    write("plugins/processor/gatsby-node.js", PLUGIN)
-    write("plugins/processor/gatsby-worker.js", WORKER)
-    write(
-      "src/templates/page.js",
-      `import { graphql } from "gatsby"
+    site = createSite("jobs-e2e", {
+      modules: "goatly",
+      files: {
+        "package.json": JSON.stringify({ name: "jobs-site", private: true }),
+        "gatsby-config.js": `module.exports = { plugins: ["processor"] }\n`,
+        "plugins/processor/package.json": JSON.stringify({ name: "processor", version: "1.0.0" }),
+        "plugins/processor/gatsby-node.js": PLUGIN,
+        "plugins/processor/gatsby-worker.js": WORKER,
+        "src/templates/page.js": `import { graphql } from "gatsby"
 export default function Page({ data }) {
   return <p>{"processed: " + data.processed}</p>
 }
 export const query = graphql\`query ($i: Int!) { processed(i: $i) fired(i: $i) }\`
 `,
-    )
-    for (let i = 0; i < 4; i++) write(`inputs/${i}.txt`, `input${i}`)
-    const modules = path.join(site, "node_modules")
-    fs.mkdirSync(modules)
-    fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
-    for (const name of ["react", "react-dom"])
-      fs.symlinkSync(
-        fs.realpathSync(path.join(pkgDir, "node_modules", name)),
-        path.join(modules, name),
-        "dir",
-      )
+        ...Object.fromEntries([0, 1, 2, 3].map((i) => [`inputs/${i}.txt`, `input${i}`])),
+      },
+    })
   })
   afterAll(() => {
     if (site) removeSite(site)

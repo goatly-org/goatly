@@ -1,9 +1,9 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
+import { freePort, chromium, newPage, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * gatsby-plugin-manifest from npm, unchanged: the files it writes in onPostBootstrap, the head tags
@@ -172,11 +172,7 @@ describe("e2e: gatsby-plugin-manifest", () => {
     let child: ChildProcess | undefined
     beforeAll(async () => {
       clean()
-      child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(site, { port: PORT })
     })
     afterAll(() => stopProcess(child))
 

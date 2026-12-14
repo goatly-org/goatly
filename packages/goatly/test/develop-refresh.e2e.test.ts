@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
+import { freePort, createSite, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * POST /__refresh in develop runs createSchemaCustomization again (on a cleared customization)
@@ -11,8 +10,6 @@ import { stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
  * content model that changed.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const PORT = await freePort()
 
 const files: Record<string, string> = {
@@ -76,20 +73,11 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
   const calls = () => JSON.parse(fs.readFileSync(path.join(dir, "calls.json"), "utf8"))
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-develop-refresh-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files))
-      fs.writeFileSync(path.join(dir, file), content)
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    dir = createSite("develop-refresh", { files })
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, ENABLE_GATSBY_REFRESH_ENDPOINT: "true" },
     })
-    await waitForOutput(child, "/___graphql", "dev server")
   })
   afterAll(async () => {
     await stopProcess(child)

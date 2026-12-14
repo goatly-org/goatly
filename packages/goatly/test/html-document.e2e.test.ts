@@ -1,18 +1,14 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, react18Fixture, removeSite } from "./e2e-helpers"
 
 /**
  * The document of a page is rendered around a placeholder for the page's markup when the site has
  * no html.js of its own (see renderPage in runtime/ssr.tsx), and written in parts. A html.js of
  * the site gets the markup itself. Both ways write the same document.
  */
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const fixture = path.resolve(import.meta.dirname, "fixtures/react18")
 
 /** markup that looks like what the renderer searches the document for */
 const TRICKY = `<i data-x="</head>">x</i><meta name="__goatly_head__"/><noscript id="__goatly_head_rest__"></noscript>`
@@ -60,25 +56,14 @@ const customHtml = `export default function HTML(props) {
 
 /** a copy of the React 18 fixture with the extra page: with its html.tsx, another one, or none */
 function siteWith(html: "fixture" | "custom" | "default"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-html-document-"))
-  for (const entry of [
-    "src",
-    "static",
-    "gatsby-config.mjs",
-    "gatsby-ssr.tsx",
-    "gatsby-browser.tsx",
-    "package.json",
-  ])
-    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(fixture, "node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  fs.writeFileSync(path.join(dir, "src/pages/extra.tsx"), page)
-  if (html !== "fixture") fs.rmSync(path.join(dir, "src/html.tsx"))
-  if (html === "custom") fs.writeFileSync(path.join(dir, "src/html.jsx"), customHtml)
-  return dir
+  return createSite("html-document", {
+    copy: react18Fixture,
+    files: {
+      "src/pages/extra.tsx": page,
+      ...(html !== "fixture" && { "src/html.tsx": null }),
+      ...(html === "custom" && { "src/html.jsx": customHtml }),
+    },
+  })
 }
 
 const build = (dir: string) =>
