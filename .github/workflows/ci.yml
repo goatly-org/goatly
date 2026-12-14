@@ -140,15 +140,9 @@ jobs:
       - name: Test the selection of the affected tests
         if: env.CHANGED != ''
         run: pnpm vitest run scripts/test
-      # the unit tests first: they fail in seconds what the e2e tests would fail in minutes. The e2e
-      # tests still run when they fail (not when an earlier step failed: the unit tests were not
-      # run then), so that one run shows both.
-      - name: Unit tests
-        id: unit
-        run: pnpm test:unit $CHANGED
-      - name: End-to-end tests
-        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
-        run: pnpm test:e2e $CHANGED
+      # both projects (unit and e2e) in one run: their test files share the workers, and --changed
+      # sees what the tests of both import (scripts/affected-tests.mjs)
+      - run: pnpm test $CHANGED
 
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths. Each only
@@ -171,12 +165,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Unit tests
-        id: unit
-        run: pnpm test:unit
-      - name: End-to-end tests
-        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
-        run: pnpm test:e2e
+      - run: pnpm test
 
   macos:
     name: macOS

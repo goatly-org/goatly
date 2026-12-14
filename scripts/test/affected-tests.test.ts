@@ -333,7 +333,7 @@ function projectFiles(stdout: string) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => {
-      const [, project, file] = /^\[(\w+)\] (.+)$/.exec(line) ?? [undefined, undefined, line]
+      const [, project, file] = /^\[(\w+)\] (.+)$/.exec(line)!
       return { project, file: file.replaceAll("\\", "/") }
     })
 }
@@ -445,12 +445,6 @@ describe("affected tests: vitest --changed", { timeout: 60_000 }, () => {
     expect(affected(dir, "HEAD", "--project", "e2e")).toEqual([tests.plugin])
     expect(affected(dir, "HEAD", "--project", "unit")).toEqual([tests.tools, check])
     git(dir, "checkout", "--quiet", "--", "packages/plugin")
-    // a module that only the tests of the other project import selects no test of this one: the
-    // unit tests don't use it by its path
-    write(dir, { "packages/core/test/helpers.ts": `export const fixture = "fixtures/site"\n` })
-    expect(affected(dir, "HEAD", "--project", "unit")).toEqual([check])
-    expect(affected(dir, "HEAD", "--project", "e2e")).toEqual([tests.cli])
-    git(dir, "checkout", "--quiet", "--", "packages/core")
     // every test: also the ones that the rules don't list
     write(dir, { "tools/generate.mjs": "" })
     expect(affected(dir, "HEAD")).toEqual([...Object.values(tests), check].sort())
