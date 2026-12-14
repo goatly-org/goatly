@@ -642,9 +642,6 @@ importers:
       '@mdx-js/react':
         specifier: ^2.0.0 || ^3.0.0
         version: 3.1.1(@types/react@19.3.3)(react@19.3.1)
-      hast-util-excerpt:
-        specifier: ^2.0.0
-        version: 2.0.0
       hast-util-to-text:
         specifier: ^4.0.2
         version: 4.0.5
@@ -3928,9 +3925,6 @@ packages:
 
   hast-to-hyperscript@9.0.1:
     resolution: {integrity: sha512-zQgLKqF+O2F72S1aa4y2ivxzSlko3MAvxkwG8ehGmNiqd98BIN3JM1rAJPmplEyLmGLO2QZYJtIneOSZ2YbJuA==}
-
-  hast-util-excerpt@2.0.0:
-    resolution: {integrity: sha512-3hM4U3Tjvx8bn+KGM51BA2VL6poq3AyOHguq3dzDjI74lxYZfOV1zAEEiSbcGd8CXgx9N9JRS5MlS4izTWJRig==}
 
   hast-util-from-parse5@6.0.1:
     resolution: {integrity: sha512-jeJUWiN5pSxW12Rh01smtVkZgZr33wBokLzKLwinYOUfSzm1Nl/c3GUGebDyOKjdsRgMvoVbV0VpAcpjF4NrJA==}
@@ -8481,11 +8475,6 @@ snapshots:
       style-to-object: 0.3.0
       unist-util-is: 4.1.0
       web-namespaces: 1.1.4
-
-  hast-util-excerpt@2.0.0:
-    dependencies:
-      '@types/hast': 3.0.5
-      hast-util-truncate: 2.0.0
 
   hast-util-from-parse5@6.0.1:
     dependencies:

@@ -14,7 +14,7 @@ export declare function normalizeOptions(raw: Record<string, any> | undefined): 
 
 /** what a compile keeps for the fields of the Mdx type */
 export interface MdxMetadata {
-  excerpt: { tree: unknown; excerpt: boolean; complete: boolean } | null
+  excerpt: { tree: unknown; complete: boolean } | null
   tocHeadings: unknown[]
   headings: Array<{ id: string | null; value: string; depth: number }>
   words: number

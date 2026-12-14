@@ -1,5 +1,4 @@
-import type { Element, ElementContent, Root as HastRoot, RootContent as HastContent } from "hast"
-import { excerpt } from "hast-util-excerpt"
+import type { Element, Root as HastRoot } from "hast"
 import { toText } from "hast-util-to-text"
 import { truncate } from "hast-util-truncate"
 import type { Heading, Root as MdastRoot } from "mdast"
@@ -15,11 +14,10 @@ import type { VFile } from "vfile"
  */
 export interface MdxMetadata {
   /**
-   * the document for `excerpt`: the part before `<!-- more -->` (`excerpt: true`, used whole) or
-   * the start of the document, up to EXCERPT_STORED characters of text (cut at any `pruneLength`
+   * the document for `excerpt`: the start of the document, up to EXCERPT_STORED characters of text (cut at any `pruneLength`
    * when the field is queried); `null` when there is no text
    */
-  excerpt: { tree: HastRoot; excerpt: boolean; complete: boolean } | null
+  excerpt: { tree: HastRoot; complete: boolean } | null
   /** the top-level headings, as the table of contents reads them (`tableOfContents`) */
   tocHeadings: Heading[]
   /** every heading, after all plugins (`headings`) */
@@ -97,16 +95,10 @@ export function rehypeCollectText() {
     // (all of the text, the title too, as gatsby-transformer-remark counts it)
     meta.words = countWords(toText(root))
     removeIgnored(root)
-    const more = excerpt(root, { comment: "more", maxSearchSize: 2048 })
-    if (more) meta.excerpt = { tree: more as HastRoot, excerpt: true, complete: true }
-    else {
-      const cut = truncate(root, { size: EXCERPT_STORED }) as HastRoot
-      meta.excerpt = {
-        tree: cut,
-        excerpt: false,
-        complete: toText(cut).length === toText(root).length,
-      }
-    }
+    // (no `<!-- more -->` excerpts, which gatsby-plugin-mdx looks for: MDX has no HTML comments,
+    // and in Markdown files remarkMdxHtml turns them into JSX)
+    const cut = truncate(root, { size: EXCERPT_STORED }) as HastRoot
+    meta.excerpt = { tree: cut, complete: toText(cut).length === toText(root).length }
   }
 }
 
@@ -125,14 +117,11 @@ function countWords(text: string): number {
  */
 export function excerptText(meta: MdxMetadata, pruneLength: number): string | null {
   if (!meta.excerpt) return null
-  let fragment: HastRoot | HastContent | ElementContent = meta.excerpt.tree
-  if (!meta.excerpt.excerpt) {
-    const size = Math.min(pruneLength, EXCERPT_STORED)
-    fragment = truncate(meta.excerpt.tree, { ellipsis: "…", size }) as HastRoot
-    if (size < pruneLength && !meta.excerpt.complete)
-      fragment = { type: "root", children: [fragment as any, { type: "text", value: "…" }] }
-  }
-  return toText(fragment as HastRoot)
+  const size = Math.min(pruneLength, EXCERPT_STORED)
+  let fragment = truncate(meta.excerpt.tree, { ellipsis: "…", size }) as HastRoot
+  if (size < pruneLength && !meta.excerpt.complete)
+    fragment = { type: "root", children: [...fragment.children, { type: "text", value: "…" }] }
+  return toText(fragment)
     .replace(/[\t\r\n ]+…[\t \r\n]*$/, "…")
     .replace(/[\t ]*[\r\n][\t ]*/, "\n")
     .replace(/[\r\n]+/, " ")
