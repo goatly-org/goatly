@@ -353,7 +353,8 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - if: steps.addon.outputs.cache-hit != 'true'
-        run: pnpm --filter @goatly/image build:native ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -- --locked
+        # (node, not pnpm run: pnpm would install again first, without the other architecture's libvips)
+        run: node packages/goatly-image/scripts/build-native.mjs ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -- --locked
       - name: Check the addon
         run: node packages/goatly-image/scripts/prebuilt.mjs ${{ matrix.arch && 'check' || 'smoke' }} "$ADDON"
       # and on an older glibc than the runner's (Debian 11's 2.31), where an addon built by cargo

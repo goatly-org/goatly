@@ -7,7 +7,8 @@
 // --arch cross-compiles, on macOS and Windows only, for the other architecture of the same
 // system (CI builds darwin-x64 on an arm64 Mac and win32-arm64-msvc on x64 Windows). It adds the
 // Rust target with rustup, and needs the libvips package of that architecture installed
-// (pnpm install --cpu=current,<arch>); on Windows, also Visual Studio's C++ build tools for it.
+// (pnpm install --cpu=current,<arch>, then node, not pnpm run, which would install again without
+// it); on Windows, also Visual Studio's C++ build tools for it.
 //
 // Needs Rust (cargo). It links the libvips of sharp's @img/sharp-libvips-<platform> package (on
 // Windows, the libvips-42.dll of @img/sharp-win32-<arch>, which has sharp's own addon next to it)

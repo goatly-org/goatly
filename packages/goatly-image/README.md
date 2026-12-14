@@ -145,7 +145,9 @@ platform, the first image fails with a message that says how to build one; witho
 with one that says how to install it.
 
 On macOS and Windows, `--arch x64` or `--arch arm64` cross-compiles for the other architecture.
-Install that architecture's libvips package first (`pnpm install --cpu=current,arm64`).
+Install that architecture's libvips package first (`pnpm install --cpu=current,arm64`), and run
+`node scripts/build-native.mjs --arch arm64`, not `pnpm build:native`: `pnpm run` installs again
+first, without it.
 
 CI builds and tests the prebuilt addons on their platforms, except `win32-arm64-msvc` and
 `darwin-x64`: CI cross-compiles those on x64 Windows and an arm64 Mac, and checks only their
