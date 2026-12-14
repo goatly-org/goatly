@@ -23,11 +23,17 @@ import {
 } from "../gql"
 import { store } from "../redux"
 import { reporter } from "../reporter"
-import { getSchema } from "../schema"
+import { getSchema, schemaFingerprint } from "../schema"
 import { apiRunnerNode } from "../api-runner"
 import { slash } from "../utils/paths"
 import { getStaticExports } from "../plugins/static-exports"
-import { extractFromSource, findQueryFiles, lineColumn, type ExtractedTag } from "./extract"
+import {
+  extractFromSource,
+  findQueryFiles,
+  lineColumn,
+  type ExtractedTag,
+  type FileExtractionResult,
+} from "./extract"
 import { readSitePageNodes } from "../site-page-nodes"
 import { updateGraphQLEnv } from "./graphql-env"
 
@@ -226,6 +232,94 @@ export function markPreprocessed(sources: Array<[string, string]>) {
     preprocessed.set(file, { digest, results: Promise.resolve([]) })
 }
 
+/**
+ * What a file gave the query extraction, kept while the file is unchanged: develop compiles the
+ * queries again on every refresh, and only changed files are read and parsed again.
+ */
+interface SourceEntry {
+  /** the file's mtime, ctime and size when it was read */
+  stamp: string
+  extraction: Omit<FileExtractionResult, "tags">
+  /** the file exports getServerData */
+  getServerData: boolean
+  /** the file's tags: parsed, or the GraphQL syntax error of their text */
+  tags: Array<ParsedTag & { syntaxError?: GraphQLError }>
+}
+
+/** by slashed path, as given (a tag's `file` is compared with the page components' paths) */
+const sources = new Map<string, SourceEntry>()
+
+/**
+ * Files to read again on the next compilation even if their stat is the same (develop's watcher
+ * saw them change: a file system with coarse timestamps can keep the stat of a quick edit).
+ */
+export function forgetQueryFiles(files: Iterable<string>) {
+  for (const file of files) sources.delete(slash(file))
+}
+
+/** a file's queries: from the cache while its stat is the same, else read and parsed */
+async function sourceEntry(file: string): Promise<SourceEntry | undefined> {
+  const key = slash(file)
+  let stamp: string
+  try {
+    // (sync: thousands of files take a few milliseconds, fs.promises several times as long)
+    const stat = fs.statSync(file)
+    stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`
+  } catch {
+    sources.delete(key)
+    return undefined
+  }
+  const cached = sources.get(key)
+  if (cached?.stamp === stamp) return cached
+  const code = await readSource(file)
+  if (code === undefined) {
+    sources.delete(key)
+    return undefined
+  }
+  const { tags: extracted, ...extraction } = extractFromSource(file, code)
+  const tags: SourceEntry["tags"] = []
+  for (const tag of extraction.error ? [] : extracted) {
+    const entry: SourceEntry["tags"][number] = { ...tag, file, code }
+    try {
+      entry.document = parse(tag.text)
+    } catch (e) {
+      entry.syntaxError = e as GraphQLError
+    }
+    tags.push(entry)
+  }
+  const getServerData =
+    code.includes("getServerData") && getStaticExports(file, code).includes("getServerData")
+  const entry = { stamp, extraction, tags, getServerData }
+  sources.set(key, entry)
+  return entry
+}
+
+/**
+ * The validation of a tag's document (with the fragments it uses), kept while the tag, its
+ * fragments and the schema's types are the same: the tags and fragments of unchanged files are the
+ * same objects (see `sources`).
+ */
+const validations = new WeakMap<
+  ParsedTag,
+  {
+    schema: string
+    extraDefs: DefinitionNode[]
+    errors: readonly GraphQLError[]
+    selectsSitePages: boolean
+  }
+>()
+
+const prints = new WeakMap<DefinitionNode, string>()
+/** a definition of a cached tag (see `sources`), printed once (a refresh printed them in 20 ms) */
+function printDefinition(def: DefinitionNode): string {
+  let printed = prints.get(def)
+  if (printed === undefined) {
+    printed = print(def)
+    prints.set(def, printed)
+  }
+  return printed
+}
+
 async function readSource(file: string): Promise<string | undefined> {
   try {
     let code = await fs.promises.readFile(file, "utf8")
@@ -283,20 +377,19 @@ export async function compileFiles(
   const tagOfSource = new Map<Source, ParsedTag>()
   const components = new Set(componentPaths.map(slash))
 
-  const sources = await Promise.all(
-    files.map(async (file) => ({ file, code: await readSource(file) })),
+  const entries = await Promise.all(
+    files.map(async (file) => ({ file, entry: await sourceEntry(file) })),
   )
-  for (const { file, code } of sources) {
-    if (code === undefined) continue
-    if (
-      components.has(slash(file)) &&
-      code.includes("getServerData") &&
-      getStaticExports(file, code).includes("getServerData")
-    ) {
+  // (files gone from the site)
+  const listed = new Set(files.map(slash))
+  for (const key of sources.keys()) if (!listed.has(key)) sources.delete(key)
+  for (const { file, entry: source } of entries) {
+    if (!source) continue
+    const { extraction } = source
+    if (source.getServerData && components.has(slash(file))) {
       const sourceMessage = `"${file}" exports getServerData, but goatly only builds static pages: server-side rendering (SSR) is not supported, and the page would render without its serverData.\n\nTo migrate, remove the getServerData export and either:\n  - source the data at build time (sourceNodes) and read it with the page query, or\n  - fetch it in the browser, e.g. in a useEffect.`
       fail({ context: { sourceMessage } }, { file, message: sourceMessage })
     }
-    const extraction = extractFromSource(file, code)
     if (extraction.error) {
       if (components.has(slash(file))) {
         fail(
@@ -314,31 +407,29 @@ export async function compileFiles(
     for (const { message, line, column } of extraction.callErrors ?? [])
       fail({ id: "85911", context: { sourceMessage: message } }, { file, message, line, column })
     if (extraction.usesRegistry) result.usesGraphqlTypes = true
-    for (const tag of extraction.tags) {
-      if (tag.call) result.usesGraphqlTypes = true
-      const entry: ParsedTag = { ...tag, file, code }
-      try {
-        entry.document = parse(tag.text)
-        if (entry.document.loc) tagOfSource.set(entry.document.loc.source, entry)
-      } catch (e) {
+    for (const entry of source.tags) {
+      if (entry.call) result.usesGraphqlTypes = true
+      const e = entry.syntaxError
+      if (e || !entry.document) {
         fail(
           {
             id: "85911",
             context: {
-              sourceMessage: `GraphQL syntax error in "${file}": ${(e as Error).message}`,
+              sourceMessage: `GraphQL syntax error in "${file}": ${e?.message}`,
             },
           },
           {
             file,
-            message: `GraphQL syntax error: ${(e as GraphQLError).message}`,
-            ...filePosition(entry, (e as GraphQLError).locations?.[0]),
+            message: `GraphQL syntax error: ${e?.message}`,
+            ...filePosition(entry, e?.locations?.[0]),
           },
         )
         continue
       }
+      if (entry.document.loc) tagOfSource.set(entry.document.loc.source, entry)
       for (const def of entry.document.definitions) {
         if (def.kind === Kind.OPERATION_DEFINITION && def.operation === "query" && def.name) {
-          const printed = print(def)
+          const printed = printDefinition(def)
           const existing = result.queries.get(def.name.value)
           result.queries.set(
             def.name.value,
@@ -347,7 +438,7 @@ export async function compileFiles(
         }
         if (def.kind === Kind.FRAGMENT_DEFINITION) {
           const existing = fragments.get(def.name.value)
-          if (existing && print(existing.def) !== print(def)) {
+          if (existing && printDefinition(existing.def) !== printDefinition(def)) {
             const sourceMessage = `There are multiple fragments with the name "${def.name.value}".\n  - ${existing.file}\n  - ${file}`
             fail(
               { id: "85908", context: { sourceMessage } },
@@ -362,6 +453,7 @@ export async function compileFiles(
   }
 
   const schema = getSchema()
+  const schemaKey = schemaFingerprint(schema)
   const compile = (tag: ParsedTag): string | undefined => {
     const doc = tag.document!
     const ops = doc.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION)
@@ -401,9 +493,20 @@ export async function compileFiles(
       kind: Kind.DOCUMENT,
       definitions: [...doc.definitions, ...extraDefs],
     }
-    let selectsSitePages = false
-    const findSitePages = sitePageSelections(schema, () => (selectsSitePages = true))
-    const errors = validate(schema, fullDoc, findSitePages ? [...rules, findSitePages] : rules)
+    let validation = validations.get(tag)
+    if (
+      !validation ||
+      validation.schema !== schemaKey ||
+      validation.extraDefs.length !== extraDefs.length ||
+      validation.extraDefs.some((d, i) => d !== extraDefs[i])
+    ) {
+      let selectsSitePages = false
+      const findSitePages = sitePageSelections(schema, () => (selectsSitePages = true))
+      const errors = validate(schema, fullDoc, findSitePages ? [...rules, findSitePages] : rules)
+      validation = { schema: schemaKey, extraDefs, errors, selectsSitePages }
+      validations.set(tag, validation)
+    }
+    const { errors, selectsSitePages } = validation
     if (errors.length) {
       const sourceMessage = `There was an error in your GraphQL query:\n\n${errors.map((e) => e.message).join("\n")}\n\nFile: ${tag.file}`
       reporter.panicOnBuild({ id: "85923", context: { sourceMessage } })
@@ -422,7 +525,9 @@ export async function compileFiles(
     }
     // (the nodes exist before the query runs, also in query workers)
     if (selectsSitePages) readSitePageNodes(`the ${tag.kind} query of ${tag.file}`)
-    return extraDefs.length ? `${tag.text}\n${extraDefs.map((d) => print(d)).join("\n")}` : tag.text
+    return extraDefs.length
+      ? `${tag.text}\n${extraDefs.map((d) => printDefinition(d)).join("\n")}`
+      : tag.text
   }
 
   for (const tag of parsed) {

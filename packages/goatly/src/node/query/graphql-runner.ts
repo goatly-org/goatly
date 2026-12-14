@@ -7,7 +7,7 @@ import {
   type GraphQLError,
   type GraphQLSchema,
 } from "../gql"
-import { createGraphQLContext, getSchema } from "../schema"
+import { createGraphQLContext, getSchema, schemaFingerprint } from "../schema"
 import { executeQuery } from "./execute"
 import {
   registerRunningQuery,
@@ -17,23 +17,21 @@ import {
 
 const documentCache = new Map<
   string,
-  { schema: GraphQLSchema; document: DocumentNode; errors: readonly GraphQLError[] }
+  { fingerprint: string; document: DocumentNode; errors: readonly GraphQLError[] }
 >()
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
 
-export function clearDocumentCache() {
-  documentCache.clear()
-}
-
 function prepare(query: string, schema: GraphQLSchema) {
+  // (valid for a schema built again with the same types, e.g. develop's on a data change)
+  const fingerprint = schemaFingerprint(schema)
   const cached = documentCache.get(query)
-  if (cached && cached.schema === schema) return cached
+  if (cached && cached.fingerprint === fingerprint) return cached
   let document: DocumentNode
   try {
     document = parse(query)
   } catch (e) {
     const entry = {
-      schema,
+      fingerprint,
       document: { kind: "Document", definitions: [] } as any,
       errors: [e as GraphQLError],
     }
@@ -41,7 +39,7 @@ function prepare(query: string, schema: GraphQLSchema) {
     return entry
   }
   const errors = validate(schema, document, rules)
-  const entry = { schema, document, errors }
+  const entry = { fingerprint, document, errors }
   documentCache.set(query, entry)
   return entry
 }
