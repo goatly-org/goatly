@@ -832,6 +832,15 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
   `gatsby-plugin-google-tagmanager` (its `<head>` script, the `<noscript>` iframe and
   `gatsby-route-change` events), `gatsby-plugin-canonical-urls`, `gatsby-plugin-robots-txt`,
   `gatsby-plugin-remove-serviceworker`, `gatsby-transformer-yaml` and `gatsby-transformer-json`.
+- `gatsby-plugin-offline` (6.x), with `gatsby-plugin-manifest`
+  ([`test/offline.e2e.test.ts`](test/offline.e2e.test.ts)): its service worker
+  precaches the app, the app shell and the web app manifest, and serves visited and prefetched pages
+  offline. While `onPostBuild` runs, the build writes the `public/webpack.stats.json` that the
+  plugin reads (`assetsByChunkName`, from Vite's manifest: goatly doesn't use webpack) and deletes it
+  afterwards; gatsby-plugin-netlify reads it there too. The build names the client entry `app-[hash].js` at the root of `public/` (not in `assets/`) while the plugin is in
+  gatsby-config, because the plugin looks for that file. `getResourceURLsForPathname` lists a page's
+  JS and CSS with its page data, like Gatsby's. Under pnpm, add `core-js: false` to `allowBuilds`:
+  the plugin's `workbox-build` 4 installs `core-js` 2, whose install script only prints a message.
 - `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
   peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
   peer dependency warning).
@@ -885,9 +894,6 @@ slugify, as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
   imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
   the copy.
-- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
-  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
-  `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and

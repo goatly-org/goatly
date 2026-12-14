@@ -1160,8 +1160,18 @@ async function runBuild(
 
   const post = reporter.activityTimer("onPostBuild")
   post.start()
-  await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
-  await waitUntilAllJobsComplete()
+  // Plugins read the client's files from webpack's stats in onPostBuild (gatsby-plugin-offline,
+  // gatsby-plugin-netlify): written for it only, and removed after it, since goatly doesn't use
+  // webpack (see `webpackStats`)
+  const statsFile = path.join(publicDir, "webpack.stats.json")
+  const assets = new AssetResolver(setup.manifest, program.directory, base, setup.cssCodeSplit)
+  fs.writeFileSync(statsFile, JSON.stringify(assets.webpackStats(getPageComponents())))
+  try {
+    await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
+    await waitUntilAllJobsComplete()
+  } finally {
+    fs.rmSync(statsFile, { force: true })
+  }
   post.end()
   segments.until("postBuild")
 
