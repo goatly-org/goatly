@@ -1,10 +1,9 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Bundling in a child process (src/node/build/bundle-process.ts): the config hooks run in the main
@@ -12,7 +11,6 @@ import { removeSite } from "./e2e-helpers"
  * takes over the main process's plugin options.
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const nodeApi = path.resolve(import.meta.dirname, "../dist/node/index.js")
 
 /** a local plugin that records in which process each API ran (`calls.log`) */
@@ -69,20 +67,6 @@ export default function Home() {
 `,
 }
 
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-bundle-in-child-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 /** every file of a directory, by relative path (with "/" on every platform) */
 function readTree(dir: string, base = dir, out: Record<string, string> = {}) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -117,14 +101,18 @@ describe("e2e: bundling in a child process", () => {
     return { status: res.status, output: `${res.stdout}${res.stderr}`, calls }
   }
 
+  /** the first build of the site (each build() starts from a clean site) */
+  let first: ReturnType<typeof build>
+
   beforeAll(() => {
-    dir = createSite()
+    dir = createSite("bundle-in-child", { files })
+    first = build({})
   })
   afterAll(() => removeSite(dir))
 
   it("builds the bundles and pages, the same from build to build", () => {
-    const first = build({})
     expect(first.status, first.output).toBe(0)
+    // (public/ still holds the first build: no test before this one builds)
     const expected = readTree(path.join(dir, "public"))
     const second = build({})
     expect(second.status, second.output).toBe(0)
@@ -139,7 +127,7 @@ describe("e2e: bundling in a child process", () => {
   })
 
   it("runs the config hooks in the main process, onPluginInit and onCreateViteConfig in the child", () => {
-    const { status, output, calls } = build({})
+    const { status, output, calls } = first
     expect(status, output).toBe(0)
     const main = calls.find((c) => c.api === "onPreInit")!.pid
     const where = (api: string) => calls.filter((c) => c.api === api).map((c) => c.pid)

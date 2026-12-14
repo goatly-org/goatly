@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Plugins keep per-page state in module scope between rendering a page and its `onRenderBody`:
@@ -13,8 +12,6 @@ import { removeSite } from "./e2e-helpers"
  * each page gets its own state, as in Gatsby.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const COUNT = 30
 
 const files: Record<string, string> = {
@@ -57,25 +54,10 @@ export default function Page() {
 }
 `
 
-/** A site of its own in a temporary directory, with the kitchen-sink fixture's node_modules. */
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-one-at-a-time-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 describe("e2e: build renders one page at a time", () => {
   let dir: string
   beforeAll(() => {
-    dir = createSite()
+    dir = createSite("one-at-a-time", { files })
     execFileSync(process.execPath, [bin, "build"], {
       cwd: dir,
       stdio: "pipe",

@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * `import` of a CommonJS file of the site in develop: the dev server converts the file to an ES
@@ -13,7 +12,6 @@ import { removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
  * transformed again (Vite keeps their transform otherwise: their imports would be the old ones).
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const PORT = await freePort()
 
 /** the imported file in its forms */
@@ -47,21 +45,8 @@ describe("e2e: develop follows a CommonJS file that the site imports", () => {
   }
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-cjs-import-site-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
-    })
-    await waitForOutput(child, "/___graphql", "dev server")
+    dir = createSite("cjs-import-site", { files })
+    child = await startDevelop(dir, { port: PORT })
   })
   afterAll(async () => {
     await stopProcess(child)

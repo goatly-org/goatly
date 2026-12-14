@@ -3,7 +3,16 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { chromium, freePort, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * React Compiler (Oxc's port, `oxc-transform-react`) on sites: enabled in gatsby-config, through
@@ -12,7 +21,6 @@ import { chromium, freePort, newPage, stopProcess, waitForOutput, removeSite } f
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const react18Modules = path.join(import.meta.dirname, "fixtures/react18/node_modules")
 
 const PAGE = `import { useRef, useState } from "react"
@@ -187,11 +195,7 @@ describe("e2e: React Compiler (Oxc)", () => {
     it("keeps state and shows edits with Fast Refresh", async () => {
       const dir = makeSite({ config: "reactCompiler: true" })
       const port = await freePort()
-      child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
-        cwd: dir,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(dir, { port })
       const browser = await chromium.launch()
       try {
         const { page, errors } = await newPage(browser)

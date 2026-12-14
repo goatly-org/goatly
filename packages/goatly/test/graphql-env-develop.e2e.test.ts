@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * `graphql()` documents (gql.tada's form) in a TypeScript site: compiled away in develop and build,
@@ -11,7 +10,6 @@ import { stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const PORT = await freePort()
 
 const files: Record<string, string> = {
@@ -66,20 +64,6 @@ export const query = graphql(\`query Books { allBook { nodes { ...BookFields } }
 `,
 }
 
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-typed-graphql-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 describe("e2e: graphql() documents and their generated types", () => {
   let dir: string
   let child: ChildProcess | undefined
@@ -96,13 +80,11 @@ describe("e2e: graphql() documents and their generated types", () => {
     ).text()
 
   beforeAll(async () => {
-    dir = createSite()
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    dir = createSite("typed-graphql", { files })
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, ENABLE_GATSBY_REFRESH_ENDPOINT: "true" },
     })
-    await waitForOutput(child, "/___graphql", "dev server")
   })
   afterAll(async () => {
     await stopProcess(child)

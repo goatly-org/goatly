@@ -1,9 +1,16 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
+import {
+  chromium,
+  createSite,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * develop's own 404 page (a URL without a page, in a site without a 404 page) runs the site in the
@@ -12,7 +19,6 @@ import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } f
  * and a build serves those from the host's 404.html or a redirect page.
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 const PORT = await freePort()
 
 const files: Record<string, string> = {
@@ -60,22 +66,11 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
   }
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-not-found-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    dir = createSite("dev-not-found", { files })
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, ENABLE_GOATLY_REFRESH_ENDPOINT: "true" },
     })
-    await waitForOutput(child, "/___graphql", "dev server")
     if (chromium) browser = await chromium.launch()
   })
   afterAll(async () => {

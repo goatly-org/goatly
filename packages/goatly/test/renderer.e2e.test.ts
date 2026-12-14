@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { execFile } from "./exec"
 import { validateRendererConfig } from "../src/node/renderer"
 import { bunPathFilter, esmOnly } from "../src/node/compat/module-hooks"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * The `renderer` option of gatsby-config: a site with a renderer of its own that wraps the
@@ -17,7 +17,6 @@ import { removeSite } from "./e2e-helpers"
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 /** The site is built with Node, and with Bun as well when it is installed (CI's Bun job). */
 const bunInstalled = spawnSync("bun", ["--version"]).status === 0
 const RUNTIMES = bunInstalled ? ["node", "bun"] : ["node"]
@@ -205,27 +204,12 @@ export const mount = (element, container, options) => {
 `,
 }
 
-/** A site of its own in a temporary directory, with the kitchen-sink fixture's node_modules. */
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-renderer-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 describe.each(RUNTIMES)("e2e: a renderer from gatsby-config (%s)", (runtime) => {
   let dir: string
   let log: string
   const read = (file: string) => fs.readFileSync(path.join(dir, "public", file), "utf8")
   beforeAll(() => {
-    dir = createSite()
+    dir = createSite("renderer", { files })
     log = build(runtime, dir)
   })
   afterAll(() => removeSite(dir))

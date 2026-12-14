@@ -1,17 +1,14 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Vite's `build.cssCodeSplit: false` puts all of the site's CSS into one stylesheet (what Gatsby
  * builds: pages can then rely on rules of other pages' CSS files). No chunk lists that stylesheet
  * as its CSS, so pages have to link it by its own entry in Vite's manifest.
  */
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "css-bundle-site", private: true, type: "module" }),
@@ -61,16 +58,7 @@ describe("e2e: build without CSS code splitting (Vite's build.cssCodeSplit: fals
   const pages = ["index.html", "about/index.html", "plain/index.html", "404.html"]
 
   beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-css-bundle-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
+    dir = createSite("css-bundle", { files })
     build()
   })
   afterAll(() => removeSite(dir))
