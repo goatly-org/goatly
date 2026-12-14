@@ -144,7 +144,14 @@ pnpm --filter @goatly/image build:native --system-libvips
 platform, the first image fails with a message that says how to build one; without its libvips,
 with one that says how to install it.
 
-CI builds and tests the prebuilt addons on their platforms: they need no newer glibc or macOS than the table says (and the glibc ones load on
+On macOS and Windows, `--arch x64` or `--arch arm64` cross-compiles for the other architecture.
+Install that architecture's libvips package first (`pnpm install --cpu=current,arm64`), and run
+`node scripts/build-native.mjs --arch arm64`, not `pnpm build:native`: `pnpm run` installs again
+first, without it.
+
+CI builds and tests the prebuilt addons on their platforms, except `win32-arm64-msvc` and
+`darwin-x64`: CI cross-compiles those on x64 Windows and an arm64 Mac, and checks only their
+headers, as those runners can't load them. The others need no newer glibc or macOS than the table says (and the glibc ones load on
 Debian 11), and load with sharp's libvips where npm, pnpm and npm workspaces put it. On pull
 requests, CI builds and tests them only when the pull request changes this package (but its
 Markdown and benchmarks), the libvips example, the dependencies or the CI workflow, and reuses an

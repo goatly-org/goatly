@@ -105,6 +105,7 @@ jobs:
   # on the runners CI tests them on (the image-prebuilt job in ci.yml). Each links the libvips of
   # its platform's @img/sharp-libvips-* package (on Windows, @img/sharp-win32-*: an optional
   # dependency of @goatly/image, installed from the lockfile); no system libvips is installed.
+  # win32-arm64-msvc and darwin-x64 are cross-compiled (arch) on x64 Windows and an arm64 Mac.
   addon:
     name: Build the image addon (${{ matrix.target }})
     needs: plan
@@ -120,13 +121,15 @@ jobs:
           - target: linux-arm64-gnu
             os: ubuntu-24.04-arm
           - target: darwin-arm64
-            os: macos-15
+            os: avrea-macos-26-8-vcpu
           - target: darwin-x64
-            os: macos-15-intel
+            os: avrea-macos-26-8-vcpu
+            arch: x64
           - target: win32-x64-msvc
-            os: windows-2025
+            os: avrea-windows-2025-4-vcpu
           - target: win32-arm64-msvc
-            os: windows-11-arm
+            os: avrea-windows-2025-4-vcpu
+            arch: arm64
     # (Git Bash on Windows)
     defaults:
       run:
@@ -142,7 +145,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
       # the package's dependencies, @img/sharp-libvips-<platform> among them (no install scripts)
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @goatly/image
+      # (and, to cross-compile, the libvips package of the addon's architecture)
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @goatly/image ${{ matrix.arch && format('--cpu=current,{0}', matrix.arch) || '' }}
       - name: Install Rust
         run: |
           command -v cargo || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -155,11 +159,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      - run: node packages/goatly-image/scripts/build-native.mjs -- --locked
+      - run: node packages/goatly-image/scripts/build-native.mjs ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -- --locked
       - name: Check the addon
         env:
           ADDON: goatly-image.${{ matrix.target }}.node
-        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+        run: node packages/goatly-image/scripts/prebuilt.mjs ${{ matrix.arch && 'check' || 'smoke' }} "$ADDON"
       - uses: actions/upload-artifact@v7
         with:
           name: addon-${{ matrix.target }}

@@ -62,7 +62,7 @@
       "ignore": ["scripts/platform.d.mts"],
       // scripts/build-native.mjs asks Homebrew where its libvips' dependencies are, on macOS, and
       // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
-      "ignoreBinaries": ["brew", "cargo-zigbuild"],
+      "ignoreBinaries": ["brew", "cargo-zigbuild", "rustup"],
     },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},

@@ -145,16 +145,13 @@ jobs:
   # the same build and tests on Windows and macOS (one Node version each): file sharing and
   # deletion of open datastore files, positional reads from worker threads, paths. Each only
   # runs when the workflow is started by hand with its input (inputs.windows and inputs.macos
-  # are empty on push and pull_request, so the job is skipped there).
-  os:
-    name: Windows / macOS
-    if: inputs.windows || inputs.macos
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.windows && inputs.macos && '["windows-latest", "macos-latest"]' || inputs.windows && '["windows-latest"]' || '["macos-latest"]') }}
-    steps:
+  # are empty on push and pull_request, so the job is skipped there). Two jobs, not a matrix, so
+  # that each is named after its OS also when it is skipped (macos reuses windows' steps).
+  windows:
+    name: Windows
+    if: inputs.windows
+    runs-on: avrea-windows-2025-4-vcpu
+    steps: &os-steps
       # LF checkout is enforced by .gitattributes (eol=lf overrides core.autocrlf);
       # this is a redundant safety net in case an attribute is ever missed.
       - run: git config --global core.autocrlf false
@@ -167,6 +164,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
+
+  macos:
+    name: macOS
+    if: inputs.macos
+    runs-on: avrea-macos-26-8-vcpu
+    steps: *os-steps
 
   # Whether a pull request changes what the prebuilt image addons are built or tested from: the
   # image-prebuilt jobs skip pull requests that don't (the image job, which tests @goatly/image with
@@ -268,7 +271,9 @@ jobs:
   # @goatly/image's prebuilt glibc, Windows and macOS addons (scripts/platform.mjs), which link the
   # libvips of sharp's @img/sharp-libvips-<platform> packages (on Windows, @img/sharp-win32-<arch>):
   # built and tested on the runners the Publish workflow builds them on, without a system libvips
-  # (the check fails if the addon loads one).
+  # (the check fails if the addon loads one). win32-arm64-msvc and darwin-x64 are cross-compiled
+  # (arch: build-native.mjs --arch) on x64 Windows and an arm64 Mac, which can't load them: they get
+  # the header checks of prebuilt.mjs check, not the smoke check or the image tests.
   # All of them on a pull request that changes the addon (see the changes job), on pushes to develop
   # and on manual runs. (macOS runners can be slow to get.)
   image-prebuilt:
@@ -282,12 +287,15 @@ jobs:
         include:
           - { target: linux-x64-gnu, os: ubuntu-24.04 }
           - { target: linux-arm64-gnu, os: ubuntu-24.04-arm }
-          - { target: win32-x64-msvc, os: windows-2025 }
-          - { target: win32-arm64-msvc, os: windows-11-arm }
-          - { target: darwin-arm64, os: macos-15 }
-          - { target: darwin-x64, os: macos-15-intel }
+          - { target: win32-x64-msvc, os: avrea-windows-2025-4-vcpu }
+          - { target: win32-arm64-msvc, os: avrea-windows-2025-4-vcpu, arch: arm64 }
+          - { target: darwin-arm64, os: avrea-macos-26-8-vcpu }
+          - { target: darwin-x64, os: avrea-macos-26-8-vcpu, arch: x64 }
     env:
       ADDON: goatly-image.${{ matrix.target }}.node
+      # (pnpm run would install again first, and drop the libvips of the other architecture that
+      # pnpm install --cpu added to cross-compile)
+      pnpm_config_verify_deps_before_run: "false"
     # (Git Bash on Windows)
     defaults:
       run:
@@ -333,7 +341,8 @@ jobs:
             packages/goatly-image/native/target
           key: cargo-${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock', 'packages/goatly-image/scripts/zig-requirements.txt') }}
           restore-keys: cargo-${{ matrix.target }}-
-      - run: pnpm install --frozen-lockfile
+      # (and, to cross-compile, the libvips package of the addon's architecture)
+      - run: pnpm install --frozen-lockfile ${{ matrix.arch && format('--cpu=current,{0}', matrix.arch) || '' }}
       - run: pnpm build
       # zig and cargo-zigbuild (pinned by hash), with which build-native.mjs builds the glibc addons
       # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
@@ -350,9 +359,9 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - if: steps.addon.outputs.cache-hit != 'true'
-        run: pnpm --filter @goatly/image build:native -- --locked
+        run: pnpm --filter @goatly/image build:native ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -- --locked
       - name: Check the addon
-        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+        run: node packages/goatly-image/scripts/prebuilt.mjs ${{ matrix.arch && 'check' || 'smoke' }} "$ADDON"
       # and on an older glibc than the runner's (Debian 11's 2.31), where an addon built by cargo
       # alone would not load
       - name: Check the addon on Debian 11
@@ -368,6 +377,7 @@ jobs:
           path: packages/goatly-image/native/${{ env.ADDON }}
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Image tests
+        if: ${{ !matrix.arch }}
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
       # --system-libvips finds the pkg-config files of its keg-only dependencies)
@@ -435,7 +445,7 @@ jobs:
       matrix:
         # Linux always; Windows (Bun's own fs layer, a libuv fork, and worker_threads) only when
         # the workflow is started by hand with the windows input
-        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"windows-latest"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
+        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
       run:
