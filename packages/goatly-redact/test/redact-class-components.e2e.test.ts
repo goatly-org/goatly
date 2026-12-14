@@ -15,6 +15,7 @@ import {
   useRedactScript,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 import { patchRedactFile } from "../src/redact-patches"
 import { redactFiles } from "../src/specifiers"
@@ -27,8 +28,8 @@ import { redactFiles } from "../src/specifiers"
  * The expected logs are what React 19.2 does with the same components.
  */
 
-const SERVE_PORT = 8811
-const DEVELOP_PORT = 8812
+const SERVE_PORT = await freePort()
+const DEVELOP_PORT = await freePort()
 const hasBun = spawnSync("bun", ["--version"]).status === 0
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-redact-class-"))

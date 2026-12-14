@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * gatsby-plugin-offline from npm, unchanged, with gatsby-plugin-manifest: the service worker it
@@ -12,7 +12,7 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 const site = path.resolve(import.meta.dirname, "fixtures/offline")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9531
+const PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 

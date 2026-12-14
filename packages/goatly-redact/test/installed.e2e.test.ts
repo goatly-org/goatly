@@ -11,6 +11,7 @@ import {
   stopProcess,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -22,7 +23,7 @@ import {
  * names is imported from node_modules by Node itself.
  */
 
-const PORT = 9351
+const PORT = await freePort()
 /** a string of React's production builds (formatProdErrorMessage), not in Redact */
 const REACT_PRODUCTION = "Minified React error #"
 /** a string of Redact's browser runtime (the key of its shared internals) */

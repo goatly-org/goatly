@@ -15,6 +15,7 @@ import {
   connectPanel,
   coreBin,
   devtoolsFixtureCopy,
+  freePort,
   newPage,
   pipeStdio,
   stopProcess,
@@ -319,6 +320,11 @@ function digestsOf(detail: NodeDetail | null) {
   return detail && { id: detail.id, digest: detail.digest, contentDigest: detail.contentDigest }
 }
 
-describe("Datastore panel in develop", () => panelSuite("Node", 9381, true))
+const nodePort = await freePort()
+const bunPort = await freePort()
 
-describe.runIf(hasBun)("Datastore panel in develop with Bun", () => panelSuite("Bun", 9386, false))
+describe("Datastore panel in develop", () => panelSuite("Node", nodePort, true))
+
+describe.runIf(hasBun)("Datastore panel in develop with Bun", () =>
+  panelSuite("Bun", bunPort, false),
+)

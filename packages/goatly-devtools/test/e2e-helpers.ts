@@ -7,6 +7,7 @@ import { connectDevframe, type DevframeRpcClient } from "devframe/client"
 import type { DatastoreRpc } from "../src/protocol"
 
 export {
+  freePort,
   chromium,
   ipcSignals,
   newPage,

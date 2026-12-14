@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
 
 /**
  * 404 pages of site sections (gatsby-config `notFoundPages`) with a pathPrefix and trailingSlash
@@ -14,8 +14,8 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
-const SERVE_PORT = 9371
-const DEVELOP_PORT = 9372
+const SERVE_PORT = await freePort()
+const DEVELOP_PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "not-found-pages-site", private: true, type: "module" }),

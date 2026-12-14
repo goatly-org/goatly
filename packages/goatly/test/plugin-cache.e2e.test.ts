@@ -41,9 +41,36 @@ exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDige
 exports.createPages = async ({ getNodesByType }) => {
   log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
   if (process.env.CACHE_PROBE_FAIL) {
-    // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
-    await new Promise((resolve) => setTimeout(resolve, 2500))
+    // (after the cache's write-behind (2 s) wrote what sourceNodes wrote into the run's file)
+    await written("since")
     throw new Error("cache-probe: failing build")
+  }
+}
+/** waits until \`key\` is in a cache file that is not committed (the run's), as the test reads it */
+async function written(key) {
+  const { DatabaseSync } = require("node:sqlite")
+  const lsm = path.join(process.cwd(), ".cache/caches-lsm")
+  const query = (file, sql, ...args) => {
+    const db = new DatabaseSync(path.join(lsm, file), { readOnly: true })
+    try {
+      return db.prepare(sql).all(...args)
+    } finally {
+      db.close()
+    }
+  }
+  const has = () => {
+    try {
+      return query("meta.sqlite", "SELECT file FROM files WHERE committed = 0").some(
+        ({ file }) =>
+          query(file, "SELECT 1 FROM cache WHERE name = ? AND key = ? AND tombstone = 0", "cache-probe", key).length > 0,
+      )
+    } catch {
+      return false // (a file not written yet)
+    }
+  }
+  for (const end = Date.now() + 30_000; !has(); ) {
+    if (Date.now() > end) throw new Error("cache-probe: " + key + " was not written")
+    await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
 `
@@ -210,7 +237,8 @@ describe("e2e: plugin cache lifecycle", () => {
     // persisted
     expect(() => build("3", { CACHE_PROBE_ITEMS: "1,2,3", CACHE_PROBE_FAIL: "1" })).toThrow()
     expect(entry("3", "createPages").items).toEqual([1, 2, 3])
-    // (cache.ts wrote since = 3 into the run's file after 2 s, before the build failed)
+    // (cache.ts wrote since = 3 into the run's file after 2 s, before the build failed: the plugin
+    // waits for that)
     expect(await uncommittedValues(site, "cache-probe", "since")).toEqual([3])
     // nothing to restore: the source plugin must not resume from since = 3
     build("4", { CACHE_PROBE_ITEMS: "1,2,3" })

@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
 
 /**
  * `graphql()` documents (gql.tada's form) in a TypeScript site: compiled away in develop and build,
@@ -12,7 +12,7 @@ import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
-const PORT = 9451
+const PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "typed-graphql-site", private: true, type: "module" }),

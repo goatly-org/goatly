@@ -3,7 +3,15 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  freePort,
+  newPage,
+  pipeStdio,
+  removeSite,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * develop serves what React rendered of the page (the body's and the Head export's markup) as a
@@ -113,9 +121,9 @@ function siteWith(html: "fixture" | "custom" | "default"): { dir: string; outsid
 }
 
 describe.each([
-  ["the default document", "default", 9431],
-  ["the fixture's html.tsx", "fixture", 9432],
-  ["a html.js that writes the markup twice", "custom", 9433],
+  ["the default document", "default", await freePort()],
+  ["the fixture's html.tsx", "fixture", await freePort()],
+  ["a html.js that writes the markup twice", "custom", await freePort()],
 ] as const)("e2e: develop serves the page's markup unchanged (%s)", (_name, html, port) => {
   let site = { dir: "", outsideDir: "" }
   let child: ChildProcess | undefined

@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * develop announces data updates over Vite's websocket, and the open pages load their data again.
@@ -13,7 +13,7 @@ import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9517
+const PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({

@@ -4,7 +4,7 @@ import path from "node:path"
 import { createRequire } from "node:module"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { chromium, freePort, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * The same site (test/fixtures/react18) built, served and developed with React 18 (the fixture
@@ -40,8 +40,8 @@ function react19Copy(): string {
 }
 
 const variants = [
-  { major: 18, makeSite: () => fixture, serve: 8460, develop: 8461 },
-  { major: 19, makeSite: react19Copy, serve: 8462, develop: 8463 },
+  { major: 18, makeSite: () => fixture, serve: await freePort(), develop: await freePort() },
+  { major: 19, makeSite: react19Copy, serve: await freePort(), develop: await freePort() },
 ]
 
 /** the last span of the unicode page (React separates adjacent text with `<!-- -->`) */

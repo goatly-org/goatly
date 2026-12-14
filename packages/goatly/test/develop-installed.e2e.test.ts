@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
 
 /**
  * `gatsby develop` with goatly installed in node_modules, as sites get it from npm. The
@@ -15,7 +15,7 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const fixtureModules = path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")
-const PORT = 9341
+const PORT = await freePort()
 
 /** A site whose node_modules/gatsby is a copy of the built package (not a link). */
 function createSite(): string {

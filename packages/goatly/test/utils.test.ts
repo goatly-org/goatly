@@ -1352,8 +1352,7 @@ describe("watchGarbageCollections", () => {
       expect(keep.length).toBe(20_000)
       const to = performance.now()
       // (reported when the event loop turns)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(seen.length).toBeGreaterThan(0)
+      await expect.poll(() => seen.length).toBeGreaterThan(0)
       for (const collection of seen) expect(collection.ms).toBeGreaterThan(0)
       // timed on the thread's clock: they began while the garbage was made
       expect(seen[0]!.start).toBeGreaterThanOrEqual(from)
@@ -1363,6 +1362,7 @@ describe("watchGarbageCollections", () => {
       const majors = seen.filter((collection) => collection.major).length
       collectGarbage(false)
       collectGarbage(true)
+      // (none is reported: a turn of the event loop is enough to see that one was)
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(seen.filter((collection) => collection.major).length).toBe(majors)
     } finally {

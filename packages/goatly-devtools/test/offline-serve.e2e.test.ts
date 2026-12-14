@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util"
 import type { DevframeRpcClient } from "devframe/client"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { RPC, type Summary } from "../src/protocol"
-import { chromium, connectPanel, ipcSignals, newPage, sendSignal } from "./e2e-helpers"
+import { chromium, connectPanel, freePort, ipcSignals, newPage, sendSignal } from "./e2e-helpers"
 import { binCommand, built, cliEnv, hasBun } from "./offline-cli-helpers"
 import { expectUnchanged, makeSite, scratch, snapshot, type Snapshot } from "./offline-helpers"
 
@@ -189,11 +189,15 @@ function offlineSuite(runtime: "Node" | "Bun", port: number) {
   })
 }
 
+const nodePort = await freePort()
+const bunPort = await freePort()
+
 describe.runIf(built)("offline panel", () => {
-  offlineSuite("Node", 9391)
+  offlineSuite("Node", nodePort)
 
   it("asks for devframe's one-time code, refuses a port in use, stops on SIGTERM with 143", async () => {
-    const served = serve([site.site, "--port", "9392", "--no-open"])
+    const port = await freePort()
+    const served = serve([site.site, "--port", String(port), "--no-open"])
     const url = await served.ready
     await expect.poll(() => served.output().stderr).toContain("ask for a one-time code")
     const { client, call } = await connectPanel(url, "websocket", false)
@@ -206,9 +210,9 @@ describe.runIf(built)("offline panel", () => {
       client.close?.()
     }
     // (a pinned port in use: exit 1)
-    const taken = serve([site.site, "--port", "9392"])
+    const taken = serve([site.site, "--port", String(port)])
     expect(await taken.exited).toBe(1)
-    expect(taken.output().stderr).toContain("port 9392 is in use")
+    expect(taken.output().stderr).toContain(`port ${port} is in use`)
     // (devframe keeps the trusted token in HOME)
     await expect
       .poll(() => fs.existsSync(path.join(served.home, ".goatly-datastore/devframe/auth.json")))
@@ -218,11 +222,12 @@ describe.runIf(built)("offline panel", () => {
   })
 
   it("prints one JSON line with --json", async () => {
-    const served = serve([site.cache, "--json", "--port", "9393"])
+    const port = await freePort()
+    const served = serve([site.cache, "--json", "--port", String(port)])
     const line = JSON.parse(await served.ready)
     expect(line).toEqual({
-      url: "http://localhost:9393/",
-      port: 9393,
+      url: `http://localhost:${port}/`,
+      port,
       source: expect.objectContaining({ mode: "offline", input: site.cache, location: site.dir }),
     })
     expect(await stop(served, "SIGINT")).toBe(130)
@@ -231,4 +236,4 @@ describe.runIf(built)("offline panel", () => {
   })
 })
 
-describe.runIf(built && hasBun)("offline panel with Bun", () => offlineSuite("Bun", 9394))
+describe.runIf(built && hasBun)("offline panel with Bun", () => offlineSuite("Bun", bunPort))
