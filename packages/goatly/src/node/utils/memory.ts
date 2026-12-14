@@ -15,8 +15,8 @@ const MB = 1024 * 1024
  * elsewhere. On macOS the reading may be a second or so old (the process's own growth since
  * counts); `fresh`: read now, for a decision right after memory was freed or ran out.
  */
-export function availableMemoryMb(fresh = false): number {
-  return Math.max(0, Math.floor(sampleMemoryOnce({ fresh }).availMb))
+export function availableMemoryMb(options: { fresh?: boolean } = {}): number {
+  return Math.max(0, Math.floor(sampleMemoryOnce(options).availMb))
 }
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
@@ -339,7 +339,10 @@ export function workerLimitMb(heap: WorkerHeap, rung: number): number | undefine
   const ladder = heap.ladder
   const wanted = ladder[Math.min(rung, ladder.length - 1)]!
   if (rung === 0 || wanted <= ladder[0]!) return ladder[0]
-  return Math.max(ladder[0]!, Math.min(wanted, availableMemoryMb(true) - REPLACEMENT_RESERVE_MB))
+  return Math.max(
+    ladder[0]!,
+    Math.min(wanted, availableMemoryMb({ fresh: true }) - REPLACEMENT_RESERVE_MB),
+  )
 }
 
 /**

@@ -49,7 +49,7 @@ export interface MemorySampler {
    * GOATLY_TEST_MEMORY, uses it).
    */
   sample(progress?: { queried: number }): MemorySample
-  /** stops sampling in the background (macOS), when no other sampler shares it */
+  /** stops sampling in the background (macOS), when no other sampler is open */
   close(): void
 }
 
@@ -62,11 +62,11 @@ export interface MemorySamplerOptions {
   platform?: NodeJS.Platform
 }
 
-/** what samplers read from: one per process for the default options (see sharedSource) */
+/** what a sampler reads from – on macOS one for all of them (see darwinSource) */
 interface SampleSource {
   /**
    * `maxAgeMs` (macOS): the oldest `vm_stat` reading the sample may be made of – an older one is
-   * read again, synchronously. 0: everything is read now, and the cgroup levels found again.
+   * read again, synchronously
    */
   sample(progress?: { queried: number }, maxAgeMs?: number): MemorySample
   /** a sampler opened, or closed: what runs in the background (macOS) runs while one is open */
@@ -363,39 +363,32 @@ function readLevel(level: LevelFiles): { limit: number; headroom: number } | und
   }
 }
 
-function linuxSource(options: MemorySamplerOptions): SampleSource {
+function linuxSampler(options: MemorySamplerOptions): MemorySampler {
   const proc = options.procRoot ?? "/proc"
   const meminfo = path.join(proc, "meminfo")
   const own = ownMemory("linux", proc)
-  let files: LevelFiles[]
-  let psi: string | undefined
-  /** the cgroup levels of this process, and where its memory pressure is reported */
-  const find = () => {
-    const levels = findMemoryCgroups(
-      readWith(path.join(proc, "self/cgroup"), (text) => text) ?? "",
-      options.cgroupRoot,
-    )
-    files = levels.map(({ version, dir }, i) => ({
-      version,
-      limits:
-        version === "v2"
-          ? [path.join(dir, "memory.max"), path.join(dir, "memory.high")]
-          : [path.join(dir, "memory.limit_in_bytes")],
-      usage: path.join(dir, version === "v2" ? "memory.current" : "memory.usage_in_bytes"),
-      stat: path.join(dir, "memory.stat"),
-      top: i === levels.length - 1,
-    }))
-    // the own cgroup's pressure (v2), else the system's – when the kernel reports it
-    psi = [
-      ...(levels[0]?.version === "v2" ? [path.join(levels[0].dir, "memory.pressure")] : []),
-      path.join(proc, "pressure/memory"),
-    ].find((file) => readWith(file, parsePsiSomeTotal) !== undefined)
-  }
-  find()
+  const levels = findMemoryCgroups(
+    readWith(path.join(proc, "self/cgroup"), (text) => text) ?? "",
+    options.cgroupRoot,
+  )
+  const files: LevelFiles[] = levels.map(({ version, dir }, i) => ({
+    version,
+    limits:
+      version === "v2"
+        ? [path.join(dir, "memory.max"), path.join(dir, "memory.high")]
+        : [path.join(dir, "memory.limit_in_bytes")],
+    usage: path.join(dir, version === "v2" ? "memory.current" : "memory.usage_in_bytes"),
+    stat: path.join(dir, "memory.stat"),
+    top: i === levels.length - 1,
+  }))
+  // the own cgroup's pressure (v2), else the system's – when the kernel reports it
+  const psi = [
+    ...(levels[0]?.version === "v2" ? [path.join(levels[0].dir, "memory.pressure")] : []),
+    path.join(proc, "pressure/memory"),
+  ].find((file) => readWith(file, parsePsiSomeTotal) !== undefined)
   return {
-    sample(_progress, maxAgeMs) {
+    sample() {
       const t = performance.now()
-      if (maxAgeMs === 0) find()
       const system = readWith(meminfo, parseMeminfo)
       let availMb = system ? system.availableMb : os.freemem() / MB
       let limitMb = system ? system.totalMb : os.totalmem() / MB
@@ -418,12 +411,15 @@ function linuxSource(options: MemorySamplerOptions): SampleSource {
         source,
       }
     },
+    close() {},
   }
 }
 
 /**
  * macOS: `vm_stat` (Activity Monitor's available memory) runs every second in the background
- * while a sampler is open (`start`, `stop`); in between, the process's own growth since is
+ * while a sampler is open (`start`, `stop`) – one run for all samplers of a thread: the build's
+ * heap growth and its adaptive pool each have one, and the planners' single samples take its
+ * reading, too; in between, the process's own growth since is
  * subtracted. A sample that asks for a reading no older than `maxAgeMs` runs it synchronously when
  * there is none, or an older one (nothing runs in the background, or the event loop was kept from
  * it). After each background run, `sysctl` reads the memory pressure level (macOS compresses and
@@ -491,7 +487,6 @@ function darwinSource(): SampleSource {
       run++
       clearTimeout(timer)
       child?.kill()
-      child = undefined
       // (the pressure level is only read in the background: none without it)
       pressureLevel = undefined
     },
@@ -499,7 +494,7 @@ function darwinSource(): SampleSource {
 }
 
 /** GOATLY_TEST_MEMORY: a capacity by pages queried, the process's own memory taken from it */
-function testSource(steps: Array<[number, number]>, own: () => number): SampleSource {
+function testSampler(steps: Array<[number, number]>, own: () => number): MemorySampler {
   const limitMb = Math.max(...steps.map((step) => step[1]))
   return {
     sample(progress) {
@@ -508,16 +503,20 @@ function testSource(steps: Array<[number, number]>, own: () => number): SampleSo
       const capacity = capacityAt(steps, progress?.queried ?? 0)
       return { t, availMb: Math.max(0, capacity - ownMb), ownMb, limitMb, ageMs: 0, source: "test" }
     },
+    close() {},
   }
 }
+
+/** the source of every sampler and single sample of this thread on macOS (see darwinSource) */
+let darwin: SampleSource | undefined
 
 function createSource(options: MemorySamplerOptions): SampleSource {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const steps = env.GOATLY_TEST_MEMORY ? parseTestMemory(env.GOATLY_TEST_MEMORY) : []
-  if (steps.length > 0) return testSource(steps, ownMemory(platform, options.procRoot ?? "/proc"))
-  if (platform === "linux") return linuxSource(options)
-  if (platform === "darwin") return darwinSource()
+  if (steps.length > 0) return testSampler(steps, ownMemory(platform, options.procRoot ?? "/proc"))
+  if (platform === "linux") return linuxSampler(options)
+  if (platform === "darwin") return (darwin ??= darwinSource())
   return {
     sample: () => ({
       t: performance.now(),
@@ -530,36 +529,21 @@ function createSource(options: MemorySamplerOptions): SampleSource {
   }
 }
 
-let shared: SampleSource | undefined
-
-/**
- * The one source that every sampler and single sample of this thread reads from when it asks for
- * this process's memory (no options but the process's own `env`; not the test fake) – undefined
- * for another. The build's heap growth, its adaptive pool and the planners so share what is found
- * once (Linux: the cgroup levels) and what runs in the background (macOS: one `vm_stat` a second,
- * not one per sampler, and none per single sample while that runs).
- */
-function sharedSource(options: MemorySamplerOptions): SampleSource | undefined {
-  const { env = process.env, ...other } = options
-  if (env !== process.env || env.GOATLY_TEST_MEMORY || Object.keys(other).length) return undefined
-  return (shared ??= createSource({}))
-}
-
 /**
  * A sampler of the memory this process may still use (see MemorySample). Linux: the cgroup levels
  * are found once, their files read on every sample – the lowest of MemAvailable and each level's
  * headroom (limit − usage, page cache counted as free). macOS: `vm_stat` every second in the
- * background (close() stops it, when no other sampler of this process's memory is open: they share
- * one, see sharedSource). Elsewhere (Windows): os.freemem() only – no pressure, commit
+ * background (close() stops it, when no other sampler is open: they share it, see darwinSource).
+ * Elsewhere (Windows): os.freemem() only – no pressure, commit
  * charge or job-object limit is read there. GOATLY_TEST_MEMORY (tests, every
  * OS): a capacity by pages queried, see parseTestMemory.
  */
 export function createMemorySampler(options: MemorySamplerOptions = {}): MemorySampler {
-  const source = sharedSource(options) ?? createSource(options)
+  const source = createSource(options)
   source.start?.()
   let closed = false
-  // (its first sample: of a reading as young as a single sample's – what another sampler's
-  // background run read may be as old as the event loop was busy)
+  // (macOS: its first sample is of a reading as young as a single sample's – what another
+  // sampler's background run read may be as old as the event loop was busy)
   let maxAgeMs: number | undefined = ONCE_MAX_AGE_MS
   return {
     sample(progress) {
@@ -575,16 +559,14 @@ export function createMemorySampler(options: MemorySamplerOptions = {}): MemoryS
 }
 
 /**
- * One sample, synchronously, for a decision made now and then (a plan, a replacement worker) –
- * from the process's source (see sharedSource): the cgroup levels are not found again, and macOS
- * runs `vm_stat` only when the last reading is older than ONCE_MAX_AGE_MS (not while a sampler's
- * background run keeps it fresh; the process's own growth since the reading is subtracted).
- * `fresh`: everything is read and found now, as before memory was freed or ran out.
+ * One sample, synchronously, for a decision made now and then (a plan, a replacement worker).
+ * macOS: `vm_stat` runs for it only when the last reading is older than ONCE_MAX_AGE_MS – not
+ * while a sampler's background run keeps it fresh (the process's own growth since the reading is
+ * subtracted) – or when it has to be `fresh`: for a decision right after memory was freed or ran
+ * out.
  */
 export function sampleMemoryOnce(
   options: MemorySamplerOptions & { fresh?: boolean } = {},
 ): MemorySample {
-  const { fresh, ...sampler } = options
-  const source = sharedSource(sampler) ?? createSource(sampler)
-  return source.sample(undefined, fresh ? 0 : ONCE_MAX_AGE_MS)
+  return createSource(options).sample(undefined, options.fresh ? 0 : ONCE_MAX_AGE_MS)
 }

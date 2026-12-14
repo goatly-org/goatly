@@ -2,4 +2,4 @@
 "goatly": patch
 ---
 
-Build on macOS: run one `vm_stat` a second for the whole build instead of one for each part that follows the free memory, and none for each plan of the workers while that runs. On Linux a build finds its cgroups once instead of for every plan.
+Build on macOS: the heap growth and the adaptive query workers share one background `vm_stat` (once a second), and the plans of the workers take its reading instead of each running `vm_stat` synchronously (about 10 ms).

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   capacityAt,
   createMemorySampler,
@@ -428,27 +428,6 @@ describe("sampleMemoryOnce (this machine)", () => {
     sampler.close()
     expect(perSampleMs).toBeLessThan(1)
   })
-
-  it.runIf(process.platform === "linux")(
-    "samplers and single samples of this process's memory share the cgroup levels found once",
-    () => {
-      sampleMemoryOnce()
-      const found = vi.spyOn(fs, "existsSync")
-      const a = createMemorySampler()
-      const b = createMemorySampler({ env: process.env })
-      expect(sampleMemoryOnce().source).toBe(a.sample().source)
-      b.sample()
-      expect(found).not.toHaveBeenCalled()
-      // asked for: found again
-      sampleMemoryOnce({ fresh: true })
-      const calls = found.mock.calls.length
-      expect(calls).toBeGreaterThan(0)
-      // another env: a sampler of its own
-      createMemorySampler({ env: {} }).sample()
-      expect(found.mock.calls.length).toBeGreaterThan(calls)
-      vi.restoreAllMocks()
-    },
-  )
 
   it.runIf(process.platform !== "darwin")(
     "macOS without vm_stat: os.freemem(), and close() stops the background loop",
