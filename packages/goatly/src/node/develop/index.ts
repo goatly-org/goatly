@@ -9,7 +9,7 @@ import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries, forgetQueryFiles, type QueryProblem } from "../query/compile"
 import { QueryDependencies } from "../query/dependencies"
 import { graphqlEnvFile } from "../query/graphql-env"
-import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
+import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
@@ -310,19 +310,11 @@ export async function develop(options: DevelopOptions) {
     failed: boolean
     data?: Promise<any>
   }
-  /** (pages are replaced, never changed: CREATE_PAGE stores a new object) */
-  const pageKeys = new WeakMap<Page, { query: string | undefined; key: string }>()
   async function getPageData(page: Page) {
     await filesSettled
     await extraction
     const component = store.getState().components.get(page.componentPath)
-    let pageKey = pageKeys.get(page)
-    if (pageKey?.query !== component?.query) {
-      const key = `${page.componentChunkName}\0${pageQueryHash(page, component?.query)}`
-      pageKey = { query: component?.query, key }
-      pageKeys.set(page, pageKey)
-    }
-    const { key } = pageKey!
+    const key = `${page.componentChunkName}\0${pageQueryHash(page, component?.query)}`
     let cached = pageDataCache.get(page.path)
     if (cached?.key !== key) {
       const entry: PageDataEntry = { key, dependencies: new QueryDependencies(), failed: false }
@@ -722,7 +714,6 @@ export async function develop(options: DevelopOptions) {
   async function refreshQueries(all = false) {
     const full = all || !incremental
     extraction = (async () => {
-      if (full) clearDocumentCache()
       const compiled = await extractAndCompileQueries()
       devErrors?.setSiteProblems("queries", compiled.problems)
     })()

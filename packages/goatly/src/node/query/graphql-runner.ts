@@ -21,10 +21,6 @@ const documentCache = new Map<
 >()
 const rules = specifiedRules.filter((r) => r !== NoUnusedFragmentsRule)
 
-export function clearDocumentCache() {
-  documentCache.clear()
-}
-
 function prepare(query: string, graphqlSchema: GraphQLSchema) {
   // (valid for a schema built again with the same types, e.g. develop's on a data change)
   const schema = schemaFingerprint(graphqlSchema)

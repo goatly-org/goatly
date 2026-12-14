@@ -239,29 +239,27 @@ export function markPreprocessed(sources: Array<[string, string]>) {
 interface SourceEntry {
   /** the file's mtime, ctime and size when it was read */
   stamp: string
-  extraction: FileExtractionResult
+  extraction: Omit<FileExtractionResult, "tags">
   /** the file exports getServerData */
   getServerData: boolean
   /** the file's tags: parsed, or the GraphQL syntax error of their text */
   tags: Array<ParsedTag & { syntaxError?: GraphQLError }>
 }
 
+/** by slashed path, as given (a tag's `file` is compared with the page components' paths) */
 const sources = new Map<string, SourceEntry>()
-
-/** (per spelling of the path: a tag's `file` is compared with the page components' paths) */
-const sourceKey = (file: string) => slash(file)
 
 /**
  * Files to read again on the next compilation even if their stat is the same (develop's watcher
  * saw them change: a file system with coarse timestamps can keep the stat of a quick edit).
  */
 export function forgetQueryFiles(files: Iterable<string>) {
-  for (const file of files) sources.delete(sourceKey(file))
+  for (const file of files) sources.delete(slash(file))
 }
 
 /** a file's queries: from the cache while its stat is the same, else read and parsed */
 async function sourceEntry(file: string): Promise<SourceEntry | undefined> {
-  const key = sourceKey(file)
+  const key = slash(file)
   let stamp: string
   try {
     // (sync: thousands of files take a few milliseconds, fs.promises several times as long)
@@ -278,9 +276,9 @@ async function sourceEntry(file: string): Promise<SourceEntry | undefined> {
     sources.delete(key)
     return undefined
   }
-  const extraction = extractFromSource(file, code)
+  const { tags: extracted, ...extraction } = extractFromSource(file, code)
   const tags: SourceEntry["tags"] = []
-  for (const tag of extraction.error ? [] : extraction.tags) {
+  for (const tag of extraction.error ? [] : extracted) {
     const entry: SourceEntry["tags"][number] = { ...tag, file, code }
     try {
       entry.document = parse(tag.text)
@@ -312,7 +310,7 @@ const validations = new WeakMap<
 >()
 
 const prints = new WeakMap<DefinitionNode, string>()
-/** a definition of a cached tag (see `sources`), printed once */
+/** a definition of a cached tag (see `sources`), printed once (a refresh printed them in 20 ms) */
 function printDefinition(def: DefinitionNode): string {
   let printed = prints.get(def)
   if (printed === undefined) {
@@ -383,7 +381,7 @@ export async function compileFiles(
     files.map(async (file) => ({ file, entry: await sourceEntry(file) })),
   )
   // (files gone from the site)
-  const listed = new Set(files.map(sourceKey))
+  const listed = new Set(files.map(slash))
   for (const key of sources.keys()) if (!listed.has(key)) sources.delete(key)
   for (const { file, entry: source } of entries) {
     if (!source) continue
