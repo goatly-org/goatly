@@ -268,7 +268,9 @@ jobs:
   # @goatly/image's prebuilt glibc, Windows and macOS addons (scripts/platform.mjs), which link the
   # libvips of sharp's @img/sharp-libvips-<platform> packages (on Windows, @img/sharp-win32-<arch>):
   # built and tested on the runners the Publish workflow builds them on, without a system libvips
-  # (the check fails if the addon loads one).
+  # (the check fails if the addon loads one). win32-arm64-msvc and darwin-x64 are cross-compiled
+  # (arch: build-native.mjs --arch) on x64 Windows and an arm64 Mac, which can't load them: they get
+  # the header checks of prebuilt.mjs check, not the smoke check or the image tests.
   # All of them on a pull request that changes the addon (see the changes job), on pushes to develop
   # and on manual runs. (macOS runners can be slow to get.)
   image-prebuilt:
@@ -283,9 +285,9 @@ jobs:
           - { target: linux-x64-gnu, os: ubuntu-24.04 }
           - { target: linux-arm64-gnu, os: ubuntu-24.04-arm }
           - { target: win32-x64-msvc, os: avrea-windows-2025-4-vcpu }
-          - { target: win32-arm64-msvc, os: windows-11-arm }
+          - { target: win32-arm64-msvc, os: avrea-windows-2025-4-vcpu, arch: arm64 }
           - { target: darwin-arm64, os: avrea-macos-26-8-vcpu }
-          - { target: darwin-x64, os: macos-15-intel }
+          - { target: darwin-x64, os: avrea-macos-26-8-vcpu, arch: x64 }
     env:
       ADDON: goatly-image.${{ matrix.target }}.node
     # (Git Bash on Windows)
@@ -333,7 +335,8 @@ jobs:
             packages/goatly-image/native/target
           key: cargo-${{ matrix.target }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/goatly-image/native/Cargo.lock', 'packages/goatly-image/scripts/zig-requirements.txt') }}
           restore-keys: cargo-${{ matrix.target }}-
-      - run: pnpm install --frozen-lockfile
+      # (and, to cross-compile, the libvips package of the addon's architecture)
+      - run: pnpm install --frozen-lockfile ${{ matrix.arch && format('--cpu=current,{0}', matrix.arch) || '' }}
       - run: pnpm build
       # zig and cargo-zigbuild (pinned by hash), with which build-native.mjs builds the glibc addons
       # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
@@ -350,9 +353,9 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary :all: -r packages/goatly-image/scripts/zig-requirements.txt
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - if: steps.addon.outputs.cache-hit != 'true'
-        run: pnpm --filter @goatly/image build:native -- --locked
+        run: pnpm --filter @goatly/image build:native ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -- --locked
       - name: Check the addon
-        run: node packages/goatly-image/scripts/prebuilt.mjs smoke "$ADDON"
+        run: node packages/goatly-image/scripts/prebuilt.mjs ${{ matrix.arch && 'check' || 'smoke' }} "$ADDON"
       # and on an older glibc than the runner's (Debian 11's 2.31), where an addon built by cargo
       # alone would not load
       - name: Check the addon on Debian 11
@@ -368,6 +371,7 @@ jobs:
           path: packages/goatly-image/native/${{ env.ADDON }}
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
       - name: Image tests
+        if: ${{ !matrix.arch }}
         run: pnpm vitest run packages/goatly-image $CHANGED
       # On Apple silicon, also an addon built from source against Homebrew's libvips (build-native.mjs
       # --system-libvips finds the pkg-config files of its keg-only dependencies)

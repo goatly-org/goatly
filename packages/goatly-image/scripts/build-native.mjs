@@ -2,7 +2,12 @@
 // Builds the Node-API addon (native/, Rust) with cargo and copies it to
 // native/goatly-image.<platform>-<arch>[-<abi>].node, where src/node/native.ts loads it.
 //
-//   node scripts/build-native.mjs [--debug] [--system-libvips] [-- <cargo args>]
+//   node scripts/build-native.mjs [--debug] [--system-libvips] [--arch <x64|arm64>] [-- <cargo args>]
+//
+// --arch cross-compiles, on macOS and Windows only, for the other architecture of the same
+// system (CI builds darwin-x64 on an arm64 Mac and win32-arm64-msvc on x64 Windows). It adds the
+// Rust target with rustup, and needs the libvips package of that architecture installed
+// (pnpm install --cpu=current,<arch>); on Windows, also Visual Studio's C++ build tools for it.
 //
 // Needs Rust (cargo). It links the libvips of sharp's @img/sharp-libvips-<platform> package (on
 // Windows, the libvips-42.dll of @img/sharp-win32-<arch>, which has sharp's own addon next to it)
@@ -30,6 +35,20 @@ const args = process.argv.slice(2)
 const options = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
 const debug = options.includes("--debug")
 const extra = args.includes("--") ? args.slice(args.indexOf("--") + 1) : []
+const arch = options.includes("--arch") ? options[options.indexOf("--arch") + 1] : process.arch
+// the Rust target of a cross-compilation (its own directory under target/)
+const crossTarget =
+  arch === process.arch
+    ? undefined
+    : {
+        darwin: { x64: "x86_64-apple-darwin", arm64: "aarch64-apple-darwin" },
+        win32: { x64: "x86_64-pc-windows-msvc", arm64: "aarch64-pc-windows-msvc" },
+      }[process.platform]?.[arch]
+if (arch !== process.arch && !crossTarget) {
+  console.error(`--arch ${arch}: cross-compiles on macOS and Windows only, to x64 or arm64`)
+  process.exit(1)
+}
+const name = binaryName(process.platform, arch)
 
 const targetDir = process.env.CARGO_TARGET_DIR
   ? path.resolve(process.env.CARGO_TARGET_DIR)
@@ -41,7 +60,7 @@ function sharpLibvips() {
   if (options.includes("--system-libvips")) return undefined
   try {
     const pkg = createRequire(path.join(root, "package.json")).resolve(
-      `${sharpLibvipsPackage()}/package`,
+      `${sharpLibvipsPackage(process.platform, arch)}/package`,
     )
     return path.dirname(pkg)
   } catch {
@@ -52,19 +71,26 @@ const env = { ...process.env }
 delete env.GOATLY_IMAGE_SHARP_LIBVIPS
 // a cdylib on musl links the C library dynamically (rustup's musl targets link it statically by
 // default, which they can't do for a shared library)
-if (binaryName().includes("-musl")) {
+if (name.includes("-musl")) {
   env.RUSTFLAGS = `${env.RUSTFLAGS ?? ""} -C target-feature=-crt-static`.trim()
 }
 const bundled = sharpLibvips()
 // cargo's subcommand and, for glibc 2.28, the target (its own directory under target/)
 let build = ["build"]
-let target
+let target = crossTarget
+if (crossTarget) {
+  console.log(`Cross-compiling for ${crossTarget}`)
+  const rustup = spawnSync("rustup", ["target", "add", crossTarget], { stdio: "inherit" })
+  if (rustup.status !== 0) console.log(`rustup could not add ${crossTarget}: cargo may fail`)
+}
 if (bundled) {
   const { version } = JSON.parse(fs.readFileSync(path.join(bundled, "package.json"), "utf8"))
   const libvips = JSON.parse(fs.readFileSync(path.join(bundled, "versions.json"), "utf8")).vips
-  console.log(`Linking libvips ${libvips} from ${sharpLibvipsPackage()}@${version}`)
+  console.log(
+    `Linking libvips ${libvips} from ${sharpLibvipsPackage(process.platform, arch)}@${version}`,
+  )
   env.GOATLY_IMAGE_SHARP_LIBVIPS = bundled
-  if (binaryName().endsWith("-gnu.node")) {
+  if (name.endsWith("-gnu.node")) {
     // zig links against glibc 2.28's symbols, whatever glibc this system has; cargo would take
     // this system's (pthread_create of glibc 2.34, for one), and the addon would then not load on
     // an older one (Debian 11, Ubuntu 20.04, RHEL 8) where sharp's libvips does
@@ -79,8 +105,8 @@ if (bundled) {
       )
     }
   }
-  if (process.platform === "darwin" && oldestMacos[process.arch]) {
-    env.MACOSX_DEPLOYMENT_TARGET ??= oldestMacos[process.arch]
+  if (process.platform === "darwin" && oldestMacos[arch]) {
+    env.MACOSX_DEPLOYMENT_TARGET ??= oldestMacos[arch]
   }
 } else {
   console.log("Linking the system's libvips")
@@ -120,7 +146,8 @@ const cargo = spawnSync(
     ...sources,
     "--manifest-path",
     manifest,
-    ...(target ? ["--target", `${target}.${oldestGlibc}`] : []),
+    ...(crossTarget ? ["--target", crossTarget] : []),
+    ...(target && !crossTarget ? ["--target", `${target}.${oldestGlibc}`] : []),
     ...(debug ? [] : ["--release"]),
     ...extra,
   ],
@@ -143,7 +170,7 @@ const built = path.join(
   debug ? "debug" : "release",
   library,
 )
-const dest = path.join(root, "native", binaryName())
+const dest = path.join(root, "native", name)
 // (a copy, not a rename: cargo keeps its output; a loaded addon can't be overwritten on Windows,
 // so the old one is moved out of the way first)
 try {
