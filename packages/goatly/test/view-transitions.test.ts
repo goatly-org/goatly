@@ -71,7 +71,7 @@ describe("createDirectionTracker", () => {
 
 describe("startViewTransition", () => {
   /** a document whose startViewTransition records its argument and runs the update */
-  function stubDocument(visibilityState = "visible") {
+  function stubDocument(visibilityState = "visible", skipped = "AbortError") {
     const calls: unknown[] = []
     const transitions: any[] = []
     vi.stubGlobal("document", {
@@ -80,7 +80,7 @@ describe("startViewTransition", () => {
         calls.push(arg)
         // (skipped: e.g. a newer transition started)
         const transition = {
-          ready: Promise.reject(new DOMException("skipped", "AbortError")),
+          ready: Promise.reject(new DOMException("skipped", skipped)),
           updateCallbackDone: Promise.resolve(),
           finished: Promise.resolve(),
         }
@@ -106,6 +106,22 @@ describe("startViewTransition", () => {
     // its rejected promises are handled: no unhandled rejection fails the test
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it("warns in develop about a transition skipped by a mistake, not about a newer one", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+    stubDocument()
+    startViewTransition(() => {}, [])
+    await settle()
+    expect(warn).not.toHaveBeenCalled()
+    // a duplicate view-transition-name; a timeout is a TimeoutError
+    stubDocument("visible", "InvalidStateError")
+    startViewTransition(() => {}, [])
+    await settle()
+    expect(warn).toHaveBeenCalledWith(
+      "[goatly] The view transition was skipped: InvalidStateError: skipped",
+    )
   })
 
   it("passes only the update to browsers without types", () => {

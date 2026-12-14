@@ -362,7 +362,8 @@ With `viewTransitions: true`, client-side navigations run in a
 (`document.startViewTransition`): the browser keeps the old page on screen until the new one has
 rendered, then animates from one to the other, by default with a cross-fade. This holds for every
 navigation to another page: `<Link>`, `navigate()`, back and forward. Two kinds of navigation are
-not animated. A link to a fragment of the same page (`#section`) gets none. Neither does back or
+not animated. A link to a fragment of the same page (`#section`) gets none, unless it has
+`viewTransition: true` (see below). Neither does back or
 forward that the browser has already animated itself, such as a swipe gesture
 (`hasUAVisualTransition`). Browsers without the API, and hidden tabs, swap the page as before.
 
@@ -377,68 +378,42 @@ section describes.
 The page and its code are loaded before the transition starts, so the old page stays interactive
 while they load (`onPreRouteUpdate` and `onRouteUpdateDelayed` run then, as before). The browser
 captures the new page once it is rendered, scrolled (saved position, hash target or top) and
-`onRouteUpdate` has run. It works the same with react-dom 18 and 19, Preact and Redact: goatly
+`onRouteUpdate` has run. In a transition that scroll is instant, also with `scroll-behavior: smooth`:
+a smooth scroll would still be under way when the browser captures the page. It works the same with react-dom 18 and 19, Preact and Redact: goatly
 starts the transitions itself, without React's `<ViewTransition>` component.
 
 **Styling.** The animations are CSS. Elements with the same `view-transition-name` on the old and on
 the new page morph into each other, for example a post's image in a list into the image on the
 post's page. Everything else cross-fades. A name must be unique on a page: the browser skips the
-transition when two elements share one.
+transition when two elements share one. In `develop`, goatly logs a warning when the browser skips
+a transition for a reason like this, or because the update took too long.
 
-```tsx
-// in the list and on the post's page
-<img src={post.image} style={{ viewTransitionName: `post-image-${post.slug}` }} />
-```
-
-Each transition has the type `forward` or `back` (back or forward to an earlier history entry).
-CSS can tell them apart with `:active-view-transition-type()`:
+**Clicks during a transition.** While the animation runs, the browser draws the pages' snapshots in
+its `::view-transition` overlay, on top of the document, and the overlay takes every click and tap:
+a click on a link of the new page does nothing until the animation ends. Keep the animations short
+(about 0.2 to 0.4 seconds), and users rarely notice. `pointer-events: none` on the overlay alone
+does not change this (tested in Chrome 158). The clicks reach the page only when the page
+itself is not part of the transition as well:
 
 ```css
-@keyframes slide-from-right {
-  from {
-    translate: 100% 0;
-  }
+/* clicks go through to the page while the transition runs */
+::view-transition {
+  pointer-events: none;
 }
-@keyframes slide-to-left {
-  to {
-    translate: -100% 0;
-  }
-}
-@keyframes slide-from-left {
-  from {
-    translate: -100% 0;
-  }
-}
-@keyframes slide-to-right {
-  to {
-    translate: 100% 0;
-  }
-}
-
-/* (the cross-fade stays for visitors who prefer reduced motion) */
-@media (prefers-reduced-motion: no-preference) {
-  html:active-view-transition-type(forward)::view-transition-old(root) {
-    animation: 0.3s ease both slide-to-left;
-  }
-  html:active-view-transition-type(forward)::view-transition-new(root) {
-    animation: 0.3s ease both slide-from-right;
-  }
-  html:active-view-transition-type(back)::view-transition-old(root) {
-    animation: 0.3s ease both slide-to-right;
-  }
-  html:active-view-transition-type(back)::view-transition-new(root) {
-    animation: 0.3s ease both slide-from-left;
-  }
+:root {
+  view-transition-name: none;
 }
 ```
 
-goatly does not turn the transitions off for `prefers-reduced-motion`: put animations that move
-things in `@media (prefers-reduced-motion: no-preference)`, as above.
+Then only elements with a `view-transition-name` animate. The rest of the page changes at once,
+without the cross-fade, and a click on the page reaches the new page right away. Clicks on a named
+element's snapshot are still taken until its animation ends.
 
 **Per link and per navigation.** `viewTransition` on a `<Link>`, in `useLink()` and in the options of
 `navigate()` overrides gatsby-config's option for that navigation. A `LinkProvider` sets it for the
 links below it. It is `true`, `false` or `{ types }`: the types are added next to the direction,
-and a `forward` or `back` among them replaces it.
+and a `forward` or `back` among them replaces it. A link to a fragment of the same page runs in a
+transition only with `true`, not with `{ types }` (for example from a `LinkProvider`).
 
 ```tsx
 <Link to="/settings/" viewTransition={false}>Settings</Link>              {/* swapped without animation */}
@@ -448,6 +423,7 @@ and a `forward` or `back` among them replaces it.
 
 ```ts
 navigate("/search/?q=goats", { viewTransition: true }) // also when viewTransitions is off
+navigate(-1, { viewTransition: { types: ["close"] } }) // back, with "back" and "close"
 ```
 
 **`onViewTransition`** (goatly's Browser API) runs when a navigation starts a transition. It runs

@@ -150,9 +150,26 @@ function findHashTarget(hash: string): HTMLElement | undefined {
   return document.getElementById(id) ?? document.getElementsByName(id)[0]
 }
 
-function scrollToHash(hash: string): boolean {
+/**
+ * In a view transition, the scroll must be done before the browser captures the new page: with
+ * `scroll-behavior: smooth` (CSS) it would still be under way then, so it is "instant" there.
+ * Otherwise the page's `scroll-behavior` applies, as in Gatsby.
+ */
+type ScrollMode = "instant" | undefined
+
+function scrollWindow(x: number, y: number, mode: ScrollMode) {
+  if (mode) window.scrollTo({ left: x, top: y, behavior: mode })
+  else window.scrollTo(x, y)
+}
+
+function scrollToElement(el: HTMLElement, mode: ScrollMode) {
+  if (mode) el.scrollIntoView({ behavior: mode })
+  else el.scrollIntoView()
+}
+
+function scrollToHash(hash: string, mode: ScrollMode): boolean {
   const el = findHashTarget(hash)
-  el?.scrollIntoView()
+  if (el) scrollToElement(el, mode)
   return !!el
 }
 
@@ -160,7 +177,11 @@ function scrollToHash(hash: string): boolean {
  * Runs `shouldUpdateScroll` and applies a position or element id it returned. Returns whether the
  * caller should go on with the default scroll behaviour (no plugin answered, or one returned `true`).
  */
-function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation | null): boolean {
+function askShouldUpdateScroll(
+  location: HistoryLocation,
+  prev: HistoryLocation | null,
+  mode: ScrollMode = undefined,
+): boolean {
   const results = runner.apiRunner("shouldUpdateScroll", {
     prevRouterProps: prev ? { location: prev } : undefined,
     routerProps: { location },
@@ -171,11 +192,12 @@ function askShouldUpdateScroll(location: HistoryLocation, prev: HistoryLocation 
   const decision = results.length ? results[results.length - 1] : true
   if (decision === false) return false
   if (Array.isArray(decision)) {
-    window.scrollTo(decision[0], decision[1])
+    scrollWindow(decision[0], decision[1], mode)
     return false
   }
   if (typeof decision === "string") {
-    document.getElementById(decision)?.scrollIntoView()
+    const el = document.getElementById(decision)
+    if (el) scrollToElement(el, mode)
     return false
   }
   return true
@@ -202,20 +224,20 @@ function initialScroll(location: HistoryLocation, restoredByBrowser: boolean) {
   else if (Array.isArray(saved)) window.scrollTo(saved[0], saved[1])
 }
 
-function updateScroll(location: HistoryLocation) {
+function updateScroll(location: HistoryLocation, mode: ScrollMode) {
   if (!initialRenderDone) return
   const id = `${location.key}|${location.pathname}|${location.hash}`
   if (id === lastScrolledLocation) return
   lastScrolledLocation = id
-  if (!askShouldUpdateScroll(location, prevLocation)) return
+  if (!askShouldUpdateScroll(location, prevLocation, mode)) return
   if (pendingAction === "POP") {
     const saved = sessionStorageScroll.read(location.pathname, scrollKey(location))
     if (Array.isArray(saved)) {
-      window.scrollTo(saved[0], saved[1])
+      scrollWindow(saved[0], saved[1], mode)
       return
     }
   }
-  if (!scrollToHash(location.hash)) window.scrollTo(0, 0)
+  if (!scrollToHash(location.hash, mode)) scrollWindow(0, 0, mode)
 }
 
 /**
@@ -260,7 +282,7 @@ let locationChanges = 0
 
 /** How a location change is animated (see `onLocationChange`). */
 interface TransitionRequest {
-  /** the navigation's own `viewTransition` option (not for back/forward) */
+  /** the navigation's own `viewTransition` option (for back/forward: that of `navigate(-1)`) */
   option: ViewTransitionOption | undefined
   direction: ViewTransitionDirection
   /** back/forward that the browser animated itself (e.g. a swipe): no view transition on top */
@@ -269,6 +291,11 @@ interface TransitionRequest {
 
 /** the `viewTransition` option of the navigation that `navigateImpl` is starting */
 let navigationViewTransition: ViewTransitionOption | undefined
+/**
+ * the `viewTransition` option of `navigate(-1)` and other numbers: `history.go()` is asynchronous,
+ * so it is kept for the back/forward navigation that follows (the next popstate event)
+ */
+let traversalViewTransition: ViewTransitionOption | undefined
 /** the browser animated the last back/forward navigation itself (`hasUAVisualTransition`) */
 let lastPopAnimatedByBrowser = false
 /** resolved once the page of `currentState` is in the document (see `pageRendered`) */
@@ -278,28 +305,28 @@ const renderWaiters: Array<() => void> = []
  * A commit with `location`: a view transition's update is done once the latest location is in the
  * document. (Waiters for earlier locations are done too: a later navigation replaced them.)
  */
-function pageRendered(location: HistoryLocation) {
-  if (location !== currentState?.location) return
+function pageRendered(location: HistoryLocation): boolean {
+  if (location !== currentState?.location || !renderWaiters.length) return false
   for (const resolve of renderWaiters.splice(0)) resolve()
+  return true
 }
 
 /**
- * Whether a navigation runs in a view transition: its own option, otherwise gatsby-config's
- * `viewTransitions` for a navigation to another page – a URL that would load another document
- * without client-side navigation, not another fragment of the same page.
+ * Whether a navigation runs in a view transition. A navigation to another page – a URL that would
+ * load another document without client-side navigation – follows its own option, otherwise
+ * gatsby-config's `viewTransitions`. Another fragment of the same page runs in one only with
+ * `viewTransition: true`: not with `{ types }`, which a `LinkProvider` may set for all its links.
  */
 function wantsViewTransition(
   location: HistoryLocation,
   request: TransitionRequest,
 ): ViewTransitionOption {
   if (request.animatedByBrowser) return false
-  if (request.option !== undefined) return request.option
   const prev = currentState?.location
-  return (
-    __VIEW_TRANSITIONS__ &&
-    !!prev &&
-    (prev.pathname !== location.pathname || prev.search !== location.search)
-  )
+  if (!prev) return false
+  if (prev.pathname === location.pathname && prev.search === location.search)
+    return request.option === true
+  return request.option ?? __VIEW_TRANSITIONS__
 }
 
 async function onLocationChange(
@@ -352,6 +379,7 @@ async function onLocationChange(
 
 async function navigateImpl(to: string | number, options: NavigateOptions = {}) {
   if (typeof to === "number") {
+    traversalViewTransition = options.viewTransition
     globalHistory.navigate(to)
     return
   }
@@ -592,8 +620,10 @@ export async function startClient() {
   const directionOf = createDirectionTracker(location)
   globalHistory.listen(({ location: loc, action }) => {
     const pop = action === "POP"
+    const option = pop ? traversalViewTransition : navigationViewTransition
+    traversalViewTransition = undefined
     void onLocationChange(loc, action, {
-      option: pop ? undefined : navigationViewTransition,
+      option,
       direction: directionOf(loc, action),
       animatedByBrowser: pop && lastPopAnimatedByBrowser,
     })
@@ -630,7 +660,7 @@ export async function startClient() {
     onRouteRendered(loc) {
       // (a view transition's update ends with this commit: the scroll and onRouteUpdate below run
       // first, synchronously, before the browser captures the new page)
-      pageRendered(loc)
+      const inViewTransition = pageRendered(loc)
       if (hydratingWithRenderedPath) return // (the real location follows)
       const id = `${loc.key}|${loc.pathname}|${loc.search}|${loc.hash}`
       if (id === lastRenderedLocation) return // data refresh, not a navigation
@@ -644,7 +674,7 @@ export async function startClient() {
         initialScrollPending = false
         lastScrolledLocation = `${loc.key}|${loc.pathname}|${loc.hash}`
         initialScroll(loc, restoredByBrowser)
-      } else updateScroll(loc)
+      } else updateScroll(loc, inViewTransition ? "instant" : undefined)
       runner.apiRunner("onRouteUpdate", {
         location: loc,
         prevLocation: first ? null : prevLocation,

@@ -36,8 +36,10 @@ function entryIndex(): number | undefined {
 /**
  * Tells back from forward. Call it on every location change, in the order they happen (the history
  * listener): it compares the new entry with the one before. With the Navigation API, by their
- * index; otherwise by the time their key was made, which is wrong only for an entry replaced after
- * a traversal (Safari before 26.2, Firefox before 147).
+ * index; otherwise (Safari before 26.2, Firefox before 147) by the time their key was made. That is
+ * wrong for an entry replaced after a traversal, and for entries that goatly's history did not make
+ * (`history.pushState` of another library, a fragment link without `<Link>`): they have no key and
+ * count as the oldest, so going forward to one of them is "back".
  */
 export function createDirectionTracker(initial: HistoryLocation) {
   let index = entryIndex()
@@ -76,9 +78,13 @@ export function startViewTransition(
     ? document.startViewTransition({ update, types })
     : document.startViewTransition(update)
   // the browser skips a transition when a newer one starts, on skipTransition(), on a duplicate
-  // view-transition-name or after a timeout: its promises reject then, and the update runs anyway
+  // view-transition-name or after a timeout: its promises reject then, and the update runs anyway.
+  // The first two are expected (AbortError); develop tells about the others, which are mistakes.
   const ignore = () => {}
-  transition.ready.catch(ignore)
+  transition.ready.catch((error: unknown) => {
+    if (process.env.NODE_ENV !== "production" && (error as Error)?.name !== "AbortError")
+      console.warn(`[goatly] The view transition was skipped: ${String(error)}`)
+  })
   transition.updateCallbackDone.catch(ignore)
   transition.finished.catch(ignore)
   return transition

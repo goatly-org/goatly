@@ -121,4 +121,65 @@ describe("e2e: the view transitions example", () => {
       await browser.close()
     }
   })
+
+  it.skipIf(!chromium)(
+    "scrolls instantly in a transition, fragments animate only with true, navigate(-1) keeps its option",
+    async () => {
+      const browser = await chromium.launch()
+      try {
+        const { page, errors } = await newPage(browser, { warnings: true })
+        // each view transition: its types, and the scroll position when the new page is captured
+        await page.addInitScript(() => {
+          const start = document.startViewTransition.bind(document)
+          const w = window as any
+          w.__transitions = []
+          document.startViewTransition = ((options: any) => {
+            const transition = start(options)
+            const record: { types?: string[]; scrollY?: number } = {}
+            w.__transitions.push(record)
+            void transition.updateCallbackDone.then(() => {
+              record.types = Array.from(transition.types).sort()
+              record.scrollY = Math.round(window.scrollY)
+            })
+            return transition
+          }) as typeof document.startViewTransition
+        })
+        const transitions = () => page.evaluate(() => (window as any).__transitions)
+        await page.goto(`http://localhost:${PORT}/`)
+        await page.waitForFunction(() => (window as any).___navigate)
+        // scroll-behavior: smooth would still be scrolling when the browser captures the new page
+        await page.addStyleTag({
+          content: "html { scroll-behavior: smooth } main { padding-bottom: 3000px }",
+        })
+        await page.evaluate(() => window.scrollTo({ top: 1200, behavior: "instant" }))
+        await page.click("#goat-heidi")
+        await expect.poll(transitions).toEqual([{ types: ["forward"], scrollY: 0 }])
+
+        // a fragment of the same page: not with { types } (e.g. from a LinkProvider), with true
+        const navigate = (to: string | number, viewTransition: unknown) =>
+          page.evaluate(
+            ([to, viewTransition]: [string | number, unknown]) =>
+              (window as any).___navigate(to, { viewTransition }),
+            [to, viewTransition],
+          )
+        await navigate("/goats/heidi/#a", { types: ["x"] })
+        await expect.poll(() => page.evaluate(() => location.hash)).toBe("#a")
+        await page.waitForTimeout(100)
+        expect(await transitions()).toHaveLength(1)
+        await navigate("/goats/heidi/#b", true)
+        await expect.poll(transitions).toHaveLength(2)
+
+        // navigate(-1) with an option: it is the back navigation's
+        await page.click("#next")
+        await expect.poll(transitions).toHaveLength(3)
+        await navigate(-1, { types: ["close"] })
+        await expect
+          .poll(async () => (await transitions())[3]?.types)
+          .toEqual(["back", "close", "goat-to-goat"])
+        expect(errors).toEqual([])
+      } finally {
+        await browser.close()
+      }
+    },
+  )
 })
