@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * `require()` in the site's code (webpack accepted it in ES modules, and Gatsby sites use it for
@@ -14,7 +14,7 @@ import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9411
+const PORT = await freePort()
 
 // a 1×1 PNG
 const png = Buffer.from(

@@ -2,7 +2,13 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+import {
+  chromium,
+  newPage,
+  stopProcess,
+  waitForOutput,
+  freePort,
+} from "../../goatly/test/e2e-helpers"
 
 /**
  * @goatly/mdx, installed as gatsby-plugin-mdx (`"gatsby-plugin-mdx": "npm:@goatly/mdx"`): the
@@ -17,8 +23,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test
 
 const site = path.resolve(import.meta.dirname, "fixtures/mdx-blog")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const SERVE_PORT = 9467
-const DEVELOP_PORT = 9468
+const SERVE_PORT = await freePort()
+const DEVELOP_PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 /** the page's `<main>` (or for the about page, its body), on one line */

@@ -41,7 +41,8 @@ exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDige
 exports.createPages = async ({ getNodesByType }) => {
   log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
   if (process.env.CACHE_PROBE_FAIL) {
-    // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
+    // (after the cache's write-behind (2 s) wrote what sourceNodes wrote: its timer was set
+    // earlier, and Node runs timers in the order they expire, also under load)
     await new Promise((resolve) => setTimeout(resolve, 2500))
     throw new Error("cache-probe: failing build")
   }

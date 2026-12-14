@@ -14,6 +14,7 @@ import {
   useRedactScript,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 import { patchRedactFile } from "../src/redact-patches"
 import { patches } from "../src/redact-patches/portal-events"
@@ -28,8 +29,8 @@ import { redactFiles } from "../src/specifiers"
  * React 19 version of goatly logs for the same page and interactions.
  */
 
-const SERVE = 8836
-const DEVELOP = 8837
+const SERVE = await freePort()
+const DEVELOP = await freePort()
 
 /** the test page: every handler logs "<id>:<phase>" into window.__log */
 const PAGE = `import { useEffect, useRef, useState, type ReactNode } from "react"

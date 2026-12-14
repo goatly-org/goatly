@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { pipeStdio, removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * Lazy images in develop, as gatsby-plugin-sharp makes them: its resolvers create jobs that don't
@@ -15,7 +15,7 @@ import { pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9441
+const PORT = await freePort()
 const IMAGE = "/static/lazy/image.txt"
 
 const files: Record<string, string> = {

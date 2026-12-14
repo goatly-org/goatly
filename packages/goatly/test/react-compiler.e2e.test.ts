@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { chromium, freePort, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
 
 /**
  * React Compiler (Oxc's port, `oxc-transform-react`) on sites: enabled in gatsby-config, through
@@ -91,8 +91,9 @@ function pageChunk(dir: string): string {
 
 const MEMO_SENTINEL = "react.memo_cache_sentinel"
 
-async function serveAndClick(dir: string, port: number) {
+async function serveAndClick(dir: string) {
   if (!chromium) return
+  const port = await freePort()
   const server = spawn(process.execPath, [bin, "serve", "-p", String(port)], {
     cwd: dir,
     stdio: "pipe",
@@ -133,7 +134,7 @@ describe("e2e: React Compiler (Oxc)", () => {
     const html = fs.readFileSync(path.join(dir, "public/index.html"), "utf8")
     expect(html).toContain('<ul id="counter"><li>clicks</li><li>0</li></ul>')
     expect(html).toContain('<p id="static">static</p>')
-    await serveAndClick(dir, 9481)
+    await serveAndClick(dir)
   })
 
   it("uses babel-plugin-react-compiler of .babelrc, with react-compiler-runtime on React 18", async () => {
@@ -153,7 +154,7 @@ describe("e2e: React Compiler (Oxc)", () => {
     expect(fs.readFileSync(path.join(dir, "public/index.html"), "utf8")).toContain(
       '<p id="static">static</p>',
     )
-    await serveAndClick(dir, 9482)
+    await serveAndClick(dir)
   })
 
   it("lint mode prints diagnostics and leaves the code unchanged", () => {
@@ -185,7 +186,7 @@ describe("e2e: React Compiler (Oxc)", () => {
 
     it("keeps state and shows edits with Fast Refresh", async () => {
       const dir = makeSite({ config: "reactCompiler: true" })
-      const port = 9483
+      const port = await freePort()
       child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
         cwd: dir,
         stdio: "pipe",

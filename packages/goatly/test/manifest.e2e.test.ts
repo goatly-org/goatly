@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, removeSite, freePort } from "./e2e-helpers"
 
 /**
  * gatsby-plugin-manifest from npm, unchanged: the files it writes in onPostBootstrap, the head tags
@@ -13,7 +13,7 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
 
 const site = path.resolve(import.meta.dirname, "fixtures/manifest")
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9471
+const PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const exists = (url: string) => fs.existsSync(path.join(site, "public", url.split("?")[0]!))

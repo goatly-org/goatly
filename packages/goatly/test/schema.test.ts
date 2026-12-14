@@ -393,6 +393,9 @@ describe("schema", () => {
   it("does not cache results of queries that ran while nodes changed", async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
+    // (the query is resolving the field: a resolver waits at the gate)
+    let waiting!: () => void
+    const resolving = new Promise<void>((resolve) => (waiting = resolve))
     let waitForGate = true
     freshState([
       {
@@ -404,7 +407,10 @@ describe("schema", () => {
                   score: {
                     type: "Int",
                     resolve: async (s: any) => {
-                      if (waitForGate) await gate
+                      if (waitForGate) {
+                        waiting()
+                        await gate
+                      }
                       return s.n
                     },
                   },
@@ -424,7 +430,8 @@ describe("schema", () => {
         contextValue: createGraphQLContext("/"),
       }) as Promise<any>
     const first = run()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    const ended = first.then(() => "the query ended before a resolver reached the gate")
+    expect(await Promise.race([resolving.then(() => "at the gate"), ended])).toBe("at the gate")
     // a node is created while the query waits for its resolvers
     await createNode(node("Item", "i3", { n: 3 }))
     waitForGate = false

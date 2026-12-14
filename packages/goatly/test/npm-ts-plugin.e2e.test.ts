@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, newPage, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * A plugin installed from npm that ships only TypeScript sources: gatsby-config.ts, gatsby-node.ts,
@@ -14,7 +14,7 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 const pkgDir = path.resolve(import.meta.dirname, "..")
 const bin = path.join(pkgDir, "bin/goatly.js")
 const fixture = path.join(import.meta.dirname, "fixtures/npm-ts-plugin")
-const DEVELOP_PORT = 8470
+const DEVELOP_PORT = await freePort()
 
 /** the fixture site in a temporary directory, with the plugin copied into node_modules like npm does */
 function createSite(): string {

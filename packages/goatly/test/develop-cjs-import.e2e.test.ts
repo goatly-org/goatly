@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { removeSite, stopProcess, waitForOutput, freePort } from "./e2e-helpers"
 
 /**
  * `import` of a CommonJS file of the site in develop: the dev server converts the file to an ES
@@ -14,7 +14,7 @@ import { removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9475
+const PORT = await freePort()
 
 /** the imported file in its forms */
 const forms = {

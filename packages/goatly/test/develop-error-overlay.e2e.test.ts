@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { chromium, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { chromium, freePort, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * develop shows the errors that Vite's overlay does not know of in it: uncaught errors in the
@@ -391,5 +391,5 @@ function overlayTests(react: string, fixture: string, PORT: number) {
   })
 }
 
-overlayTests("React 19", "fixtures/kitchen-sink", 9531)
-overlayTests("React 18", "fixtures/react18", 9532)
+overlayTests("React 19", "fixtures/kitchen-sink", await freePort())
+overlayTests("React 18", "fixtures/react18", await freePort())

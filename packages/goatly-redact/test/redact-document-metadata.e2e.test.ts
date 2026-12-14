@@ -15,6 +15,7 @@ import {
   useRedactScript,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -26,10 +27,10 @@ import {
  */
 
 const bin = coreBin
-const SERVE = 8851
-const DEVELOP = 8852
-const HELMET = 8853
-const BUN_DEVELOP = 8854
+const SERVE = await freePort()
+const DEVELOP = await freePort()
+const HELMET = await freePort()
+const BUN_DEVELOP = await freePort()
 const hasBun = spawnSync("bun", ["--version"]).status === 0
 
 const split = (html: string) => {

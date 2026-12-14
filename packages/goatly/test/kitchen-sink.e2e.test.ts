@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { execFile } from "./exec"
 import {
   chromium,
+  freePort,
   newPage,
   pipeStdio,
   sendSignal,
@@ -328,7 +329,7 @@ describe("e2e: kitchen sink incremental builds", () => {
   it("does not trust nodes changed by a develop session", async () => {
     buildSite()
     // develop sources a changed price and persists its nodes when it stops
-    expect(await developSession(8457, { KS_PRODUCT_2_PRICE_BUMP: "9" })).toBe(0)
+    expect(await developSession(await freePort(), { KS_PRODUCT_2_PRICE_BUMP: "9" })).toBe(0)
     // the build creates the same nodes again: unchanged for the restored store, but not for the
     // previous build's query results
     const out = buildSite({ KS_PRODUCT_2_PRICE_BUMP: "9" })
@@ -341,10 +342,11 @@ describe("e2e: kitchen sink incremental builds", () => {
 describe.skipIf(!chromium)("e2e: kitchen sink in the browser (goatly serve)", () => {
   let server: ChildProcess
   let browser: any
-  const port = 8457
+  let port: number
   const url = (p: string) => `http://127.0.0.1:${port}/prefix${p}`
 
   beforeAll(async () => {
+    port = await freePort()
     server = spawn(
       process.execPath,
       [bin, "serve", "--prefix-paths", "-p", String(port), "-H", "127.0.0.1"],
@@ -624,8 +626,9 @@ describe.skipIf(!chromium)("e2e: kitchen sink in the browser (goatly serve)", ()
 
 describe("e2e: kitchen sink in develop", () => {
   let child: ChildProcess
-  const port = 8456
+  let port: number
   beforeAll(async () => {
+    port = await freePort()
     child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
       cwd: site,
       stdio: pipeStdio,
@@ -782,7 +785,7 @@ describe("e2e: kitchen sink with the sqlite datastore", () => {
   it("does not trust nodes changed by a develop session (written in place)", async () => {
     build({ KS_DATASTORE: "sqlite" })
     const env = { KS_DATASTORE: "sqlite", KS_PRODUCT_2_PRICE_BUMP: "4" }
-    expect(await developSession(8458, env)).toBe(0)
+    expect(await developSession(await freePort(), env)).toBe(0)
     build(env, false)
     expect(read("products/product-2/index.html")).toContain("$24")
     expect(read("index.html")).toContain("$24")

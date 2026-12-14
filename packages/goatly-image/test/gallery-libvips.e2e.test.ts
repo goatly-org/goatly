@@ -2,7 +2,13 @@ import fs from "node:fs"
 import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+import {
+  chromium,
+  newPage,
+  stopProcess,
+  waitForOutput,
+  freePort,
+} from "../../goatly/test/e2e-helpers"
 import { hasNative } from "../src/node/native"
 
 /**
@@ -12,8 +18,8 @@ import { hasNative } from "../src/node/native"
 
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery-libvips")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const PORT = 9461
-const DEV_PORT = 9462
+const PORT = await freePort()
+const DEV_PORT = await freePort()
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const PAGES = ["index.html", "about/index.html", "photos/sea/index.html", "legacy/index.html"]
 

@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import net from "node:net"
 import { createRequire } from "node:module"
 import type { ChildProcess, StdioOptions } from "node:child_process"
 
@@ -23,7 +24,15 @@ export function waitForOutput(child: ChildProcess, text: string, name: string) {
       }
     }
     child.stdout!.on("data", onData)
-    child.stderr!.on("data", (d) => (output += String(d)))
+    child.stderr!.on("data", (d) => {
+      output += String(d)
+      // (develop moves to the next port when its port is in use, `reporter.warn` in
+      // src/node/develop/index.ts: the test would talk to another process's server on it)
+      if (/Port \d+ is in use/.test(output)) {
+        clearTimeout(timer)
+        reject(new Error(`${name}: its port is in use:\n${output}`))
+      }
+    })
     child.on("exit", (code) => reject(new Error(`${name} exited with ${code}:\n${output}`)))
   })
 }
@@ -83,4 +92,41 @@ export function removeSite(dir: string) {
   } catch (e) {
     if (process.platform !== "win32") throw e
   }
+}
+
+const PORTS = 100
+const pool = Number(process.env.VITEST_POOL_ID ?? 1)
+let nextPort = 15_000 + pool * PORTS
+const lastPort = nextPort + PORTS - 1
+let lastError: string | undefined
+
+/**
+ * A port for a server that a test starts (develop, serve). Test files run in parallel: each vitest
+ * worker takes ports from a range of its own, below the OS's ephemeral range (outgoing connections
+ * don't take them), and skips a port in use. A port taken in between shows up as "port in use"
+ * (develop: waitForOutput) or as serve's exit.
+ */
+export async function freePort(): Promise<number> {
+  while (nextPort <= lastPort) {
+    const port = nextPort++
+    if (await isFree(port)) return port
+  }
+  throw new Error(`no free port left for test worker ${pool} (last error: ${lastError})`)
+}
+
+/** free on the addresses `localhost` can be (a wildcard listen doesn't see them on macOS) */
+const isFree = async (port: number) =>
+  (await canListen(port, "127.0.0.1")) && (await canListen(port, "::1"))
+
+function canListen(port: number, host: string) {
+  return new Promise<boolean>((resolve) => {
+    const server = net.createServer()
+    // free when the address doesn't exist (no IPv6); any other error (EADDRINUSE, or EACCES for a
+    // port Windows reserves): not free
+    server.once("error", (e: NodeJS.ErrnoException) => {
+      lastError = e.code
+      resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT")
+    })
+    server.listen(port, host, () => server.close(() => resolve(true)))
+  })
 }

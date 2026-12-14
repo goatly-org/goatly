@@ -44,6 +44,9 @@ feature it runs. `pnpm test:watch` watches the unit tests.
 
 Test files run at the same time, so a server that a test starts needs a port that no other test
 file uses: a test that finds another file's server on its port fails on what that server answers.
+Get it from `freePort()` in `packages/goatly/test/e2e-helpers.ts`, never write a fixed one. And
+wait for what a test needs rather than for a fixed time (`expect.poll`, a file or message that the
+fixture writes when it gets there): a machine under load takes longer than any time chosen.
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a

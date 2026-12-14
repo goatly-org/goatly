@@ -10,7 +10,13 @@ import type { createRemoteFileNode } from "../src/create-remote-file-node"
 import type { RemoteFileCache } from "../src/fetch-remote-file"
 import type { PluginOptions, sourceNodes } from "../src/gatsby-node"
 
-export { pipeStdio, removeSite, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+export {
+  freePort,
+  pipeStdio,
+  removeSite,
+  stopProcess,
+  waitForOutput,
+} from "../../goatly/test/e2e-helpers"
 
 /** gatsby-source-filesystem 5.16 itself, installed for examples/blog (undefined if it is not) */
 export const originalDir = (() => {
@@ -67,14 +73,13 @@ export async function runOriginal(
 const fixture = path.join(import.meta.dirname, "fixtures/site")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
 
-/** what the e2e tests run goatly with (Bun where it is installed); `port`: goatly develop's */
+/** what the e2e tests run goatly with (Bun where it is installed) */
 export const RUNTIMES = [
-  { name: "Node", command: process.execPath, args: [bin], port: 9531, enabled: true },
+  { name: "Node", command: process.execPath, args: [bin], enabled: true },
   {
     name: "Bun",
     command: "bun",
     args: ["--bun", bin],
-    port: 9532,
     enabled: spawnSync("bun", ["--version"]).status === 0,
   },
 ]

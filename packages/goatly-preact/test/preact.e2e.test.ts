@@ -10,6 +10,7 @@ import {
   newPage,
   stopProcess,
   waitForOutput,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -19,8 +20,7 @@ import {
 
 const site = fixture
 const SITE_TITLE = "Preact fixture"
-// (goatly-redact's tests use 8464 and 8465, test/develop.e2e.test.ts 8467)
-const serve = 8466
+const serve = await freePort()
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const split = (html: string) => {

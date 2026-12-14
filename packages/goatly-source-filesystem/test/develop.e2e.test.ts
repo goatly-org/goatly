@@ -4,6 +4,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   copyFixture,
+  freePort,
   pipeStdio,
   removeSite,
   RUNTIMES,
@@ -59,7 +60,7 @@ const write = (file: string, content: string) => {
 const post = (title: string, body: string) => `---\ntitle: ${title}\n---\n\n${body}\n`
 
 async function start(runtime: (typeof RUNTIMES)[number]) {
-  PORT = runtime.port
+  PORT = await freePort()
   site = copyFixture("develop")
   child = spawn(runtime.command, [...runtime.args, "develop", "-p", String(PORT)], {
     cwd: site,
