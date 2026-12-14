@@ -13,7 +13,8 @@ Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
 with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
--smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links. For MDX, use
+[`@goatly/mdx`](packages/goatly-mdx) (MDX 3) in place of `gatsby-plugin-mdx`.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -994,6 +995,8 @@ again. More in [`docs/`](docs/README.md).
   gatsby-transformer-sharp without sharp: libvips through a Rust addon),
   [`@goatly/source-filesystem`](packages/goatly-source-filesystem) (gatsby-source-filesystem
   without chokidar 3, xstate, fs-extra, got and gatsby-core-utils; not published yet),
+  [`@goatly/mdx`](packages/goatly-mdx) (MDX 3 with gatsby-plugin-mdx's nodes, options and
+  templates; not published yet),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
