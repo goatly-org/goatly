@@ -110,7 +110,14 @@ describe("macOS: one background vm_stat for every sampler", () => {
     finish()
     vi.advanceTimersByTime(1000)
     expect(started("vm_stat")).toBe(1)
+    // likewise while sysctl runs
+    finish()
     again.close()
+    const third = signals.createMemorySampler(darwin)
+    hearKilled()
+    vi.advanceTimersByTime(1000)
+    expect(runs.background.map((run) => run.file)).toEqual(["/usr/bin/vm_stat"])
+    third.close()
   })
 
   it("single samples neither start nor stop the background run", () => {
