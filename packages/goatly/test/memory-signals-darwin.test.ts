@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 /** the runs of vm_stat and sysctl: synchronous ones, and those in the background (still running) */
 const runs = vi.hoisted(() => ({
   sync: 0,
+  syncFails: false,
   background: [] as Array<{ file: string; done: (error: Error | null, out: string) => void }>,
   killed: 0,
   freePages: 100_000,
@@ -22,6 +23,7 @@ vi.mock("node:child_process", () => {
   const api = {
     execFileSync: () => {
       runs.sync++
+      if (runs.syncFails) throw new Error("failed")
       return vmStat()
     },
     execFile: (file: string, ...rest: unknown[]) => {
@@ -32,13 +34,7 @@ vi.mock("node:child_process", () => {
           callback(error, out || (file.endsWith("vm_stat") ? vmStat() : "2\n")),
       }
       runs.background.push(run)
-      return {
-        kill: () => {
-          runs.killed++
-          // (as Node does: the callback of a killed child is called with an error)
-          queueMicrotask(() => callback(new Error("killed"), ""))
-        },
-      }
+      return { kill: () => runs.killed++ }
     },
   }
   return { ...api, default: api }
@@ -59,6 +55,7 @@ beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
   runs.sync = 0
+  runs.syncFails = false
   runs.killed = 0
   runs.background.length = 0
   signals = await import("../src/node/utils/memory-signals")
@@ -144,57 +141,27 @@ describe("macOS: one vm_stat for every sampler of this process's memory", () => 
     second.close()
   })
 
-  it("a vm_stat that fails in the background: the loop goes on, a sampler's samples run it once", () => {
+  it("a vm_stat that fails: os.freemem(), one synchronous run per sampler, the loop goes on", () => {
+    runs.syncFails = true
     const sampler = signals.createMemorySampler()
     for (const run of runs.background.splice(0)) run.done(new Error("failed"), "")
     expect(started("sysctl")).toBe(1)
     finish()
-    vi.advanceTimersByTime(1000)
-    expect(started("vm_stat")).toBe(1)
-    // (no reading from the background: one synchronous run, for all of its samples)
-    expect(sampler.sample()).toMatchObject({ source: "darwin", ageMs: 0 })
+    expect(sampler.sample()).toMatchObject({ source: "os", ageMs: 0 })
     sampler.sample()
     expect(runs.sync).toBe(1)
-    sampler.close()
-    // closed: it still samples (what was last read), and starts nothing
-    vi.advanceTimersByTime(5000)
-    expect(sampler.sample()).toMatchObject({ source: "darwin", ageMs: 5000 })
-    expect(runs.sync).toBe(1)
-    expect(runs.background).toHaveLength(1)
-  })
-
-  it("without a sampler: a single sample runs vm_stat when the last reading is too old, or when asked", () => {
-    expect(signals.sampleMemoryOnce()).toMatchObject({ source: "darwin", ageMs: 0 })
-    expect(runs.sync).toBe(1)
-    expect(signals.sampleMemoryOnce().pressureLevel).toBeUndefined()
-    vi.advanceTimersByTime(1500)
-    signals.sampleMemoryOnce()
-    expect(runs.sync).toBe(1)
-    expect(signals.sampleMemoryOnce({ maxAgeMs: 0 }).ageMs).toBe(0)
-    expect(runs.sync).toBe(2)
-    vi.advanceTimersByTime(1501)
-    signals.sampleMemoryOnce()
-    expect(runs.sync).toBe(3)
-    expect(runs.background).toHaveLength(0)
-  })
-
-  it("a sampler that starts later does not take a reading a single sample left long ago", () => {
-    signals.sampleMemoryOnce()
-    vi.advanceTimersByTime(60_000)
-    const sampler = signals.createMemorySampler()
-    expect(sampler.sample().ageMs).toBe(0)
-    expect(runs.sync).toBe(2)
-    sampler.close()
-    // closed and opened again before the killed run's callback: one background run, not two
-    const again = signals.createMemorySampler()
-    expect(started("vm_stat")).toBe(2)
-    runs.background.shift()!.done(new Error("killed"), "")
-    expect(started("sysctl")).toBe(0)
-    finish()
-    finish()
     vi.advanceTimersByTime(1000)
     expect(started("vm_stat")).toBe(1)
-    again.close()
+    // it works again: the reading of the background
+    finish()
+    expect(sampler.sample().source).toBe("darwin")
+    // a reading too old for a single sample, and none to be had: the old one, with its age
+    vi.advanceTimersByTime(5000)
+    expect(signals.sampleMemoryOnce()).toMatchObject({ source: "darwin", ageMs: 5000 })
+    sampler.close()
+    // closed: it still samples (what was last read), and starts nothing
+    expect(sampler.sample().source).toBe("darwin")
+    expect(runs.sync).toBe(2)
   })
 
   it("other options than the process's: a sampler of its own", () => {

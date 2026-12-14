@@ -583,7 +583,7 @@ export function createQueryWorkers(
     // (adaptive pool: when memory allows – else it adds a worker later, once it does)
     const admitted = hooks?.admitRespawn
       ? hooks.admitRespawn()
-      : availableMemoryMb(true) >= (options.minFreeMb ?? 512)
+      : availableMemoryMb() >= (options.minFreeMb ?? 512)
     if (!admitted) return undefined
     respawnsLeft--
     let rung = Math.min(dead.rung + 1, top)

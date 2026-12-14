@@ -12,12 +12,11 @@ const MB = 1024 * 1024
  * Memory (MB) the process can still use now (see sampleMemoryOnce): free + reclaimable memory, the
  * lowest of the system's and every cgroup level's headroom on Linux (other processes in a container
  * count, its clean page cache is free), Activity Monitor's "available" on macOS, os.freemem()
- * elsewhere. What a sample doesn't read every time – the cgroup limits, macOS's `vm_stat` – may be
- * a second or so old (the process's own growth since counts); `fresh`: read now, for a decision
- * right after memory was freed or ran out.
+ * elsewhere. On macOS the reading may be a second or so old (the process's own growth since
+ * counts); `fresh`: read now, for a decision right after memory was freed or ran out.
  */
 export function availableMemoryMb(fresh = false): number {
-  return Math.max(0, Math.floor(sampleMemoryOnce(fresh ? { maxAgeMs: 0 } : {}).availMb))
+  return Math.max(0, Math.floor(sampleMemoryOnce({ fresh }).availMb))
 }
 
 const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string"
@@ -445,7 +444,7 @@ export function planRenderWorkersFreed(
   free: () => void,
   /** `fresh`: after `free` – nothing of it may be a reading from before */
   memory: (fresh?: boolean) => { availMb: number; ownMb: number } = (fresh) =>
-    sampleMemoryOnce(fresh ? { maxAgeMs: 0 } : {}),
+    sampleMemoryOnce({ fresh }),
 ): { count: number; heap: WorkerHeap } {
   const now = memory()
   // (as availableMemoryMb counts it)
