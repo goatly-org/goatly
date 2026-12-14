@@ -231,11 +231,9 @@ export async function develop(options: DevelopOptions) {
 
   /**
    * The node changes since query results were last checked: results whose dependencies they hit
-   * are computed again (see refreshQueries). GOATLY_INCREMENTAL_QUERIES=false computes all of them
-   * again on every refresh, as incremental builds do without it.
+   * are computed again (see refreshQueries)
    */
   const nodeChanges = new NodeChangeTracker()
-  const incremental = process.env.GOATLY_INCREMENTAL_QUERIES !== "false"
 
   // ---- static queries --------------------------------------------------------------------
   const staticResults = new Map<string, unknown>()
@@ -712,7 +710,6 @@ export async function develop(options: DevelopOptions) {
    * changed and those that failed
    */
   async function refreshQueries(all = false) {
-    const full = all || !incremental
     extraction = (async () => {
       const compiled = await extractAndCompileQueries()
       devErrors?.setSiteProblems("queries", compiled.problems)
@@ -722,10 +719,10 @@ export async function develop(options: DevelopOptions) {
     nodesChecked = refreshing
     const { pages } = store.getState()
     for (const [pagePath, entry] of pageDataCache) {
-      if (full || entry.failed || !pages.has(pagePath) || isStale(entry.dependencies))
+      if (all || entry.failed || !pages.has(pagePath) || isStale(entry.dependencies))
         pageDataCache.delete(pagePath)
     }
-    const changed = await runStaticQueries(full ? undefined : isStale)
+    const changed = await runStaticQueries(all ? undefined : isStale)
     devErrors?.setSiteProblems("staticQueries", staticQueryProblems)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
