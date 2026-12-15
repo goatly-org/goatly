@@ -68,13 +68,14 @@ stops a build whose plugins list both.
 
 ## Plugin options
 
-| Option                | Default           | Description                                                                                                                                                  |
-| --------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `extensions`          | `[".mdx"]`        | The extensions of the files that are compiled, with their dot. Add `".md"` to compile Markdown files too ([Markdown files](#markdown-files)).                |
-| `mdxOptions`          | `{}`              | [Options of `@mdx-js/mdx` 3](https://mdxjs.com/packages/mdx/#processoroptions): `remarkPlugins`, `rehypePlugins`, `recmaPlugins`, `remarkRehypeOptions`, …   |
-| `gatsbyRemarkPlugins` | `[]`              | gatsby-remark-\* plugins, as gatsby-transformer-remark's `plugins`. Each gets the file's `Mdx` node as `markdownNode`.                                       |
-| `provider`            | `"@mdx-js/react"` | The module that MDX content gets its components from (`useMDXComponents`), so that `MDXProvider` works. `false`: components only from the `components` prop. |
-| `mdFormat`            | `"md"`            | How files with a Markdown extension (`.md`, `.markdown`) are compiled: as Markdown (`"md"`) or as MDX (`"mdx"`).                                             |
+| Option                              | Default           | Description                                                                                                                                                                          |
+| ----------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `extensions`                        | `[".mdx"]`        | The extensions of the files that are compiled, with their dot. Add `".md"` to compile Markdown files too ([Markdown files](#markdown-files)).                                        |
+| `mdxOptions`                        | `{}`              | [Options of `@mdx-js/mdx` 3](https://mdxjs.com/packages/mdx/#processoroptions): `remarkPlugins`, `rehypePlugins`, `recmaPlugins`, `remarkRehypeOptions`, …                           |
+| `gatsbyRemarkPlugins`               | `[]`              | gatsby-remark-\* plugins, as gatsby-transformer-remark's `plugins`. Each gets the file's `Mdx` node as `markdownNode`.                                                               |
+| `provider`                          | `"@mdx-js/react"` | The module that MDX content gets its components from (`useMDXComponents`), so that `MDXProvider` works. `false`: components only from the `components` prop.                         |
+| `mdFormat`                          | `"md"`            | How files with a Markdown extension (`.md`, `.markdown`) are compiled: as Markdown (`"md"`) or as MDX (`"mdx"`). Or a function of the file's absolute path that returns one of them. |
+| `shouldBlockNodeFromTransformation` |                   | gatsby-plugin-mdx 3's option: a function of a `File` node. A file for which it returns `true` gets no `Mdx` node.                                                                    |
 
 `mdxOptions.jsx`, `jsxRuntime` and `useDynamicImport` have no effect: the output is JavaScript
 without JSX, with the automatic runtime of the site's `jsxImportSource` (React, or Preact and

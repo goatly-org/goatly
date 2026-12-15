@@ -10,7 +10,7 @@ import {
 import { splitContentFilePath } from "./content-path"
 import { splitFrontmatter } from "./frontmatter"
 import { excerptText, tableOfContents, type MdxMetadata } from "./metadata"
-import { MARKDOWN_EXTENSIONS, normalizeOptions } from "./options"
+import { MARKDOWN_EXTENSIONS, markdownFormat, normalizeOptions } from "./options"
 import { mdxVitePlugin } from "./vite-plugin"
 
 type Helpers = Omit<CompilerHelpers, "reporter"> & { reporter: any } & Record<string, any>
@@ -56,10 +56,14 @@ export const pluginOptionsSchema = ({ Joi }: { Joi: any }) =>
     provider: Joi.alternatives(Joi.string(), Joi.boolean().valid(false))
       .default("@mdx-js/react")
       .description("The module that MDX content gets its components from, or false"),
-    mdFormat: Joi.string()
-      .valid("md", "mdx")
+    mdFormat: Joi.alternatives(Joi.string().valid("md", "mdx"), Joi.function())
       .default("md")
-      .description("How files with a Markdown extension (.md, .markdown) are compiled"),
+      .description(
+        "How files with a Markdown extension (.md, .markdown) are compiled, or a function of the file's path that returns it",
+      ),
+    shouldBlockNodeFromTransformation: Joi.function().description(
+      "gatsby-plugin-mdx 3's option: a function of a File node that returns true when the file gets no Mdx node",
+    ),
   })
 
 export const resolvableExtensions = (_: unknown, pluginOptions: Record<string, any>) =>
@@ -84,8 +88,11 @@ export const onPreBootstrap = (
   )
 }
 
-export const shouldOnCreateNode = ({ node }: { node: any }, pluginOptions: Record<string, any>) =>
-  node.internal.type === "File" && normalizeOptions(pluginOptions).extensions.includes(node.ext)
+export const shouldOnCreateNode = ({ node }: { node: any }, pluginOptions: Record<string, any>) => {
+  if (node.internal.type !== "File") return false
+  const options = normalizeOptions(pluginOptions)
+  return options.extensions.includes(node.ext) && !options.shouldBlockNodeFromTransformation?.(node)
+}
 
 /** an Mdx node of each MDX file, as gatsby-plugin-mdx 5 makes it */
 export const onCreateNode = async (
@@ -141,7 +148,10 @@ export const preprocessSource = async (
 ) => {
   const options = normalizeOptions(pluginOptions)
   if (!options.extensions.includes(path.extname(filename))) return undefined
-  if (MARKDOWN_EXTENSIONS.has(path.extname(filename).toLowerCase()) && options.mdFormat === "md")
+  if (
+    MARKDOWN_EXTENSIONS.has(path.extname(filename).toLowerCase()) &&
+    markdownFormat(options, filename) === "md"
+  )
     return undefined
   try {
     return await compileForExtraction(filename, contents)

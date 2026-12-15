@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { MdxCompiler, type CompilerHelpers } from "../src/compile"
 import { splitFrontmatter } from "../src/frontmatter"
-import { onPreBootstrap } from "../src/gatsby-node"
+import { onPreBootstrap, shouldOnCreateNode } from "../src/gatsby-node"
 import { excerptText, tableOfContents } from "../src/metadata"
 import { normalizeOptions } from "../src/options"
 
@@ -111,6 +111,35 @@ describe("MdxCompiler", () => {
     await expect(compiler.compile("/c.mdx", "---\ntitle: C\n---\n\na <b")).rejects.toMatchObject({
       place: { line: 5 },
     })
+  })
+
+  it("compiles each .md file in the format that an mdFormat function gives for its path", async () => {
+    const mdFormat = (file: string) => (file.startsWith("/mdx/") ? "mdx" : "md")
+    const compiler = new MdxCompiler({ ...options, mdFormat }, helpers())
+    expect((await compiler.compile("/md/c.md", "a < b {c}")).code).toContain('"a < b {c}"')
+    await expect(compiler.compile("/mdx/c.md", "a <b")).rejects.toMatchObject({
+      place: { line: 1 },
+    })
+    // (always MDX for .mdx files)
+    await expect(compiler.compile("/md/c.mdx", "a <b")).rejects.toThrow()
+  })
+})
+
+describe("shouldOnCreateNode", () => {
+  const file = (relativePath: string) => ({
+    internal: { type: "File" },
+    ext: relativePath.slice(relativePath.lastIndexOf(".")),
+    relativePath,
+  })
+
+  it("gives no Mdx node to the File nodes that shouldBlockNodeFromTransformation blocks", () => {
+    const pluginOptions = {
+      extensions: [".mdx", ".md"],
+      shouldBlockNodeFromTransformation: (node: any) => node.relativePath.startsWith("raw/"),
+    }
+    expect(shouldOnCreateNode({ node: file("docs/a.md") }, pluginOptions)).toBe(true)
+    expect(shouldOnCreateNode({ node: file("raw/a.md") }, pluginOptions)).toBe(false)
+    expect(shouldOnCreateNode({ node: file("docs/a.txt") }, pluginOptions)).toBe(false)
   })
 })
 

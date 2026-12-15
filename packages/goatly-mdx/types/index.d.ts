@@ -6,7 +6,8 @@ export interface MdxOptions {
   mdxOptions: Record<string, any>
   gatsbyRemarkPlugins: Array<{ resolve: string; options?: Record<string, unknown> }>
   provider: string | false
-  mdFormat: "md" | "mdx"
+  mdFormat: "md" | "mdx" | ((file: string) => "md" | "mdx")
+  shouldBlockNodeFromTransformation?: (node: any) => boolean
 }
 
 /** the plugin options with their defaults */

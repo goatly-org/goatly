@@ -11,7 +11,7 @@ import {
   remarkCollectTocHeadings,
   type MdxMetadata,
 } from "./metadata"
-import { MARKDOWN_EXTENSIONS, optionsFingerprint, type MdxOptions } from "./options"
+import { MARKDOWN_EXTENSIONS, markdownFormat, optionsFingerprint, type MdxOptions } from "./options"
 import {
   gatsbyRemarkParserPlugins,
   gatsbyRemarkPlugins,
@@ -78,7 +78,9 @@ export class MdxCompiler {
       this.options.mdxOptions.format !== "detect"
     )
       return this.options.mdxOptions.format === "md" ? "md" : "mdx"
-    return MARKDOWN_EXTENSIONS.has(path.extname(file).toLowerCase()) ? this.options.mdFormat : "mdx"
+    return MARKDOWN_EXTENSIONS.has(path.extname(file).toLowerCase())
+      ? markdownFormat(this.options, file)
+      : "mdx"
   }
 
   /** the frozen processor of a format, built once: it can compile files concurrently */

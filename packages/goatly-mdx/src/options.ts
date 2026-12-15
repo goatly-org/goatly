@@ -22,8 +22,10 @@ export interface MdxOptions {
   gatsbyRemarkPlugins: GatsbyRemarkPlugin[]
   /** where MDX content gets its components from (`useMDXComponents`), or `false` for props only */
   provider: string | false
-  /** how files with a Markdown extension (`.md`, `.markdown`) are compiled */
-  mdFormat: "md" | "mdx"
+  /** how files with a Markdown extension (`.md`, `.markdown`) are compiled, or a function of the file */
+  mdFormat: "md" | "mdx" | ((file: string) => "md" | "mdx")
+  /** gatsby-plugin-mdx 3's option: `true` for a `File` node that gets no `Mdx` node */
+  shouldBlockNodeFromTransformation?: (node: any) => boolean
 }
 
 export const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"])
@@ -41,8 +43,23 @@ export function normalizeOptions(raw: Record<string, any> | undefined): MdxOptio
       ? options.gatsbyRemarkPlugins
       : [],
     provider: options.provider === false ? false : (options.provider ?? "@mdx-js/react"),
-    mdFormat: options.mdFormat === "mdx" ? "mdx" : "md",
+    mdFormat:
+      typeof options.mdFormat === "function"
+        ? options.mdFormat
+        : options.mdFormat === "mdx"
+          ? "mdx"
+          : "md",
+    shouldBlockNodeFromTransformation:
+      typeof options.shouldBlockNodeFromTransformation === "function"
+        ? options.shouldBlockNodeFromTransformation
+        : undefined,
   }
+}
+
+/** how a file with a Markdown extension is compiled: as Markdown or as MDX (`mdFormat`) */
+export function markdownFormat(options: MdxOptions, file: string): "md" | "mdx" {
+  const format = typeof options.mdFormat === "function" ? options.mdFormat(file) : options.mdFormat
+  return format === "mdx" ? "mdx" : "md"
 }
 
 const require = createRequire(import.meta.url)
