@@ -20,6 +20,7 @@ import { SSR_BUILD_DIR } from "../cache-layout"
 import { nodeModulesPluginNames, nodeModulesPlugins, nonSourceNodeModulesRe } from "./source-files"
 import { pluginCommonJsDeps } from "./plugin-deps"
 import { pluginCacheFilesPlugin } from "./plugin-cache-files"
+import { webpackProvidePlugin, webpackProvideToInject, type Inject } from "./webpack-provide"
 
 const hasPlugin = (name: string) => store.getState().flattenedPlugins.some((p) => p.name === name)
 
@@ -52,33 +53,37 @@ function getDefines(stage: ViteStage): Record<string, string> {
   return defines
 }
 
+/** what onCreateWebpackConfig gives a stage's Vite config (see runWebpackCompat) */
+export interface WebpackCompat {
+  alias: Record<string, string>
+  define: Record<string, string>
+  /** a ProvidePlugin's definitions, as Rolldown's `inject` */
+  provide: Inject
+}
+
 /** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
 let webpackCompatQueue: Promise<unknown> = Promise.resolve()
 
 /**
  * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
- * DefinePlugin definitions) are translated. Everything else is ignored.
+ * DefinePlugin and ProvidePlugin definitions) are translated. Everything else is ignored.
  *
  * One stage at a time: plugins write to the store's single webpack config, which a run resets and
  * reads back – two stages at once (the build creates the client and SSR configs together) could
  * reset or read each other's aliases and definitions.
  */
-export function runWebpackCompat(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+export function runWebpackCompat(stage: ViteStage): Promise<WebpackCompat> {
   const run = webpackCompatQueue.then(() => runWebpackCompatNow(stage))
   webpackCompatQueue = run.catch(() => {})
   return run
 }
 
-async function runWebpackCompatNow(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
   const plugins = store
     .getState()
     .flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
-  if (plugins.length === 0) return { alias: {}, define: {} }
+  if (plugins.length === 0) return { alias: {}, define: {}, provide: {} }
   store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
   const marker =
     (kind: string) =>
@@ -111,6 +116,7 @@ async function runWebpackCompatNow(
   const webpack = store.getState().webpack as any
   const alias: Record<string, string> = {}
   const define: Record<string, string> = {}
+  const provide: Inject = {}
   const rawAlias = webpack?.resolve?.alias
   if (rawAlias && typeof rawAlias === "object" && !Array.isArray(rawAlias)) {
     for (const [k, v] of Object.entries(rawAlias))
@@ -118,6 +124,11 @@ async function runWebpackCompatNow(
   }
   for (const p of webpack?.plugins ?? []) {
     if (p?.__goatlyWebpackPlugin === "define" && p.args?.[0]) Object.assign(define, p.args[0])
+    else if (p?.__goatlyWebpackPlugin === "provide")
+      Object.assign(provide, webpackProvideToInject(p.args?.[0]))
+    // (webpack's ProvidePlugin keeps its definitions in `definitions` too)
+    else if (p?.constructor?.name === "ProvidePlugin")
+      Object.assign(provide, webpackProvideToInject(p.definitions))
     else if (p?.definitions) Object.assign(define, p.definitions)
   }
   const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
@@ -125,7 +136,7 @@ async function runWebpackCompatNow(
     reporter.verbose(
       `onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`,
     )
-  return { alias, define }
+  return { alias, define, provide }
 }
 
 async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
@@ -156,7 +167,7 @@ function webpackAliases(
 /** what a stage's config hooks gave (see runViteStageHooks) */
 export interface ViteStageHooks {
   /** the aliases and definitions of onCreateWebpackConfig */
-  webpackCompat: { alias: Record<string, string>; define: Record<string, string> }
+  webpackCompat: WebpackCompat
   /** onCreateBabelConfig ran: its settings are in the store (`babelrc.stages[stage]`) */
   babelConfigured: boolean
 }
@@ -282,6 +293,9 @@ export async function createViteConfig({
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
       pluginCacheFilesPlugin(program.cacheDir, store.getState().flattenedPlugins),
+      ...(Object.keys(webpackCompat.provide).length
+        ? [webpackProvidePlugin(webpackCompat.provide)]
+        : []),
       ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
@@ -298,6 +312,11 @@ export async function createViteConfig({
       ],
       entries: [],
       include: pluginDeps,
+      // the ProvidePlugin of onCreateWebpackConfig, in the dependencies that develop pre-bundles
+      // for the browser (see webpackProvidePlugin)
+      rolldownOptions: Object.keys(webpackCompat.provide).length
+        ? { transform: { inject: webpackCompat.provide } }
+        : undefined,
     },
     server: {
       middlewareMode: true,

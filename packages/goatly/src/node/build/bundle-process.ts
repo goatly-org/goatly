@@ -7,7 +7,7 @@ import type { RendererDescriptor } from "../renderer"
 import type { ComponentState, Page, Redirect } from "../types"
 import { preprocessedSources } from "../query/compile"
 import { plainData } from "../utils/plain-data"
-import type { ViteStage } from "../vite/config"
+import type { ViteStage, WebpackCompat } from "../vite/config"
 
 /**
  * Bundling in a child process. Vite and Rolldown allocate their native memory with mimalloc,
@@ -62,10 +62,7 @@ type BabelStage = { plugins: any[]; presets: any[]; options: Record<string, unkn
 /** what the child bundles with: the main process's state after its config hooks */
 export interface BundleInput {
   /** each stage's aliases and definitions of onCreateWebpackConfig */
-  hooks: Record<
-    BuildStage,
-    { webpackCompat: { alias: Record<string, string>; define: Record<string, string> } }
-  >
+  hooks: Record<BuildStage, { webpackCompat: WebpackCompat }>
   /**
    * the settings of onCreateBabelConfig, by stage (also "develop": a setting without a stage
    * goes there, and is read for every stage); unset when they hold code (e.g. a function option):

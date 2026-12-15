@@ -734,7 +734,9 @@ are ignored with a warning.
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
   `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
-  `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+  `require(GATSBY_LAYOUT_COMPONENT_PATH)`). `ProvidePlugin` definitions become Rolldown's `inject`:
+  a module that uses the name as a global imports it (in SSR, Node's own `process` and `Buffer`
+  stay Node's).
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
