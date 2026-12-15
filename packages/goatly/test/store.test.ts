@@ -128,6 +128,27 @@ describe("store", () => {
     expect(store.getState().redirects).toEqual([redirect])
   })
 
+  it("moves a page created again with another template to that template", () => {
+    const page = (component: string) => ({
+      path: "/a/",
+      component,
+      componentPath: component,
+      componentChunkName: component,
+      context: {},
+    })
+    const components = () =>
+      Object.fromEntries([...store.getState().components].map(([k, c]) => [k, [...c.pages]]))
+    store.dispatch({ type: "CREATE_PAGE", payload: page("/src/x.tsx") })
+    store.dispatch({ type: "CREATE_PAGE", payload: { ...page("/src/x.tsx"), path: "/b/" } })
+    store.dispatch({ type: "CREATE_PAGE", payload: page("/src/y.tsx") })
+    expect(components()).toEqual({ "/src/x.tsx": ["/b/"], "/src/y.tsx": ["/a/"] })
+    store.dispatch({ type: "CREATE_PAGE", payload: { ...page("/src/y.tsx"), path: "/b/" } })
+    expect(components()).toEqual({ "/src/y.tsx": ["/a/", "/b/"] })
+    store.dispatch({ type: "DELETE_PAGE", payload: { path: "/a/" } })
+    store.dispatch({ type: "DELETE_PAGE", payload: { path: "/b/" } })
+    expect(components()).toEqual({})
+  })
+
   it("counts a retyped node as a change of its old type", () => {
     store.dispatch({ type: "CREATE_NODE", payload: node("Old", "n") })
     clearChangedNodeTypes()
