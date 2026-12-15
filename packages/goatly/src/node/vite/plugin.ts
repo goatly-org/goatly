@@ -10,8 +10,6 @@ import {
   type CjsExports,
   transformCjsImportsInEsm,
   transformCommonJsApiFile,
-  transformGraphQLTags,
-  transformHtmlBodyJsx,
   transformRequireInEsm,
 } from "./transforms"
 import { runtimeDir } from "./paths"
@@ -22,6 +20,7 @@ import { getDataStore } from "../datastore"
 import { warnIfPageQueryIsIgnored } from "../query/compile"
 import type { DataStore } from "../datastore/types"
 import type { ReactCompilerTransform } from "./react-compiler"
+import { graphqlTags, htmlBodyJsx, reactCompiler } from "../unplugin"
 
 export const VIRTUAL = {
   asyncRequires: "virtual:goatly/async-requires",
@@ -270,22 +269,27 @@ async function resolvesToEsModule(
   return esModule
 }
 
-export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
-  const program = () => store.getState().program
-  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
-  const pluginDirs = nodeModulesPluginDirs()
-  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
-  const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
-  // Modules of the site's other page extensions (`resolvableExtensions`, e.g. `.mdx`) get the same
-  // transforms as JavaScript (their `graphql` tags, for one), as webpack's JavaScript loader runs
-  // after gatsby-plugin-mdx's loader in Gatsby: the plugin that adds the extension compiles them to
-  // JavaScript first, in its `load` hook (e.g. @goatly/mdx).
-  // (not the JavaScript ones, nor .json and .wasm, which are resolvable but not page files)
-  const otherExtensions = (program().extensions ?? [])
+/**
+ * The ids the transforms get. Modules of the site's other page extensions (`resolvableExtensions`,
+ * e.g. `.mdx`) get the same transforms as JavaScript (their `graphql` tags, for one), as webpack's
+ * JavaScript loader runs after gatsby-plugin-mdx's loader in Gatsby: the plugin that adds the
+ * extension compiles them to JavaScript first, in its `load` hook (e.g. @goatly/mdx).
+ * (not the JavaScript ones, nor .json and .wasm, which are resolvable but not page files)
+ */
+function transformedIdRe() {
+  const otherExtensions = (store.getState().program.extensions ?? [])
     .filter((ext) => /^\.[\w-]+$/.test(ext) && !/^\.((m|c)?[jt]sx?|json|wasm)$/.test(ext))
     .map((ext) => `|${ext.slice(1)}`)
     .join("")
-  const transformedIdRe = new RegExp(`\\.(?:(m|c)?[jt]sx?${otherExtensions})(\\?.*)?$`)
+  return new RegExp(`\\.(?:(m|c)?[jt]sx?${otherExtensions})(\\?.*)?$`)
+}
+
+export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
+  const program = () => store.getState().program
+  const pluginDirs = nodeModulesPluginDirs()
+  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
+  const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
+  const idFilter = transformedIdRe()
 
   let isServe = false
   // Vite's `define` (with the definitions of onCreateWebpackConfig), for `require(DEFINED)`
@@ -442,7 +446,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
       return null
     },
     transform: {
-      filter: { id: transformedIdRe },
+      filter: { id: idFilter },
       async handler(code, id) {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!
@@ -520,69 +524,78 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
             }
           }
         }
-        if (code.includes("graphql")) {
-          const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
-          if (r) {
-            // (only modules something imports get here: not the templates no page uses)
-            if (r.exportsPageQuery && isUserFile(file)) warnIfPageQueryIsIgnored(file)
-            code = r.code
-            result = { code: r.code, map: r.map }
-          }
-        }
-        if (
-          isUserFile(file) &&
-          !/\/src\/html\.[jt]sx?$/.test(file) &&
-          (code.includes("<html") || code.includes("<body"))
-        ) {
-          const r = transformHtmlBodyJsx(code, id, headTagsModule)
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
-        if (
-          ctx.reactCompiler &&
-          isUserFile(file) &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/") &&
-          !ctx.precompiledDirs?.some((re) => re.test(file))
-        ) {
-          const config = (this as any).environment?.config
-          const isServer = config?.consumer === "server"
-          // (as Vite's own transforms decide; only results without a source map are shared, see
-          // createReactCompilerTransform)
-          const sourcemap = isServe || config?.build?.sourcemap !== false
-          let r: ReturnType<ReactCompilerTransform>
-          try {
-            r = ctx.reactCompiler(code, file, isServer, sourcemap)
-          } catch (e) {
-            this.error(e as Error)
-          }
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
-        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && JSX_RE.test(code)) {
-          const isClient = (this as any).environment?.config?.consumer !== "server"
-          const out = await transformWithOxc(code, file, {
-            lang: "jsx",
-            sourcemap: true,
-            jsx: {
-              runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
-              importSource: ctx.jsxImportSource,
-              development: isServe,
-              refresh: isServe && isClient ? {} : undefined,
-            },
-          } as any)
-          result = { code: out.code, map: out.map }
-        }
         return result
       },
     },
   }
+}
+
+/**
+ * The per-file transforms that run after the goatly plugin's, in this order: `graphql` tags,
+ * `<html>`/`<body>` JSX, React Compiler, and the JSX of the site's `.js` files. The first three
+ * are unplugins (see `../unplugin`), which other bundlers can use too.
+ */
+export function goatlyTransformPlugins(ctx: GoatlyPluginContext): Plugin[] {
+  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
+  const pluginDirs = nodeModulesPluginDirs()
+  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
+  const id = transformedIdRe()
+  const plugins = [
+    graphqlTags.vite({
+      id,
+      virtualPrefix: VIRTUAL.staticQueryPrefix,
+      // (only modules something imports get here: not the templates no page uses)
+      onPageQuery: (file) => isUserFile(file) && warnIfPageQueryIsIgnored(file),
+    }),
+    htmlBodyJsx.vite({
+      id,
+      include: (file) => isUserFile(file) && !/\/src\/html\.[jt]sx?$/.test(file),
+      headTagsModule,
+    }),
+  ]
+  // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
+  if (ctx.reactCompiler)
+    plugins.push(
+      reactCompiler.vite({
+        id,
+        include: (file) =>
+          isUserFile(file) &&
+          !file.includes("/.vite/") &&
+          !file.includes("/.cache/vite/") &&
+          !ctx.precompiledDirs?.some((re) => re.test(file)),
+        transform: ctx.reactCompiler,
+      }),
+    )
+  let isServe = false
+  plugins.push({
+    name: "goatly:jsx-in-js",
+    enforce: "pre",
+    configResolved(config) {
+      isServe = config.command === "serve"
+    },
+    transform: {
+      filter: { id: /\.(m|c)?js(\?.*)?$/ },
+      // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
+      async handler(code, id) {
+        if (id.startsWith("\0")) return null
+        const file = id.split("?")[0]!
+        if (!isUserFile(file) || !JSX_RE.test(code)) return null
+        const isClient = (this as any).environment?.config?.consumer !== "server"
+        const out = await transformWithOxc(code, file, {
+          lang: "jsx",
+          sourcemap: true,
+          jsx: {
+            runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
+            importSource: ctx.jsxImportSource,
+            development: isServe,
+            refresh: isServe && isClient ? {} : undefined,
+          },
+        } as any)
+        return { code: out.code, map: out.map }
+      },
+    },
+  })
+  return plugins
 }
 
 /** Re-sends a static query module to the browser after its data changed (develop). */

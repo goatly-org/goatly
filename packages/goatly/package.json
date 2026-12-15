@@ -60,6 +60,9 @@
       "types": "./types/node.d.ts",
       "default": "./dist/node/index.js"
     },
+    "./unplugin": {
+      "default": "./dist/node/unplugin/index.js"
+    },
     "./reporter": {
       "types": "./types/reporter.d.ts",
       "default": "./dist/reporter.js"
@@ -95,6 +98,7 @@
     "picomatch": "^4.0.7",
     "sirv": "^3.0.2",
     "tinyglobby": "^0.2.17",
+    "unplugin": "~3.7.0",
     "vite": "^8.4.2"
   },
   "devDependencies": {

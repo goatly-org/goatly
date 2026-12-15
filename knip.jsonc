@@ -18,6 +18,7 @@
         "src/cli/index.ts",
         "src/{graphql,reporter,utils}.ts",
         "src/node/index.ts",
+        "src/node/unplugin/index.ts",
         "src/node/renderer.ts",
         "src/runtime/*.{ts,tsx}",
         "src/runtime/router/index.tsx",
