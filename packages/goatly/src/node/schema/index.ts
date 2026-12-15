@@ -266,6 +266,58 @@ function mergeIntoExisting(
   }
 }
 
+/** the fields of Gatsby 5's built-in File and Directory types */
+const fileFields = `
+    sourceInstanceName: String!
+    absolutePath: String!
+    relativePath: String!
+    extension: String!
+    size: Int!
+    prettySize: String!
+    modifiedTime: Date! @dateformat
+    accessTime: Date! @dateformat
+    changeTime: Date! @dateformat
+    birthTime: Date! @dateformat
+    root: String!
+    dir: String!
+    base: String!
+    ext: String!
+    name: String!
+    relativeDirectory: String!
+    dev: Int!
+    mode: Int!
+    nlink: Int!
+    uid: Int!
+    gid: Int!
+    rdev: Int!
+    ino: Float!
+    atimeMs: Float!
+    mtimeMs: Float!
+    ctimeMs: Float!
+    atime: Date! @dateformat
+    mtime: Date! @dateformat
+    ctime: Date! @dateformat
+    birthtime: Date @deprecated(reason: "Use \`birthTime\` instead")
+    birthtimeMs: Float @deprecated(reason: "Use \`birthTime\` instead")`
+
+/**
+ * Gatsby's built-in File and Directory node types: they exist without File nodes too (e.g. for a
+ * plugin's createResolvers on `File`, like gatsby-transformer-sharp's, on a site without
+ * gatsby-source-filesystem). Plugins' and the site's createTypes merge into them.
+ */
+function addBuiltInNodeTypes(sc: SchemaComposer<any>) {
+  const doc = parse(`type File implements Node @infer {${fileFields}
+  }
+  type Directory implements Node @dontInfer {${fileFields}
+  }`)
+  for (const node of doc.definitions) {
+    const tc = sc.typeMapper.makeSchemaDef(node as any)
+    if (!tc) continue
+    tc.setExtension("builtIn", true)
+    mergeInto(sc, tc, undefined, undefined)
+  }
+}
+
 function addUserTypes(sc: SchemaComposer<any>) {
   const { types } = store.getState().schemaCustomization
   for (const { typeOrTypeDef, plugin } of types) {
@@ -525,6 +577,8 @@ function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
     if (include && !include.includes(name)) return
     if (exclude.includes(name)) return
     if (!tc.hasInterface("Node")) return
+    // (like Gatsby: not its built-in types)
+    if (tc.getExtension("builtIn")) return
     sdl.push(
       tc
         .toSDL({ omitDescriptions: true })
@@ -580,6 +634,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     ...state.schemaCustomization.fieldExtensions,
   }
   registerFieldExtensionDirectives(sc, extensions)
+  addBuiltInNodeTypes(sc)
   addUserTypes(sc)
 
   // node types: everything in the datastore + declared node types
