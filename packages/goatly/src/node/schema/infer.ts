@@ -262,7 +262,7 @@ function fileAbsolutePaths(): Set<string> {
   return paths
 }
 
-/** forget memoized data (a new inference run) */
+/** forget memoized data (at the start and the end of an inference run) */
 export function resetInferenceMemo() {
   filePathsMemo = undefined
 }
