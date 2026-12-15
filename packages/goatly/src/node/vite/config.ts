@@ -7,7 +7,11 @@ import { apiRunnerNode } from "../api-runner"
 import { goatlyVitePlugin, VIRTUAL, type GoatlyPluginContext } from "./plugin"
 import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
-import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
+import {
+  createReactCompilerTransform,
+  resolveReactCompiler,
+  type SharedReactCompilations,
+} from "./react-compiler"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
@@ -174,12 +178,15 @@ export interface CreateViteConfigOptions {
   ctx: GoatlyPluginContext
   /** the stage's config hooks ran already (else they run now, see runViteStageHooks) */
   hooks?: ViteStageHooks
+  /** for the two builds of a bundle: what React Compiler compiled, for the other build */
+  reactCompilations?: SharedReactCompilations
 }
 
 export async function createViteConfig({
   stage,
   ctx,
   hooks,
+  reactCompilations,
 }: CreateViteConfigOptions): Promise<InlineConfig> {
   const { config, program } = store.getState()
   const directory = program.directory
@@ -222,7 +229,7 @@ export async function createViteConfig({
   ].map(dirRe)
   const reactCompilerOptions = await resolveReactCompiler(stage, renderer.name)
   const reactCompiler = reactCompilerOptions
-    ? await createReactCompilerTransform(reactCompilerOptions, directory)
+    ? await createReactCompilerTransform(reactCompilerOptions, directory, reactCompilations)
     : undefined
 
   // develop: the CommonJS dependencies of the plugins' browser entries are pre-bundled (plugin-deps.ts)

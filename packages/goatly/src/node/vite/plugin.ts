@@ -548,10 +548,14 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
           !file.includes("/.cache/vite/") &&
           !ctx.precompiledDirs?.some((re) => re.test(file))
         ) {
-          const isServer = (this as any).environment?.config?.consumer === "server"
+          const config = (this as any).environment?.config
+          const isServer = config?.consumer === "server"
+          // (as Vite's own transforms decide; only results without a source map are shared, see
+          // createReactCompilerTransform)
+          const sourcemap = isServe || config?.build?.sourcemap !== false
           let r: ReturnType<ReactCompilerTransform>
           try {
-            r = ctx.reactCompiler(code, file, isServer)
+            r = ctx.reactCompiler(code, file, isServer, sourcemap)
           } catch (e) {
             this.error(e as Error)
           }
