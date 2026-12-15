@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
@@ -412,16 +413,47 @@ const isCompilerDiagnostic = (e: OxcError) =>
 
 export interface ReactCompilerTransform {
   /**
-   * Compiles `code` of `file` (JSX left in place). Returns null for files React Compiler leaves
-   * alone and in lint mode. Throws for fatal React Compiler errors (`panicThreshold`).
+   * Compiles `code` of `file` (JSX left in place), with a source map unless `sourcemap` is false
+   * (for a build that writes none). Returns null for files React Compiler leaves alone and in
+   * lint mode. Throws for fatal React Compiler errors (`panicThreshold`).
    */
-  (code: string, file: string, isServer: boolean): { code: string; map?: any } | null
+  (
+    code: string,
+    file: string,
+    isServer: boolean,
+    sourcemap?: boolean,
+  ): { code: string; map?: any } | null
 }
 
-/** The transform of the `goatly` Vite plugin, for files it decided are the site's sources. */
+/**
+ * What the client and the server build of a bundle compiled for each other (see
+ * `createReactCompilerTransform`): the compiled code by a digest of what it depends on, `null`
+ * for a file that stays as it is.
+ */
+export type SharedReactCompilations = Map<string, Buffer | null>
+
+/**
+ * The transform of the `goatly` Vite plugin, for files it decided are the site's sources.
+ *
+ * `shared`, for the client and the server build of a bundle: they run in one process and compile
+ * the same files, as a rule with the same options, which takes about 2 ms for a 3 kB file each
+ * time. With the same `shared`, the build that gets to a file first compiles it, and the other
+ * build takes the result instead of compiling the file again (`transformSync` blocks the thread
+ * that the hooks of both builds run on, so no build asks for a file while the other compiles it).
+ * Not with `outputMode: "ssr"`, where the server build's output is another one, nor for results
+ * with a source map: only code is held (as strings with their maps and their sources, the results
+ * raised the peak memory of the bundler's process by 15%; maps as Buffers were not measured).
+ *
+ * A result is deleted when it is taken, so `shared` holds at most one result per module and
+ * build: the compiled code of the site's sources when one build is that far ahead of the other,
+ * and of both builds if they compile with other options or get other code (nothing is taken
+ * then). It waits as a Buffer, outside the JavaScript heap: as strings, the results of 2,000
+ * components of 6 kB raised that peak memory by 5%, as Buffers by 1%.
+ */
 export async function createReactCompilerTransform(
   resolved: ResolvedReactCompiler,
   directory: string,
+  shared?: SharedReactCompilations,
 ): Promise<ReactCompilerTransform> {
   const { transformSync } = await loadOxcTransformReact(directory)
   const outputFor = (isServer: boolean) =>
@@ -430,14 +462,16 @@ export async function createReactCompilerTransform(
       : isServer && resolved.outputMode === "ssr"
         ? "ssr"
         : "client"
-  return (code, file, isServer) => {
-    if (file.endsWith(".d.ts")) return null
-    if (resolved.sourcesFilter && !resolved.sourcesFilter(file)) return null
+  // What a result depends on, with the file and its code: the stages' options can differ (their
+  // Babel settings). `sourcesFilter`, a function, is not in it: each build asks its own before it
+  // looks a result up.
+  const optionsKey = shared && JSON.stringify(resolved)
+  const compile = (code: string, file: string, isServer: boolean, sourcemap: boolean) => {
     const lang = /\.(m|c)?js$/.test(file) ? "jsx" : undefined
     const outputMode = outputFor(isServer)
     const result: TransformResult = transformSync(file, code, {
       lang,
-      sourcemap: true,
+      sourcemap,
       jsx: "preserve",
       reactCompiler: {
         ...resolved.options,
@@ -470,5 +504,24 @@ export async function createReactCompilerTransform(
     // tsconfig as usual (SSR output has no memo cache, so it's always used)
     if (outputMode === "client" && !/compiler-runtime["']/.test(result.code)) return null
     return { code: result.code, map: result.map }
+  }
+  return (code, file, isServer, sourcemap = true) => {
+    if (file.endsWith(".d.ts")) return null
+    if (resolved.sourcesFilter && !resolved.sourcesFilter(file)) return null
+    if (!shared || sourcemap || resolved.outputMode === "ssr")
+      return compile(code, file, isServer, sourcemap)
+    const key = crypto
+      .createHash("sha1")
+      .update(`${optionsKey}\0${file}\0`)
+      .update(code)
+      .digest("base64")
+    const held = shared.get(key)
+    if (held !== undefined) {
+      shared.delete(key)
+      return held && { code: held.toString() }
+    }
+    const result = compile(code, file, isServer, false)
+    shared.set(key, result && Buffer.from(result.code))
+    return result
   }
 }

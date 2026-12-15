@@ -351,6 +351,8 @@ warning. `reactCompiler: false` turns it off in any case.
   `reportDiagnostics: true` (on by default in lint mode), once per file and change, with a code
   frame. With `panicThreshold: "critical_errors"` or `"all_errors"`, they fail the build.
 - **Fast Refresh** works with compiled components in `develop`: edits show and state is kept.
+- **Build time**: a production build compiles each file once for both the browser and the SSR
+  bundle; with source maps (Vite's `build.sourcemap`) or `outputMode: "ssr"`, once for each.
 - Compiled files get their TypeScript removed by Oxc's port, not by Vite with the tsconfig's
   settings. Files React Compiler does not change are left to Vite.
 
