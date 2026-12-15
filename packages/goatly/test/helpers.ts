@@ -69,3 +69,41 @@ export function freshState(plugins: Partial<FlattenedPlugin>[] = []) {
 export function actionsFor(pluginName = "test-plugin", api = "sourceNodes") {
   return getActionsForApi(api, { name: pluginName })
 }
+
+const matches = (pattern: any, value: string): boolean =>
+  pattern === undefined
+    ? true
+    : Array.isArray(pattern)
+      ? pattern.some((p) => matches(p, value))
+      : typeof pattern === "string"
+        ? value.includes(pattern)
+        : pattern instanceof RegExp
+          ? pattern.test(value)
+          : (pattern.include === undefined || matches(pattern.include, value)) &&
+            !(pattern.exclude !== undefined && matches(pattern.exclude, value))
+
+/**
+ * Runs the `transform` hooks of Vite plugins on a module in order, as Vite does (with their
+ * filters): the last result, with the code of all of them, or null when none changed it.
+ */
+export async function runTransforms(
+  plugins: any[],
+  context: any,
+  code: string,
+  id: string,
+): Promise<any> {
+  let result: { code: string; map?: any } | null = null
+  for (const plugin of plugins) {
+    const hook = plugin.transform
+    if (!hook) continue
+    const handler = typeof hook === "function" ? hook : hook.handler
+    const filter = typeof hook === "function" ? undefined : hook.filter
+    if (filter && (!matches(filter.id, id) || !matches(filter.code, code))) continue
+    const r = await handler.call(context, code, id)
+    if (r) {
+      code = typeof r === "string" ? r : r.code
+      result = typeof r === "string" ? { code: r } : r
+    }
+  }
+  return result
+}
