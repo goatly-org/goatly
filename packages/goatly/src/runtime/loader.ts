@@ -206,12 +206,20 @@ function whenIdle(cb: () => void) {
   else setTimeout(cb, 0)
 }
 
+/** the URLs of the document's links (e.g. a modulepreload of the current page) */
+function linkedUrls(): Set<string> {
+  const urls = new Set<string>()
+  if (typeof document === "undefined") return urls
+  for (const link of document.getElementsByTagName("link")) {
+    const href = link.getAttribute("href")
+    if (href) urls.add(href)
+  }
+  return urls
+}
+
 /** a low priority download the browser keeps in its cache, without running anything */
 function prefetchUrl(url: string) {
   if (typeof document === "undefined") return
-  // (e.g. a modulepreload of the current page)
-  for (const existing of document.getElementsByTagName("link"))
-    if (existing.getAttribute("href") === url) return
   const link = document.createElement("link")
   link.rel = "prefetch"
   link.href = url
@@ -236,7 +244,11 @@ class PageLoader {
   private chunkMapValue: Record<string, string[]> | null = null
   /** the component chunk names of the pages whose page data was loaded, by page path */
   private chunkNames = new Map<string, string>()
-  private prefetchedUrls = new Set<string>()
+  /**
+   * the URLs prefetched, and those the document linked when the first was (read once: each
+   * prefetch adds a link, and a scan of all links per URL grows with the square of the links)
+   */
+  private prefetchedUrls: Set<string> | undefined
   private componentPromises = new Map<string, Promise<any>>()
   /** page-data of 404 pages by page path (production) */
   private notFoundData = new Map<string, Promise<PageData | null>>()
@@ -544,6 +556,7 @@ class PageLoader {
     queued.controller = undefined
     if (!loaded || this.componentPromises.has(loaded.componentChunkName)) return
     for (const url of (await this.loadChunkMap())?.[loaded.componentChunkName] ?? []) {
+      this.prefetchedUrls ??= linkedUrls()
       if (this.prefetchedUrls.has(url)) continue
       this.prefetchedUrls.add(url)
       prefetchUrl(url)

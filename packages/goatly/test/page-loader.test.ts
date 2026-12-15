@@ -79,7 +79,7 @@ describe("page loader: prefetching", () => {
     const links: Array<{ rel: string; href: string; crossOrigin?: string | null }> = []
     vi.stubGlobal("document", {
       createElement: () => ({}),
-      getElementsByTagName: () => [{ getAttribute: () => "/assets/preloaded.js" }],
+      getElementsByTagName: vi.fn(() => [{ getAttribute: () => "/assets/preloaded.js" }]),
       head: { appendChild: (link: any) => links.push(link) },
     })
     const apis: string[] = []
@@ -212,6 +212,8 @@ describe("page loader: prefetching", () => {
       { rel: "prefetch", href: "/assets/page-1.js", crossOrigin: "" },
       { rel: "prefetch", href: "/assets/page-2.css" },
     ])
+    // (the document's links are read once, not once for each URL)
+    expect(document.getElementsByTagName).toHaveBeenCalledTimes(1)
     expect(component).not.toHaveBeenCalled()
   })
 
