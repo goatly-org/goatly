@@ -1,9 +1,10 @@
 import { createContentDigest } from "../utils/content-digest"
-import { store } from "../redux"
+import { onAction, store } from "../redux"
 import { rootFree } from "../schema/inline-objects"
 import type { InternalPluginDefinition } from "../plugins/load-plugins"
-import { PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
+import { notFoundMirrorSources, PROD_404_PLUGIN, scopedMirrorTargets } from "../not-found-pages"
 import { ON_CREATE_PAGE_FILTER, type OnCreatePageFilter } from "../api-runner"
+import { deletePage } from "../actions"
 
 /** the pages prod-404-500 mirrors to `/404.html` and `/500.html` */
 const ERROR_PAGE = /^\/?(404|500)\/?$/
@@ -204,3 +205,27 @@ export function createProd404Plugin(): InternalPluginDefinition {
     },
   }
 }
+
+/**
+ * Like Gatsby's prod-404-500: when a page it copied is deleted, its copy goes too (deletePage of
+ * /404/ deletes /404.html), in build as in develop's createPages refresh. Only its own copies, and
+ * only when no other page they copy is left (`/404` and `/404/`, a section's page and its aliases).
+ */
+onAction("DELETE_PAGE", (action) => {
+  const { flattenedPlugins, config } = store.getState()
+  const own = flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
+  if (!own) return
+  const deleted = action.payload.path
+  const scopes = config?.notFoundPages ?? []
+  const m = ERROR_PAGE.exec(deleted)
+  const copies = [
+    ...(m ? [`/${m[1]}.html`] : []),
+    ...(scopes.length ? scopedMirrorTargets(deleted, scopes) : []),
+  ]
+  for (const copy of copies) {
+    const { pages } = store.getState()
+    if (pages.get(copy)?.pluginCreatorId !== own) continue
+    if (notFoundMirrorSources(copy, scopes).some((p) => pages.has(p))) continue
+    deletePage({ path: copy })
+  }
+})
