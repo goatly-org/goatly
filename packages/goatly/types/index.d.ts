@@ -654,7 +654,7 @@ export interface GatsbyConfig {
       }) => Record<string, any> | Promise<Record<string, any>>)
   /** Worker threads used for parallel query running and HTML rendering (default: CPU cores - 1). */
   renderWorkers?: number
-  /** Run page queries in worker threads (default: true for sites with 500+ pages). */
+  /** Run page queries in worker threads (default: true for 500+ queries, or fewer slow ones). */
   parallelQueryRunning?: boolean
   /** Inline page-data into the HTML instead of fetching page-data.json on first load. */
   inlinePageData?: boolean
