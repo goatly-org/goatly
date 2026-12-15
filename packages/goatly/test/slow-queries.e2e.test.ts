@@ -7,9 +7,9 @@ import { isBun } from "../src/node/utils/runtime"
 
 /**
  * Fewer page queries than the threshold of query workers run in the main thread, and those left
- * move to query workers when they are slow (see SLOW_QUERIES_MS in src/node/build/index.ts). The
- * query field `slow` takes SLOW_MS ms of CPU for the first SLOW pages; with WAIT every page
- * waits that long instead.
+ * move to query workers when they are slow (see src/node/build/slow-queries.ts; slow-queries.test.ts
+ * covers its rule). The query field `slow` takes SLOW_MS ms of CPU for the first SLOW pages; with
+ * WAIT every page waits that long instead.
  */
 
 const PAGES = 200

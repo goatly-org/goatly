@@ -77,6 +77,7 @@ import {
   htmlRemovedEachBuild,
   serializeDependencies,
 } from "./incremental"
+import { QUERY_WAIT_MS, sampleSlowQueries } from "./slow-queries"
 import { openBuildState, type HtmlState } from "./state"
 import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
@@ -146,29 +147,13 @@ const BATCH_SIZE = 32
  * Minimum number of page queries to run them in query workers from the start. Every worker
  * rebuilds the whole data layer (seconds and memory for large sites), so a few dirty queries of an
  * incremental build of a large site run faster in the main thread (overridable for tests) –
- * unless they are slow: see SLOW_QUERIES_MS.
+ * unless they are slow: see sampleSlowQueries.
  */
 function parallelQueryThreshold(pageCount: number) {
   const configured = Number(process.env.GOATLY_PARALLEL_QUERY_THRESHOLD)
   if (configured > 0) return configured
   return Math.max(500, Math.min(2000, Math.round(pageCount / 4)))
 }
-
-/**
- * Fewer page queries than the threshold run in the main thread, until it would work this long
- * (ms) on those not started: these move to query workers. Resolvers that work on a CPU (syntax
- * highlighting with type checking: the 384 queries of a site took 174 s) keep the main thread
- * from serving the bundler's process, too; with 3 workers its queries took 85 s. Workers take
- * about 2 s to start and a heap each, and the time is projected from a sample: 10 s leaves a
- * margin.
- */
-const SLOW_QUERIES_MS = 10_000
-/** a sample for that projection lasts until the first query that ends this long (ms) after its start */
-const QUERY_SAMPLE_MS = 1000
-/** the share of a sample the main thread must have worked for queries to be slow, not waiting */
-const QUERY_BUSY_SHARE = 0.5
-/** a sample that has waited more than that share for this long (ms) ends the sampling */
-const QUERY_WAIT_MS = 250
 
 /** e.g. "3 workers", "2–5 workers, 1 stopped for memory" (the adaptive pool) */
 function workersText(started: number, w: WorkerStats): string {
@@ -538,19 +523,12 @@ async function runBuild(
   }
   /**
    * Runs page queries in the main thread (small sites / incremental builds), and returns how many
-   * ran. With `moveSlow` it stops when those left are slow (see SLOW_QUERIES_MS): the caller
+   * ran. With `moveSlow` it stops when those left are slow (see sampleSlowQueries): the caller
    * moves them to query workers.
    *
    * For that it samples the first queries, 4 at a time: queries take turns at every `await`, and
-   * 64 that work on a CPU all end together, with none left to move.
-   * A sample counts the time the thread worked. Queries that mostly wait (for a file, an image,
-   * the network) gain nothing from workers, and lose from running 4 at a time: then 64 run at a
-   * time (a timer sees that, before any query ends), as when the queries left are not slow, and
-   * the sampling ends – also for slow queries that come later. (Bun reports no working time:
-   * nothing moves there.)
-   * The first sample only tells that queries are not slow: it also builds indexes and loads what
-   * the resolvers need – which every worker does again, so the queries left must take twice that.
-   * (The indexes of another template, built in a later sample, count as time of its queries.)
+   * 64 that work on a CPU all end together, with none left to move. Once the queries left are not
+   * slow, 64 run at a time, and the sampling ends – also for slow queries that come later.
    */
   const runQueriesHere = async (queryPages: Page[], status: string, moveSlow = false) => {
     await writePendingState()
@@ -559,47 +537,18 @@ async function runBuild(
     progress.start()
     let next = 0
     let move = false
-    let sampling = moveSlow
+    let sampler = moveSlow ? sampleSlowQueries() : undefined
     let widen!: () => void
     const wide = new Promise<void>((resolve) => (widen = resolve))
     const stopSampling = () => {
-      sampling = false
+      sampler = undefined
       widen()
-    }
-    let tSample = tQueries
-    let sampled = 0
-    let loop = performance.eventLoopUtilization()
-    /** the time (ms) the thread worked in the first sample */
-    let firstMs: number | undefined
-    /** takes a sample when one is due, and returns whether the queries left move */
-    const takeSample = () => {
-      const now = performance.now()
-      if (now - tSample < QUERY_SAMPLE_MS) return false
-      const { active, utilization } = performance.eventLoopUtilization(loop)
-      const slow =
-        utilization >= QUERY_BUSY_SHARE &&
-        (active / sampled) * (queryPages.length - next) >=
-          Math.max(SLOW_QUERIES_MS, 2 * (firstMs ?? 0))
-      if (slow && firstMs === undefined) {
-        firstMs = active
-        tSample = now
-        sampled = 0
-        loop = performance.eventLoopUtilization()
-        return false
-      }
-      stopSampling()
-      return slow
     }
     // (a thread that waits runs its timers: it need not wait for a query to end)
     const waiting =
-      moveSlow &&
+      sampler &&
       setInterval(() => {
-        if (
-          sampling &&
-          performance.now() - tSample >= QUERY_WAIT_MS &&
-          performance.eventLoopUtilization(loop).utilization < QUERY_BUSY_SHARE
-        )
-          stopSampling()
+        if (sampler?.waits()) stopSampling()
       }, QUERY_WAIT_MS)
     try {
       await Promise.all(
@@ -612,20 +561,22 @@ async function runBuild(
             // (queries resolve without a turn of the event loop: no timer fires while they run,
             // and their results are held until the pages are rendered)
             heapGrowing.check()
-            sampled++
-            if (sampling) move = takeSample()
+            const slow = sampler?.queryEnded(queryPages.length - next)
+            if (slow === undefined) continue
+            move = slow
+            stopSampling()
           }
           // (the runners that wait end, too)
           widen()
         }),
       )
     } finally {
-      if (waiting) clearInterval(waiting)
+      clearInterval(waiting)
     }
     progress.total = next
-    progress.setStatus(
-      next < queryPages.length ? `${queryPages.length - next} slow queries left` : status,
-    )
+    // (slow-queries.e2e.test.ts reads this)
+    const left = next < queryPages.length && `${queryPages.length - next} slow queries left`
+    progress.setStatus([left, status].filter(Boolean).join(", "))
     progress.end()
     timings.pageQueries = (timings.pageQueries ?? 0) + performance.now() - tQueries
     segments.until("pageQueries")
