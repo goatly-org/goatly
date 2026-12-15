@@ -92,10 +92,10 @@ describe("e2e: @goatly/mdx", () => {
       )
     })
 
-    it("compiles .md files as Markdown: < and { are text", () => {
-      const html = main("posts/plain-markdown/index.html")
+    it("compiles .md files as MDX by default, as gatsby-plugin-mdx 5 does", () => {
+      const html = main("posts/markdown-with-jsx/index.html")
       expect(html).toContain(
-        "<p>A Markdown file: a &lt; b, and {braces} are text here, not JSX.</p>",
+        `<aside class="callout">A component from MDXProvider, in a .md file.</aside>`,
       )
       expect(html).toContain(`<h2 class="post-heading">Its only heading</h2>`)
     })
@@ -105,7 +105,7 @@ describe("e2e: @goatly/mdx", () => {
       expect(html).toContain(`<a href="/posts/hello-world/">Hello World</a>`)
       expect(html).toContain(`<p class="excerpt">The first post, with bold text and a st…</p>`)
       expect(html).toContain(`<p class="excerpt">Some words from the second post: LOUD!.</p>`)
-      expect(html).toContain(`<p class="excerpt">A Markdown file: a &lt; b, and {braces} are…</p>`)
+      expect(html).toContain(`<p class="excerpt">A Markdown file, compiled as MDX by…</p>`)
       const data = JSON.parse(read("page-data/posts/second-post/page-data.json"))
       expect(data.result.data.mdx.frontmatter).toEqual({ title: "Second Post", date: "2026-02-03" })
     })

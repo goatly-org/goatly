@@ -22,7 +22,10 @@ export interface MdxOptions {
   gatsbyRemarkPlugins: GatsbyRemarkPlugin[]
   /** where MDX content gets its components from (`useMDXComponents`), or `false` for props only */
   provider: string | false
-  /** how files with a Markdown extension (`.md`, `.markdown`) are compiled */
+  /**
+   * how files with a Markdown extension (`.md`, `.markdown`) are compiled: as MDX by default, as
+   * gatsby-plugin-mdx 5 compiles them
+   */
   mdFormat: "md" | "mdx"
 }
 
@@ -41,7 +44,7 @@ export function normalizeOptions(raw: Record<string, any> | undefined): MdxOptio
       ? options.gatsbyRemarkPlugins
       : [],
     provider: options.provider === false ? false : (options.provider ?? "@mdx-js/react"),
-    mdFormat: options.mdFormat === "mdx" ? "mdx" : "md",
+    mdFormat: options.mdFormat === "md" ? "md" : "mdx",
   }
 }
 
