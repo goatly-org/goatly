@@ -257,6 +257,9 @@ export async function createViteConfig({
     appType: "custom",
     envPrefix: ["GATSBY_", "VITE_"],
     define: { ...getDefines(stage), ...webpackCompat.define },
+    // CSS Modules export their class names as in Gatsby (css-loader's exportLocalsConvention
+    // "dashesOnly"): `.copy-wrapper` as `copyWrapper`, which sites import by name, and not as is
+    css: { modules: { localsConvention: "dashesOnly" } },
     resolve: {
       alias,
       dedupe: rendererConfig.dedupe,

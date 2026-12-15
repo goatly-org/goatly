@@ -58,7 +58,7 @@ export const pluginOptionsSchema = ({ Joi }: { Joi: any }) =>
       .description("The module that MDX content gets its components from, or false"),
     mdFormat: Joi.string()
       .valid("md", "mdx")
-      .default("md")
+      .default("mdx")
       .description("How files with a Markdown extension (.md, .markdown) are compiled"),
   })
 
