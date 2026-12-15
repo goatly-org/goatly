@@ -53,11 +53,47 @@ describe("onCreatePage", () => {
     expect(store.getState().pages.get("/404.html")!.context).toEqual({ a: 1 })
     // (its own /404.html and /500.html don't reach it: pluginSource)
     expect(prodCalls.mock.calls.map(([args]: any) => args.page.path)).toEqual(["/404/", "/500/"])
-    // an existing /404.html: still called (it decides), and keeps it
+    // an existing /404.html: still called (it decides); its own copy follows the page, as in Gatsby
     create("/404/", { context: { a: 2 } })
     await waitForCascade()
     expect(prodCalls).toHaveBeenCalledTimes(3)
-    expect(store.getState().pages.get("/404.html")!.context).toEqual({ a: 1 })
+    expect(store.getState().pages.get("/404.html")!.context).toEqual({ a: 2 })
+    // the site's /404.html stays
+    create("/404.html", { context: { site: true } })
+    create("/404/", { context: { a: 3 } })
+    await waitForCascade()
+    expect(prodCalls).toHaveBeenCalledTimes(4)
+    expect(store.getState().pages.get("/404.html")!.context).toEqual({ site: true })
+  })
+
+  it("prod-404-500 copies /404/ again when a plugin replaces it in onCreatePage", async () => {
+    // the CMS design system's gatsby-node: deletePage(/404/), then createPage(/404/) with the MDX
+    // content of the page and its id in the context; /404.html must get both, as in Gatsby
+    setup([
+      {
+        name: "replacer",
+        module: {
+          onCreatePage: ({ page, actions }: any) => {
+            if (page.path !== "/404/" || page.context.id) return
+            actions.deletePage(page)
+            actions.createPage({
+              path: page.path,
+              component: `${page.component}?__contentFilePath=/content/404.mdx`,
+              context: { id: "mdx" },
+            })
+          },
+        },
+      },
+    ])
+    create("/404/")
+    await waitForCascade()
+    expect(paths()).toEqual(["/404.html", "/404/"])
+    const notFound = store.getState().pages.get("/404/")!
+    const html = store.getState().pages.get("/404.html")!
+    expect(notFound.component).toMatch(/\?__contentFilePath=\/content\/404\.mdx$/)
+    expect(html.component).toBe(notFound.component)
+    expect(html.context).toEqual({ id: "mdx" })
+    expect(pageRunsInProgress()).toBe(0)
   })
 
   it("prod-404-500 still makes the sections' copies with notFoundPages", async () => {

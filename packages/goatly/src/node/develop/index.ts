@@ -751,9 +751,9 @@ export async function develop(options: DevelopOptions) {
       touched.has(p) || (!unflagged.has(p) && store.getState().pages.has(p))
     for (const p of createdBefore) {
       if (touched.has(p)) continue
-      // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
-      // existing mirror again: it stays while its page does (Gatsby exempts /404.html here). The
-      // same for its copies of sections' 404 pages (`<section>/404.html`)
+      // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) only when that page is
+      // created: the mirror stays while its page does (Gatsby exempts /404.html here). The same
+      // for its copies of sections' 404 pages (`<section>/404.html`)
       const page = store.getState().pages.get(p)
       if (page && isKeptNotFoundMirror(page, kept)) continue
       deletePage({ path: p })

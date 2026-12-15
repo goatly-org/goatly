@@ -446,6 +446,46 @@ describe("prod-404-500 with notFoundPages", () => {
     expect(page("/de/404.html")!.pluginCreatorId).toBe("p0")
   })
 
+  it("deletes its own copies with the page they copy, as Gatsby deletes /404.html", async () => {
+    setup({ notFoundPages: { "/de": "/de/404/", "/de-at": "/de/404.html" } })
+    const { deletePage } = actionsFor("site", "createPages")
+    await create("/404/")
+    await create("/500/")
+    await create("/de/404/")
+    expect(paths()).toEqual([
+      "/404.html",
+      "/404/",
+      "/500.html",
+      "/500/",
+      "/de-at/404.html",
+      "/de/404.html",
+      "/de/404/",
+    ])
+    deletePage({ path: "/404/" })
+    // (/de-at/404.html is a copy of /de/404.html: it goes with it)
+    deletePage({ path: "/de/404/" })
+    expect(paths()).toEqual(["/500.html", "/500/"])
+
+    // a copy stays while another page it copies is there
+    setup({ notFoundPages: ["/de"], trailingSlash: "ignore" })
+    await create("/de/404/")
+    await create("/de/404")
+    deletePage({ path: "/de/404/" })
+    expect(paths()).toEqual(["/de/404", "/de/404.html"])
+    deletePage({ path: "/de/404" })
+    expect(paths()).toEqual([])
+
+    // a page of another plugin or the site stays
+    setup({ notFoundPages: ["/de"] })
+    await create("/404.html", { context: { who: "site" } })
+    await createByOther("/de/404.html", { context: { who: "other" } })
+    await create("/404/")
+    await create("/de/404/")
+    deletePage({ path: "/404/" })
+    deletePage({ path: "/de/404/" })
+    expect(paths()).toEqual(["/404.html", "/de/404.html"])
+  })
+
   it("mirrors only the configured pages", async () => {
     setup({ notFoundPages: ["/blog", "/de"] })
     await create("/blog/404-errors/")

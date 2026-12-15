@@ -8,7 +8,8 @@ import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e
  * Page files added or removed while `gatsby develop` runs. Develop then runs createPagesStatefully
  * again (gatsby-plugin-page-creator creates the pages of src/pages there), followed by its
  * createPages refresh, which deletes the pages createPages didn't create again – the stateful ones
- * must not be among them, nor /404.html, which prod-404-500 mirrors from the 404 page only once.
+ * must not be among them, nor /404.html, which prod-404-500 mirrors from the 404 page when it is
+ * created.
  * The same for the 404 page of the section /de (`notFoundPages`) and its mirror /de/404.html, which
  * unknown URLs under /de get – or the site's 404 page while the section has none.
  */
