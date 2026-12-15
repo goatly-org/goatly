@@ -25,13 +25,14 @@ export function resolveApiFile(dir: string, base: string): string | undefined {
 }
 
 /**
- * The temp modules `importModule` writes next to a file (`<file>.goatly-<hash>-<pid>-<thread>.mjs`):
+ * The temp modules `importModule` writes next to a file (`<file>.goatly-<hash>-<pid>-<thread>.mjs`,
+ * `.cjs` when it is compiled to CommonJS):
  * removed once imported, and when the process exits meanwhile (see `pendingTempModules`). One is
  * left behind by a process killed during the import, or by a thread terminated then (e.g. a query
  * worker still starting when the queries are done): a later run removes it (see
  * `removeStaleTempModules`).
  */
-export const TEMP_MODULE = /\.goatly-[0-9a-f]{8}-(\d+)-\d+\.mjs$/
+export const TEMP_MODULE = /\.goatly-[0-9a-f]{8}-(\d+)-\d+\.[mc]js$/
 
 /**
  * The temp modules this thread is importing. `process.exit()` while one is imported (in a
@@ -127,6 +128,48 @@ export function removeStaleTempModules(dir: string, written?: string): void {
   }
 }
 
+/** the nearest file of that name in the file's directory or above it */
+function findUp(dir: string, name: string): string | undefined {
+  for (;;) {
+    const file = path.join(dir, name)
+    if (fs.existsSync(file)) return file
+    const parent = path.dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
+}
+
+/** parses a tsconfig.json: JSON with comments and trailing commas */
+function readJsonc(file: string): any {
+  const text = fs
+    .readFileSync(file, "utf8")
+    .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '"' ? m : ""))
+    .replace(/,(\s*[}\]])/g, "$1")
+  return JSON.parse(text)
+}
+
+/**
+ * Whether a file is compiled to CommonJS, as ts-node did with `module: commonjs` (and Gatsby 5
+ * does with gatsby-node.ts): then named imports of CommonJS packages that Node's ES module loader
+ * can't name (`import { read } from "gray-matter"`) work. For a file whose nearest tsconfig.json
+ * says `module: commonjs`, in a package that isn't `"type": "module"`, and not for .mts/.mjs.
+ */
+function compilesToCommonJs(file: string): boolean {
+  if (/\.m[jt]s$/.test(file)) return false
+  const dir = path.dirname(file)
+  const tsconfig = findUp(dir, "tsconfig.json")
+  if (!tsconfig) return false
+  try {
+    const module = readJsonc(tsconfig).compilerOptions?.module
+    if (typeof module !== "string" || module.toLowerCase() !== "commonjs") return false
+    const pkg = findUp(dir, "package.json")
+    return !pkg || JSON.parse(fs.readFileSync(pkg, "utf8")).type !== "module"
+  } catch {
+    // (a tsconfig.json or package.json that can't be read: as an ES module, as before)
+    return false
+  }
+}
+
 function isInNodeModules(file: string) {
   return file.split(path.sep).includes("node_modules")
 }
@@ -160,10 +203,11 @@ export async function importModule<T = any>(
   if (!shouldBundle) {
     return (await import(pathToFileURL(file).href)) as T
   }
-  const code = await bundleFile(file, options)
+  const format = compilesToCommonJs(file) ? "cjs" : "esm"
+  const code = await bundleFile(file, options, format)
   const hash = createHash("sha1").update(code).digest("hex").slice(0, 8)
   // Write next to the original so that bare specifiers resolve exactly like in the source.
-  const tmpFile = `${file}.goatly-${hash}-${process.pid}-${threadId}.mjs`
+  const tmpFile = `${file}.goatly-${hash}-${process.pid}-${threadId}.${format === "cjs" ? "cjs" : "mjs"}`
   removeOnExit(tmpFile)
   try {
     await fs.promises.writeFile(tmpFile, code)
@@ -190,7 +234,11 @@ export function loadViteRolldown(): Promise<typeof Rolldown> {
   return viteRolldown
 }
 
-async function bundleFile(file: string, options: ImportModuleOptions = {}): Promise<string> {
+async function bundleFile(
+  file: string,
+  options: ImportModuleOptions = {},
+  format: "esm" | "cjs" = "esm",
+): Promise<string> {
   const { rolldown } = await loadViteRolldown()
   const dirnameVar = "__goatly_injected_dirname"
   const filenameVar = "__goatly_injected_filename"
@@ -244,7 +292,7 @@ async function bundleFile(file: string, options: ImportModuleOptions = {}): Prom
   })
   try {
     const { output } = await bundle.generate({
-      format: "esm",
+      format,
       sourcemap: "inline",
       codeSplitting: false,
     })
