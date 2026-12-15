@@ -168,7 +168,8 @@ export function createProd404Plugin(): InternalPluginDefinition {
     resolve: PROD_404_PLUGIN,
     module: {
       // false exactly when onCreatePage below returns without doing anything (or, for a 404/500
-      // page whose .html copy exists, true all the same): the runner then doesn't call it
+      // page whose .html page another plugin or the site made, true all the same): the runner
+      // then doesn't call it
       [ON_CREATE_PAGE_FILTER]: ((page) => {
         if (ERROR_PAGE.test(page.path)) return true
         const scopes = store.getState().config.notFoundPages ?? []
@@ -176,14 +177,17 @@ export function createProd404Plugin(): InternalPluginDefinition {
       }) satisfies OnCreatePageFilter,
       onCreatePage({ page, actions }: any) {
         const { pages, config, flattenedPlugins } = store.getState()
+        const own = flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
         const m = ERROR_PAGE.exec(page.path)
-        if (m && !pages.has(`/${m[1]}.html`))
+        // a /404.html of another plugin or the site stays; an own copy follows its page, like
+        // Gatsby's when a site's onCreatePage replaces /404/ (deletePage, then createPage)
+        const html = m && pages.get(`/${m[1]}.html`)
+        if (m && (!html || html.pluginCreatorId === own))
           actions.createPage({ ...page, path: `/${m[1]}.html`, context: page.context })
         const scopes = config.notFoundPages ?? []
         if (!scopes.length) return
         const targets = scopedMirrorTargets(page.path, scopes)
         if (!targets.length) return
-        const own = flattenedPlugins.find((p) => p.name === PROD_404_PLUGIN)?.id
         for (const htmlPath of targets) {
           // a page of the site or another plugin (i18n plugins copy /404.html) stays; an own copy
           // follows its page. Not a client-only route: unknown URLs of the section get it anyway
