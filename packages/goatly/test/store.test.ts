@@ -10,6 +10,7 @@ import {
   store,
   type Action,
 } from "../src/node/redux"
+import type { Page } from "../src/node/types"
 import { freshState } from "./helpers"
 
 const node = (type: string, id: string) => ({
@@ -129,13 +130,14 @@ describe("store", () => {
   })
 
   it("moves a page created again with another template to that template", () => {
-    const page = (component: string) => ({
-      path: "/a/",
-      component,
-      componentPath: component,
-      componentChunkName: component,
-      context: {},
-    })
+    const page = (component: string) =>
+      ({
+        path: "/a/",
+        component,
+        componentPath: component,
+        componentChunkName: component,
+        context: {},
+      }) as Page
     const components = () =>
       Object.fromEntries([...store.getState().components].map(([k, c]) => [k, [...c.pages]]))
     store.dispatch({ type: "CREATE_PAGE", payload: page("/src/x.tsx") })
