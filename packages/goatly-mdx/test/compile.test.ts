@@ -104,8 +104,18 @@ describe("MdxCompiler", () => {
     expect(meta.words).toBe(17)
   })
 
-  it("compiles .md files as Markdown, and reports MDX errors with their line", async () => {
-    const compiler = new MdxCompiler(options, helpers())
+  it("compiles .md files as MDX by default, as gatsby-plugin-mdx 5 does", async () => {
+    const { code } = await new MdxCompiler(options, helpers()).compile(
+      "/d.md",
+      '<Callout title="t">In a .md file</Callout>\n\n{1 + 1}',
+    )
+    expect(code).toContain("_jsx(Callout, {")
+    expect(code).toContain("1 + 1]")
+    expect(code).not.toContain("__html")
+  })
+
+  it('compiles .md files as Markdown with mdFormat: "md", and reports MDX errors with their line', async () => {
+    const compiler = new MdxCompiler({ ...options, mdFormat: "md" }, helpers())
     const md = await compiler.compile("/c.md", "---\ntitle: C\n---\na < b {c}")
     expect(md.code).toContain('"a < b {c}"')
     await expect(compiler.compile("/c.mdx", "---\ntitle: C\n---\n\na <b")).rejects.toMatchObject({
