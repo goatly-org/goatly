@@ -621,6 +621,8 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     }
     addNodeInterfaceFields(tc)
   }
+  // (the memo holds the path of every File node: free it, it is only used by the loop above)
+  resetInferenceMemo()
 
   lastInferenceMetadata = metadata
   inferenceBaseline = { ds, epoch: getStoreEpoch(), metadata }
