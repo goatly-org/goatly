@@ -34,6 +34,21 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("---\n---\n# Hi").data).toEqual({})
     expect(splitFrontmatter("---\n- a\n---\n# Hi").data).toEqual({})
   })
+
+  it("reads frontmatter without a closing fence to the end of the file, as gray-matter does", () => {
+    const { data, body, source } = splitFrontmatter("---\ntitle: A\ncategories:\n\n- Tech\n")
+    expect(data).toEqual({ title: "A", categories: ["Tech"] })
+    expect(body).toBe("")
+    expect(source).toBe("\n\n\n\n\n")
+    expect(splitFrontmatter("﻿---\r\ntitle: A").data).toEqual({ title: "A" })
+    expect(splitFrontmatter("---\n")).toEqual({ data: {}, body: "", source: "\n" })
+  })
+
+  it("closes frontmatter only at a line that is the fence", () => {
+    const { data, body } = splitFrontmatter("---\ntitle: Wait...\nlead: a ---\n---\n# Hi\n")
+    expect(data).toEqual({ title: "Wait...", lead: "a ---" })
+    expect(body).toBe("# Hi\n")
+  })
 })
 
 describe("MdxCompiler", () => {

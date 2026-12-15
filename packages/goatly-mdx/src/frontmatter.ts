@@ -1,12 +1,14 @@
 import { load } from "js-yaml"
 
 /**
- * YAML frontmatter at the start of a file: `---`, optionally followed by `yaml` (gray-matter's
- * language marker, which gatsby-plugin-mdx accepts), up to the next line that is `---` (or
- * gray-matter's other closing fence, `...`). A byte order mark before it is skipped.
+ * The opening fence of YAML frontmatter at the start of a file: `---`, optionally followed by
+ * `yaml` (gray-matter's language marker, which gatsby-plugin-mdx accepts). A byte order mark before
+ * it is skipped.
  */
-const FRONTMATTER_RE =
-  /^﻿?---[ \t]*(?:yaml)?[ \t]*\r?\n([\s\S]*?)\r?\n?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
+const OPEN_RE = /^\uFEFF?---[ \t]*(?:yaml)?[ \t]*(?:\r?\n|$)/
+
+/** the closing fence: the first line that is `---` (or YAML's document end marker, `...`) */
+const CLOSE_RE = /(?:^|\r?\n)(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/
 
 export interface Frontmatter {
   /** the frontmatter's data (an empty object without frontmatter) */
@@ -24,22 +26,28 @@ export interface Frontmatter {
  * Splits a file into its frontmatter and its content, as gatsby-plugin-mdx 5 does with
  * gray-matter: YAML only (with js-yaml's default schema, the one of gray-matter's js-yaml 3
  * `safeLoad`: timestamps become dates), and an empty object for empty or non-object frontmatter.
+ * Frontmatter without a closing fence runs to the end of the file, as in gray-matter: the file then
+ * has no content.
  * JavaScript and JSON frontmatter (`---js`, `---json`) are not evaluated: they are no frontmatter
  * for this regular expression, as gatsby-plugin-mdx turns them into an empty object… and leaves
  * them in the body, where MDX reads them as a thematic break and text.
  */
 export function splitFrontmatter(file: string): Frontmatter {
-  const match = FRONTMATTER_RE.exec(file)
-  if (!match) {
+  const open = OPEN_RE.exec(file)
+  if (!open) {
     const body = file.charCodeAt(0) === 0xfeff ? file.slice(1) : file
     return { data: {}, body, source: body }
   }
-  const loaded = match[1]!.trim() ? load(match[1]!) : undefined
+  const rest = file.slice(open[0].length)
+  const close = CLOSE_RE.exec(rest)
+  const yaml = close ? rest.slice(0, close.index) : rest
+  const end = close ? open[0].length + close.index + close[0].length : file.length
+  const loaded = yaml.trim() ? load(yaml) : undefined
   const data =
     loaded && typeof loaded === "object" && !Array.isArray(loaded)
       ? (loaded as Record<string, unknown>)
       : {}
-  const body = file.slice(match[0].length)
-  const lines = match[0].split("\n").length - 1
+  const body = file.slice(end)
+  const lines = file.slice(0, end).split("\n").length - 1
   return { data, body, source: "\n".repeat(lines) + body }
 }
