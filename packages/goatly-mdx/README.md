@@ -74,7 +74,7 @@ stops a build whose plugins list both.
 | `mdxOptions`          | `{}`              | [Options of `@mdx-js/mdx` 3](https://mdxjs.com/packages/mdx/#processoroptions): `remarkPlugins`, `rehypePlugins`, `recmaPlugins`, `remarkRehypeOptions`, …   |
 | `gatsbyRemarkPlugins` | `[]`              | gatsby-remark-\* plugins, as gatsby-transformer-remark's `plugins`. Each gets the file's `Mdx` node as `markdownNode`.                                       |
 | `provider`            | `"@mdx-js/react"` | The module that MDX content gets its components from (`useMDXComponents`), so that `MDXProvider` works. `false`: components only from the `components` prop. |
-| `mdFormat`            | `"md"`            | How files with a Markdown extension (`.md`, `.markdown`) are compiled: as Markdown (`"md"`) or as MDX (`"mdx"`).                                             |
+| `mdFormat`            | `"mdx"`           | How files with a Markdown extension (`.md`, `.markdown`) are compiled: as MDX (`"mdx"`), as gatsby-plugin-mdx 5 does, or as Markdown (`"md"`).               |
 
 `mdxOptions.jsx`, `jsxRuntime` and `useDynamicImport` have no effect: the output is JavaScript
 without JSX, with the automatic runtime of the site's `jsxImportSource` (React, or Preact and
@@ -107,10 +107,13 @@ In `goatly develop`, editing an MDX file updates the page without a reload.
 
 ## Markdown files
 
-With `.md` in `extensions`, Markdown files get `Mdx` nodes and are compiled as Markdown (MDX 3's
-`format: "md"`): `<`, `{` and HTML are what they are in Markdown, not JSX. This is a way to move a
-gatsby-transformer-remark site to MDX components one file at a time. Rename `markdownRemark` to
-`mdx` in its queries, and render `children` instead of `dangerouslySetInnerHTML={{ __html: html }}`.
+With `.md` in `extensions`, Markdown files get `Mdx` nodes and are compiled as MDX, as
+gatsby-plugin-mdx 5 compiles them: JSX and `{expressions}` work in them.
+
+With `mdFormat: "md"`, they are compiled as Markdown (MDX 3's `format: "md"`): `<`, `{` and HTML are
+what they are in Markdown, not JSX. This is a way to move a gatsby-transformer-remark site to MDX
+components one file at a time. Rename `markdownRemark` to `mdx` in its queries, and render
+`children` instead of `dangerouslySetInnerHTML={{ __html: html }}`.
 
 goatly warns when `.md` is in `extensions` and gatsby-transformer-remark is a plugin too: each
 Markdown file would get a `MarkdownRemark` and an `Mdx` node.

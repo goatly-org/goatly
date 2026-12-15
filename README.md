@@ -49,7 +49,7 @@ How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size)
 | Runtime                         | Node.js (Bun only by running Node)                                                                                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                           |
 | Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default append-only segment files read through the OS page cache; memory and SQLite stores                                                                                                                                    |
 | Plugin cache                    | LMDB                                                                                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                                                  |
-| CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                                         |
+| CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). CSS Modules export class names camelCased, like Gatsby (`.copy-wrapper` as `copyWrapper`)                                                                                  |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches                                                                      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                                      |
 | Data changes in develop         | websocket refresh                                                                                                                                                            | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                                                                               |
 | React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                                                                                           | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5                                                             |
@@ -248,6 +248,11 @@ A page links the CSS that its own modules import, plus the site's global CSS (wh
 imports), where Gatsby gives every page the CSS of the whole site. For a site whose pages rely on
 rules from other pages' CSS files, `vite: { build: { cssCodeSplit: false } }` builds one stylesheet
 with all of the site's CSS, which every page links (or inlines, with `inlineCss`).
+
+CSS Modules export their class names as in Gatsby, with dashes camelCased: `.copy-wrapper` is
+`copyWrapper`, and `styles["copy-wrapper"]` is undefined (Vite's `css.modules.localsConvention:
+"dashesOnly"`). `vite: { css: { modules: { localsConvention: "dashes" } } }` keeps the names as they
+are too.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
@@ -773,7 +778,9 @@ are ignored with a warning.
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
   `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
-  `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+  `require(GATSBY_LAYOUT_COMPONENT_PATH)`). `ProvidePlugin` definitions become Rolldown's `inject`:
+  a module that uses the name as a global imports it (in SSR, Node's own `process` and `Buffer`
+  stay Node's).
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser

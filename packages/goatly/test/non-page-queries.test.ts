@@ -2,12 +2,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { actionsFor, freshState } from "./helpers"
+import { actionsFor, freshState, runTransforms } from "./helpers"
 import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
 import { buildSchema } from "../src/node/schema"
 import { compileFiles } from "../src/node/query/compile"
-import { goatlyVitePlugin } from "../src/node/vite/plugin"
+import { goatlyTransformPlugins, goatlyVitePlugin } from "../src/node/vite/plugin"
 import { slash } from "../src/node/utils/paths"
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-non-page-")))
@@ -42,19 +42,20 @@ function createPage(component: string) {
 
 /** the Vite plugin's transform of a module, as in the client or SSR build */
 function transform(file: string) {
-  const plugin: any = goatlyVitePlugin({
-    command: "build",
+  const ctx = {
+    command: "build" as const,
     buildHash: "x",
     devSSR: false,
     getStaticQueryResult: () => null,
-  })
+  }
+  const plugins = [goatlyVitePlugin(ctx), ...goatlyTransformPlugins(ctx)]
   const context = {
     environment: { config: { consumer: "client" } },
     error(e: Error) {
       throw e
     },
   }
-  return plugin.transform.handler.call(context, fs.readFileSync(file, "utf8"), slash(file))
+  return runTransforms(plugins, context, fs.readFileSync(file, "utf8"), slash(file))
 }
 
 type Spy = { mock: { calls: unknown[][] } }
