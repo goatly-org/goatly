@@ -129,7 +129,7 @@ export let publicDirWasMissing = false
 const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
 /** inference results of the persisted nodes (types are only scanned again when they changed) */
 const inferenceStateFile = (cacheDir: string) => path.join(cacheDir, "data", "inference-state.v8")
-const INFERENCE_STATE_VERSION = 1
+const INFERENCE_STATE_VERSION = 2
 
 function computeCacheKey(directory: string, pluginKeys: string[]): string {
   const { flattenedPlugins, config } = store.getState()

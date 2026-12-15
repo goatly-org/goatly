@@ -483,6 +483,48 @@ describe("schema", () => {
     expect(data.md.frontmatter.image.base).toBe("img.png")
   })
 
+  it("infers empty strings like Gatsby (hasOnlyEmptyStrings)", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode, createNodeField } = actionsFor()
+    await createNode(
+      node("File", "f-img", {
+        base: "img.png",
+        relativePath: "img.png",
+        dir: "/site/content",
+        absolutePath: "/site/content/img.png",
+      }),
+    )
+    const values = [
+      // only "": String
+      { tags: [""], meta: { note: "" } },
+      // "" and dates: Date; "" and strings: String; "" and numbers: a conflict, no field
+      { date: "", label: "", count: "", image: "" },
+      { date: "2024-01-02", label: "x", count: 3, image: "./img.png" },
+    ]
+    for (const [i, data] of values.entries()) {
+      await createNode(node("Empty", `e${i}`, data, "f-img"))
+      createNodeField({ node: getDataStore().getNode(`e${i}`)!, name: "author", value: "" })
+    }
+    await createNode(node("Rev", "r0", { image: "./img.png" }, "f-img"))
+    await createNode(node("Rev", "r1", { image: "" }, "f-img"))
+    const schema = await buildSchema()
+    const fields = (schema.getType("Empty") as any).getFields()
+    const typeOf = (name: string) => String(fields[name]?.type)
+    expect(typeOf("tags")).toBe("[String]")
+    expect(typeOf("date")).toBe("Date")
+    expect(typeOf("label")).toBe("String")
+    // (the first string is the example: "" is no File path)
+    expect(typeOf("image")).toBe("String")
+    expect(String((schema.getType("Rev") as any).getFields().image.type)).toBe("File")
+    expect(fields.count).toBeUndefined()
+    const data = await q(`{ empty(id: { eq: "e0" }) { fields { author } tags meta { note } } }`)
+    expect(data.empty).toEqual({ fields: { author: "" }, tags: [""], meta: { note: "" } })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    expect(
+      messages.some((m) => m.includes("conflicting field types") && m.includes("Empty.count")),
+    ).toBe(true)
+  })
+
   it("infers types, filters, sorts and paginates", async () => {
     const { createNode } = actionsFor()
     for (let i = 0; i < 10; i++) {

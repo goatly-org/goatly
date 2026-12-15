@@ -15,6 +15,8 @@ import { rootFree } from "./inline-objects"
 
 interface Descriptor {
   string?: number
+  /** how many of the `string` values are "" (Gatsby's `empty`) */
+  emptyString?: number
   date?: number
   int?: number
   float?: number
@@ -32,10 +34,12 @@ function describeValue(desc: Descriptor, value: unknown, nodeId: string) {
   if (value === null || value === undefined) return
   switch (typeof value) {
     case "string":
-      if (value === "") return
       if (isDate(value)) desc.date = (desc.date ?? 0) + 1
       else {
+        // (like Gatsby, "" is a string value, and the first string is the example even when it
+        // is "")
         desc.string = (desc.string ?? 0) + 1
+        if (value === "") desc.emptyString = (desc.emptyString ?? 0) + 1
         if (!desc.example) desc.example = { value, nodeId }
       }
       return
@@ -52,11 +56,11 @@ function describeValue(desc: Descriptor, value: unknown, nodeId: string) {
         return
       }
       if (Array.isArray(value)) {
-        const nonEmpty = value.filter((v) => v !== null && v !== undefined && v !== "")
-        if (nonEmpty.length === 0) return
+        const items = value.filter((v) => v !== null && v !== undefined)
+        if (items.length === 0) return
         desc.array ??= { count: 0, item: {} }
         desc.array.count++
-        for (const item of nonEmpty) describeValue(desc.array.item, item, nodeId)
+        for (const item of items) describeValue(desc.array.item, item, nodeId)
         return
       }
       if (Buffer.isBuffer(value)) return
@@ -213,7 +217,9 @@ function kinds(desc: Descriptor): string[] {
 function resolveKind(desc: Descriptor, selector: string, ctx: InferContext): string | undefined {
   let k = kinds(desc)
   if (k.includes("int") && k.includes("float")) k = k.filter((x) => x !== "int")
-  if (k.length === 2 && k.includes("date") && k.includes("string")) return "string"
+  // (Date when the strings are all "", like Gatsby's `hasOnlyEmptyStrings`)
+  if (k.length === 2 && k.includes("date") && k.includes("string"))
+    return desc.emptyString === desc.string ? "date" : "string"
   if (k.length > 1) {
     if (!ctx.warned.has(selector)) {
       ctx.warned.add(selector)
