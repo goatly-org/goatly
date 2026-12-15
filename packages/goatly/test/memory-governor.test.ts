@@ -237,6 +237,19 @@ describe("memory governor rules", () => {
     ).toEqual([{ id: 1, own: false }])
   })
 
+  it("stops more workers on the next tick, also when the timer fires a little early", () => {
+    for (const runtime of ["node", "bun"] as const) {
+      const g = createMemoryGovernor({ runtime, maxWorkers: 4, needMb: 512 })
+      const ws = [0, 1, 2, 3].map((id) => worker(id, { heapMb: 900, unit: "query" }))
+      expect(g.step(input(0, 400, ws)).shed.map((x) => x.id)).toEqual([0])
+      // (memory is still short: the next stop waits a tick on Node, two on Bun – timers of 250 ms
+      // fire up to a few ms early)
+      const next = runtime === "bun" ? 498 : 248
+      if (runtime === "bun") expect(g.step(input(248, 400, ws.slice(1))).shed).toEqual([])
+      expect(g.step(input(next, 400, ws.slice(1))).shed.map((x) => x.id)).toEqual([1])
+    }
+  })
+
   it("stops the workers that retire anyway first: the others go on building", () => {
     const g = createMemoryGovernor({ runtime: "node", maxWorkers: 3, needMb: 512 })
     const ws = [
