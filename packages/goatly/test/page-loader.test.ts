@@ -77,11 +77,23 @@ describe("page loader: prefetching", () => {
       }),
     )
     const links: Array<{ rel: string; href: string; crossOrigin?: string | null }> = []
+    // the links of the page, and the changes that the loader's MutationObserver takes on each check
+    const linked = ["/assets/preloaded.js"]
+    const linkChanges: Array<() => Array<Partial<MutationRecord>>> = []
     vi.stubGlobal("document", {
       createElement: () => ({}),
-      getElementsByTagName: vi.fn(() => [{ getAttribute: () => "/assets/preloaded.js" }]),
+      getElementsByTagName: vi.fn(() => linked.map((href) => ({ getAttribute: () => href }))),
       head: { appendChild: (link: any) => links.push(link) },
     })
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        takeRecords() {
+          return linkChanges.shift()?.() ?? []
+        }
+      },
+    )
     const apis: string[] = []
     vi.stubGlobal("___goatlyBrowserApiRunner", {
       apiRunner: (api: string, args?: any) => {
@@ -96,7 +108,7 @@ describe("page loader: prefetching", () => {
     const runBatches = async () => {
       for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(mod.PREFETCH_DELAY_MS)
     }
-    return { ...mod, component, requests, links, apis, override, runBatches }
+    return { ...mod, component, requests, links, linked, linkChanges, apis, override, runBatches }
   }
 
   afterEach(() => {
@@ -215,6 +227,23 @@ describe("page loader: prefetching", () => {
     // (the document's links are read once, not once for each URL)
     expect(document.getElementsByTagName).toHaveBeenCalledTimes(1)
     expect(component).not.toHaveBeenCalled()
+  })
+
+  it("production: reads the page's links again when other code changed them", async () => {
+    const { loader, links, linked, linkChanges, runBatches } = await setup({ production: true })
+    // (once the first URL is prefetched, other code adds a link to the last one)
+    linkChanges.push(
+      () => [],
+      () => {
+        linked.push("/assets/page-2.css")
+        const link = { nodeType: 1, tagName: "LINK" } as unknown as Node
+        return [{ type: "childList", addedNodes: [link] as any, removedNodes: [] as any }]
+      },
+    )
+    loader.enqueue("/a")
+    await runBatches()
+    expect(links.map((l) => l.href)).toEqual(["/assets/page-1.js"])
+    expect(document.getElementsByTagName).toHaveBeenCalledTimes(2)
   })
 
   it("hovering loads the page right away, without the public loadPage", async () => {
