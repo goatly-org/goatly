@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
@@ -366,10 +366,13 @@ async function runBuild(
     )
     const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
-    const ssrHash = hashString(
-      fs.readFileSync(ssrBundle, "utf8") +
-        JSON.stringify(manifest) +
-        // render options that change the output
+    // (the parts in turn, and the bundle as bytes: a bundle of megabytes is not decoded or joined.
+    // The same hash as hashString of the joined text, for a bundle that is valid UTF-8)
+    const ssrHash = createHash("sha1")
+      .update(fs.readFileSync(ssrBundle))
+      .update(JSON.stringify(manifest))
+      // render options that change the output
+      .update(
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
@@ -377,11 +380,13 @@ async function runBuild(
           generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
-        }) +
-        // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
-        getRendererFingerprint() +
-        GENERATOR,
-    )
+        }),
+      )
+      // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
+      .update(getRendererFingerprint())
+      .update(GENERATOR)
+      .digest("hex")
+      .slice(0, 16)
     const rendererDescriptor = getRendererDescriptor()
     const rendererOptions: RendererOptions = {
       ssrBundle,
