@@ -331,6 +331,41 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  it("require() of a dependency's ES module gives Babel's interop its default export, as webpack", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-"))
+    try {
+      const write = (name: string, code: string) => {
+        fs.writeFileSync(path.join(dir, name), code)
+        return JSON.stringify(pathToFileURL(path.join(dir, name)).href)
+      }
+      // outdent's ES module entry, which the browser gets: a default export and a named one
+      const outdent = write(
+        "outdent.mjs",
+        `function outdent() { return "outdented" }\nexport { outdent as default, outdent }`,
+      )
+      // the ES module entry of @babel/runtime's helper: only a default export, called as it is
+      const helper = write(
+        "interopRequireDefault.mjs",
+        `export default function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e } }`,
+      )
+      // a plugin's file compiled by Babel (gatsby-plugin-react-i18next's wrapPageElement)
+      const out = (await transformCommonJsApiFile(
+        [
+          `var _interopRequireDefault = require(${helper})`,
+          `var _outdent = _interopRequireDefault(require(${outdent}))`,
+          `exports.text = (0, _outdent.default)()`,
+          `exports.named = require(${outdent}).outdent()`,
+        ].join("\n"),
+        "/site/node_modules/gatsby-plugin-x/dist/wrap.js",
+        undefined,
+        () => "dependency",
+      ))!
+      const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out)}`)
+      expect([mod.text, mod.named]).toEqual(["outdented", "outdented"])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
   it("leaves CommonJS files and scopes that bind require alone", async () => {
     const esm = (decl: string) =>
       transformRequireInEsm(`${decl}\nexport const a = require("./a")`, "/site/src/x.js")
