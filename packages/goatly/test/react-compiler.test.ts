@@ -14,11 +14,11 @@ import {
   validateReactCompilerConfig,
   type SharedReactCompilations,
 } from "../src/node/vite/react-compiler"
-import { goatlyVitePlugin } from "../src/node/vite/plugin"
+import { goatlyTransformPlugins, goatlyVitePlugin } from "../src/node/vite/plugin"
 import { normalizeConfig } from "../src/node/config"
 import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
-import { freshState } from "./helpers"
+import { freshState, runTransforms } from "./helpers"
 
 const COMPONENT = `import { useState } from "react"
 export function Counter({ label }: { label: string }) {
@@ -395,24 +395,29 @@ describe("goatly Vite plugin", () => {
   ) {
     setSite("/site")
     const reactCompiler = await createReactCompilerTransform(resolved(), "/site")
-    const plugin: any = goatlyVitePlugin({
+    const ctx = {
       command,
       buildHash: "x",
       devSSR: true,
       getStaticQueryResult: () => null,
       reactCompiler,
       precompiledDirs: [/^\/repo\/goatly\/dist\//],
-    })
-    plugin.configResolved({ command: command === "build" ? "build" : "serve" })
+    }
+    const plugins: any[] = [goatlyVitePlugin(ctx), ...goatlyTransformPlugins(ctx)]
+    for (const plugin of plugins)
+      plugin.configResolved?.({ command: command === "build" ? "build" : "serve" })
     const context = {
-      environment: { config: { consumer: "client", build } },
+      environment: {
+        mode: command === "build" ? "build" : "dev",
+        config: { consumer: "client", build },
+      },
       // (the dev server resolves a module's imports)
       resolve: async () => null,
       error(e: Error) {
         throw e
       },
     }
-    return plugin.transform.handler.call(context, code, id)
+    return runTransforms(plugins, context, code, id)
   }
 
   it("compiles the site's sources before their JSX (also in .js files)", async () => {

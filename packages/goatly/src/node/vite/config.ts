@@ -4,7 +4,12 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { goatlyVitePlugin, VIRTUAL, type GoatlyPluginContext } from "./plugin"
+import {
+  goatlyTransformPlugins,
+  goatlyVitePlugin,
+  VIRTUAL,
+  type GoatlyPluginContext,
+} from "./plugin"
 import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
 import {
@@ -253,6 +258,15 @@ export async function createViteConfig({
     exclude: [/\/node_modules\//, runtimeRe, ...rendererRuntimeRes],
   }) as PluginOption
 
+  const goatlyCtx: GoatlyPluginContext = {
+    ...ctx,
+    jsxRuntime: config.jsxRuntime,
+    jsxImportSource: config.jsxImportSource,
+    reactCompiler,
+    // goatly's own runtime and the renderer's are never compiled again
+    precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
+  }
+
   let viteConfig: InlineConfig = {
     configFile: false,
     root: directory,
@@ -285,14 +299,8 @@ export async function createViteConfig({
     plugins: [
       // before the goatly plugin, which compiles the JSX of .js files
       ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
-      goatlyVitePlugin({
-        ...ctx,
-        jsxRuntime: config.jsxRuntime,
-        jsxImportSource: config.jsxImportSource,
-        reactCompiler,
-        // goatly's own runtime and the renderer's are never compiled again
-        precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
-      }),
+      goatlyVitePlugin(goatlyCtx),
+      ...goatlyTransformPlugins(goatlyCtx),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
       pluginCacheFilesPlugin(program.cacheDir, store.getState().flattenedPlugins),
