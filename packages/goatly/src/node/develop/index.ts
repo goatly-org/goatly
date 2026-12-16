@@ -23,7 +23,7 @@ import {
   scanJsxInJsPlugin,
   VIRTUAL,
 } from "../vite/plugin"
-import { clientEntry, ssrEntry } from "../vite/paths"
+import { clientEntry, devErrorsEntry, ssrEntry } from "../vite/paths"
 import { inlineJson } from "../../runtime/inline-json"
 import { DATA_UPDATE_EVENT, DATA_VERSION_EVENT } from "../../runtime/data-update"
 import { pick } from "../../runtime/router/utils"
@@ -402,6 +402,7 @@ export async function develop(options: DevelopOptions) {
   devErrors = createDevErrors(
     vite,
     (pathname) => (findPageForPath(pathname) ?? notFoundPage(pathname))?.path,
+    (text) => reporter.error(text),
   )
   devErrors.setSiteProblems("queries", queries.problems)
   devErrors.setSiteProblems("staticQueries", staticQueryProblems)
@@ -492,7 +493,8 @@ export async function develop(options: DevelopOptions) {
     // (read before the page data: an update that ends meanwhile makes the page load it again)
     const version = dataVersion
     const pageData = await getPageData(page)
-    const clientScript = fsUrl(clientEntry)
+    // (the error reporter first, in a script of its own: see dev-errors-entry.ts)
+    const scripts = [fsUrl(devErrorsEntry), fsUrl(clientEntry)]
     let html: string
     let markup: string[] = []
     if (devSSR) {
@@ -505,7 +507,7 @@ export async function develop(options: DevelopOptions) {
           // pages may be older than the browser's)
           notFound: status === 404 && isNotFoundPage(page.path),
           pageData,
-          scripts: [clientScript],
+          scripts,
           headHtml: DEV_CSS_MARKER,
           inlinePageData: true,
           dataVersion: version,
@@ -531,9 +533,9 @@ export async function develop(options: DevelopOptions) {
           error: e,
         })
         devErrors?.serverRenderFailed(page.path, e)
-        html = shellHtml(page.path, pageData, version, clientScript)
+        html = shellHtml(page.path, pageData, version, scripts)
       }
-    } else html = shellHtml(page.path, pageData, version, clientScript)
+    } else html = shellHtml(page.path, pageData, version, scripts)
     return {
       status,
       html: await transformAroundMarkup(html, markup, (h) =>
@@ -542,9 +544,9 @@ export async function develop(options: DevelopOptions) {
     }
   }
 
-  function shellHtml(pagePath: string, pageData: unknown, version: number, clientScript: string) {
+  function shellHtml(pagePath: string, pageData: unknown, version: number, scripts: string[]) {
     // client-side rendering only (SSR disabled or failed)
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};window.___dataVersion=${version};</script><script type="module" src="${clientScript}"></script></body></html>`
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/></head><body><div id="___gatsby"></div><script>window.pagePath=${inlineJson(pagePath)};window.___pageData=${inlineJson(pageData)};window.___dataVersion=${version};</script>${scripts.map((src) => `<script type="module" src="${src}"></script>`).join("")}</body></html>`
   }
 
   // ---- middlewares ---------------------------------------------------------------------------
