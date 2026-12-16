@@ -8,8 +8,7 @@ A goatly site with [view transitions](../../README.md#view-transitions) (`viewTr
 | `src/components/goat-avatar.tsx`             | The same `view-transition-name` in the list and on a goat's page: the picture (and the name) morph from one into the other          |
 | `src/components/layout.tsx`, `global.css`    | A header with its own `view-transition-name`, which stays put while the page changes                                                |
 | `src/components/layout.tsx` (the About link) | `viewTransition={false}` on a `<Link>`: that navigation is not animated                                                             |
-| `src/templates/goat.tsx` (the previous goat) | `viewTransition={{ types: ["back"] }}` on a `<Link>`: it animates like going back                                                   |
-| `gatsby-browser.tsx`                         | The `onViewTransition` Browser API: it adds the `goat-to-goat` type to navigations from one goat to another                         |
+| `src/templates/goat.tsx` (previous and next) | `viewTransition={{ types: [...] }}` on a `<Link>`: `goat-to-goat` slides the page, and `back` animates the link like going back     |
 | `src/styles/global.css`                      | `:active-view-transition-type()` with `forward`, `back` and `goat-to-goat`; slides only for `prefers-reduced-motion: no-preference` |
 
 ```bash

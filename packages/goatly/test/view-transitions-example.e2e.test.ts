@@ -6,7 +6,7 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * examples/view-transitions: viewTransitions: true, shared view-transition-names, the
- * viewTransition option of <Link>, onViewTransition and CSS for the transition types.
+ * viewTransition option of <Link> and CSS for the transition types.
  */
 
 const site = path.resolve(import.meta.dirname, "../../../examples/view-transitions")
@@ -69,7 +69,7 @@ describe("e2e: the view transitions example", () => {
       await expect.poll(heading).toBe("Heidi")
       await expect.poll(transitions).toEqual([{ types: ["forward"], animations: [] }])
 
-      // goat to goat: onViewTransition adds "goat-to-goat", and the CSS slides the page
+      // goat to goat: the link's "goat-to-goat" type, and the CSS slides the page
       const slides = (to: string, from: string) =>
         [
           `::view-transition-new(goat-name-${to}) slide-from-${from}`,
@@ -90,8 +90,8 @@ describe("e2e: the view transitions example", () => {
           ].sort(),
         })
 
-      // the previous goat (types: ["back"]) and the browser's back button slide the other way,
-      // forward as a link does
+      // the previous goat (types: ["back", "goat-to-goat"]) slides the other way; back and
+      // forward don't have the link's type, so they don't slide
       await page.click("#previous")
       await expect.poll(heading).toBe("Heidi")
       await page.goBack()
@@ -100,11 +100,7 @@ describe("e2e: the view transitions example", () => {
       await expect.poll(heading).toBe("Heidi")
       await expect
         .poll(async () => (await transitions()).slice(2).map((t: any) => t.types))
-        .toEqual([
-          ["back", "goat-to-goat"],
-          ["back", "goat-to-goat"],
-          ["forward", "goat-to-goat"],
-        ])
+        .toEqual([["back", "goat-to-goat"], ["back"], ["forward"]])
       expect((await transitions())[2].animations).toContain(
         "::view-transition-new(root) slide-from-left",
       )
@@ -173,9 +169,7 @@ describe("e2e: the view transitions example", () => {
         await page.click("#next")
         await expect.poll(transitions).toHaveLength(3)
         await navigate(-1, { types: ["close"] })
-        await expect
-          .poll(async () => (await transitions())[3]?.types)
-          .toEqual(["back", "close", "goat-to-goat"])
+        await expect.poll(async () => (await transitions())[3]?.types).toEqual(["back", "close"])
         expect(errors).toEqual([])
       } finally {
         await browser.close()

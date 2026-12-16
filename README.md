@@ -426,27 +426,6 @@ navigate("/search/?q=goats", { viewTransition: true }) // also when viewTransiti
 navigate(-1, { viewTransition: { types: ["close"] } }) // back, with "back" and "close"
 ```
 
-**`onViewTransition`** (goatly's Browser API) runs when a navigation starts a transition. It runs
-before the browser captures the old page, which is still in the document. The plugin can add types,
-name elements of the old page (for example the image of the link that was clicked), or animate the
-pseudo-elements with the Web Animations API once `viewTransition.ready` resolves. It can also skip the
-animation with `viewTransition.skipTransition()`, and the new page is then shown without one:
-
-```ts
-// gatsby-browser.ts
-import type { GatsbyBrowser } from "gatsby"
-
-export const onViewTransition: GatsbyBrowser["onViewTransition"] = ({
-  viewTransition, // the browser's ViewTransition
-  location, // the page that is rendered
-  prevLocation, // the page on screen
-  direction, // "forward" or "back"
-}) => {
-  if (location.pathname.startsWith("/docs/") && prevLocation?.pathname.startsWith("/docs/"))
-    viewTransition.types.add("docs")
-}
-```
-
 **Full page loads.** Navigations that load a new document are not client-side: plain `<a>` links,
 links with a `target`, and the full page load goatly falls back to, for example after a deploy.
 Browsers that support cross-document view transitions animate those too when the site's CSS opts in:

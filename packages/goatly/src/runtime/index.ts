@@ -18,7 +18,7 @@ export type {
   UseLinkOptions,
   UseLinkResult,
 } from "./link"
-export type { ViewTransitionDirection, ViewTransitionOption } from "./view-transitions"
+export type { ViewTransitionOption } from "./view-transitions"
 export { graphql, useStaticQuery, StaticQuery, StaticQueryContext } from "./static-query"
 export { Slice } from "./slice"
 export {

@@ -357,24 +357,15 @@ async function onLocationChange(
     render()
     return
   }
-  const from = currentState?.location ?? null
   // the old page stays on screen until the new one has rendered, scrolled and run onRouteUpdate
   // (`onRouteRendered`): the browser animates to what the document shows then
-  const viewTransition = startViewTransition(
+  startViewTransition(
     () => {
       const rendered = new Promise<void>((resolve) => renderWaiters.push(resolve))
       if (render()) return rendered
     },
     transitionTypes(option, request.direction),
   )
-  // (before the browser captures the old page: plugins can still name its elements)
-  if (viewTransition)
-    runner.apiRunner("onViewTransition", {
-      viewTransition,
-      location,
-      prevLocation: from,
-      direction: request.direction,
-    })
 }
 
 async function navigateImpl(to: string | number, options: NavigateOptions = {}) {

@@ -140,9 +140,9 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
   /*
-   * From one goat to the next ("goat-to-goat", added in gatsby-browser's onViewTransition): the
-   * page and the goats' pictures and names slide. "forward" and "back" are the direction: back in
-   * the history, or a link with viewTransition={{ types: ["back"] }}.
+   * From one goat to the next or the previous one (the links' "goat-to-goat" type, goat.tsx): the
+   * page and the goats' pictures and names slide. "forward" and "back" are the direction: the
+   * previous goat's link has the type "back", so it slides the other way.
    */
   html:active-view-transition-type(goat-to-goat) {
     &:active-view-transition-type(forward) {

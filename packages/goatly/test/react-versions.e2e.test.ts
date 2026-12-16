@@ -461,6 +461,25 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
             const init = { state: event.state, hasUAVisualTransition: true }
             window.dispatchEvent(new PopStateEvent("popstate", init))
           })
+          // each view transition: when it starts, the browser has not captured the old page yet
+          const start = document.startViewTransition.bind(document)
+          document.startViewTransition = ((arg: any) => {
+            const transition = start(arg)
+            const heading = () => document.querySelector("h1")?.textContent ?? null
+            const record: Record<string, unknown> = {
+              to: location.pathname,
+              types: Array.from(transition.types),
+              oldPage: heading(),
+            }
+            const w = window as any
+            ;(w.__viewTransitions ??= []).push(record)
+            // what the browser captures as the new page: rendered and scrolled
+            void transition.updateCallbackDone.then(() => {
+              record.newPage = heading()
+              record.scrollY = Math.round(window.scrollY)
+            })
+            return transition
+          }) as typeof document.startViewTransition
         })
         await page.goto(url("/"))
         await page.waitForFunction(() => (window as any).__initialClientRender === true)
@@ -469,8 +488,6 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         const scrollY = () => page.evaluate(() => Math.round(window.scrollY))
         const transition = (from: string, to: string, direction: string, scrollY = 0) => ({
           to,
-          from,
-          direction,
           types: [direction],
           oldPage: from === "/" ? "Home" : "About",
           newPage: to === "/" ? "Home" : "About",

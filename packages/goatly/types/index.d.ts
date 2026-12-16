@@ -97,9 +97,6 @@ export type LinkPrefetch = boolean | "viewport" | "intent"
  */
 export type ViewTransitionOption = boolean | { types?: string[] }
 
-/** goatly: `"back"` for a traversal to an earlier history entry, `"forward"` for any other navigation */
-export type ViewTransitionDirection = "forward" | "back"
-
 export interface GatsbyLinkProps<TState = any> extends Omit<
   React.AnchorHTMLAttributes<HTMLAnchorElement>,
   "href" | "ref"
@@ -1209,14 +1206,6 @@ export interface GatsbyBrowser<
    * `console.error` instead of being reported to `window.onerror` once a plugin implements this.
    */
   onUncaughtError?(args: RootErrorArgs, options: PluginOptions): void
-  /**
-   * goatly: a client-side navigation started a view transition (see `viewTransitions` in
-   * gatsby-config). Called before the browser captures the old page, which is still in the document:
-   * add types (`viewTransition.types.add("slide")`), name elements of the old page, animate the
-   * pseudo-elements once `viewTransition.ready` resolves, or skip it (`skipTransition()`, the new
-   * page is rendered without animation).
-   */
-  onViewTransition?(args: ViewTransitionArgs, options: PluginOptions): void
   registerServiceWorker?(args: BrowserPluginArgs, options: PluginOptions): boolean
   replaceHydrateFunction?(args: BrowserPluginArgs, options: PluginOptions): Renderer
   shouldUpdateScroll?(
@@ -2169,16 +2158,6 @@ export interface WrapRootElementBrowserArgs extends BrowserPluginArgs {
 export interface BrowserPluginArgs {
   getResourceURLsForPathname: Function
   [key: string]: unknown
-}
-
-export interface ViewTransitionArgs extends BrowserPluginArgs {
-  /** the browser's `ViewTransition` of the navigation */
-  viewTransition: ViewTransition
-  /** the location that is being rendered */
-  location: Location
-  /** the location on screen, which the transition starts from */
-  prevLocation: Location | null
-  direction: ViewTransitionDirection
 }
 
 export interface RouteUpdateDelayedArgs extends BrowserPluginArgs {

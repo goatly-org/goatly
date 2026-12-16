@@ -8,8 +8,5 @@ export const NODE_APIS = Object.keys(apis.node).concat([
   // goatly specific
   "onCreateViteConfig",
 ])
-export const BROWSER_APIS = Object.keys(apis.browser).concat([
-  // goatly specific
-  "onViewTransition",
-])
+export const BROWSER_APIS = Object.keys(apis.browser)
 export const SSR_APIS = Object.keys(apis.ssr)
