@@ -1,6 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
-import { transformWithOxc, type Plugin, type Rolldown, type ViteDevServer } from "vite"
+import {
+  transformWithOxc,
+  type DepOptimizationMetadata,
+  type Plugin,
+  type Rolldown,
+  type ViteDevServer,
+} from "vite"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
@@ -217,19 +223,40 @@ async function cjsExportsOf(
 const SCRIPT_FILE_RE = /\.[cm]?[jt]sx?$/
 /** queries that make Vite serve any file as a module with a default export (a URL, a string) */
 const ASSET_QUERY_RE = /[?&](?:url|raw|inline|no-inline)(?:&|$)/
-/** per source file: whether it is an ES module (not a CommonJS module the dev server converts) */
+/** per script file: whether it is an ES module (not a CommonJS module the dev server converts) */
 const esModuleSourceCache = new Map<string, { mtimeMs: number; esModule: boolean }>()
 
 /**
- * Whether the dev server serves what `spec` (required by `importer`) resolves to as an ES module of
- * its own (see `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a
- * production build. That is a file that is no script (an image or another asset, CSS, what a plugin
- * compiles to a module) or one with a query such as `?raw`, a module that a Vite plugin provides
- * under an id that starts with `\0` (a virtual module, by Rollup's convention), and an ES module
- * among the source files (the site's and its plugins').
- * Not JSON and CommonJS modules, whose `require()` returns the value itself, nor dependencies: Vite
- * pre-bundles them for the browser and Node loads them for server rendering, and the interop of
- * `require()` covers both forms.
+ * Whether a script file is an ES module by its extension or content: not a CommonJS module, which
+ * the transform below converts. `false` when it can't be read right now (e.g. while it is being
+ * replaced).
+ */
+function isEsModuleFile(file: string): boolean {
+  if (/\.m[jt]s$/.test(file)) return true
+  if (/\.c[jt]s$/.test(file)) return false
+  try {
+    const { mtimeMs } = fs.statSync(file)
+    let cached = esModuleSourceCache.get(file)
+    if (cached?.mtimeMs !== mtimeMs) {
+      cached = { mtimeMs, esModule: !isCommonJsSource(fs.readFileSync(file, "utf8")) }
+      if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
+      esModuleSourceCache.set(file, cached)
+    }
+    return cached.esModule
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether what `spec` (required by `importer`) resolves to is an ES module (see
+ * `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a production
+ * build. That is a file that is no script (an image or another asset, CSS, what a plugin compiles
+ * to a module) or one with a query such as `?raw`, a module that a Vite plugin provides under an id
+ * that starts with `\0` (a virtual module, by Rollup's convention), and an ES module among the
+ * source files (the site's and its plugins'). For a dependency, `"dependency"` when it is an ES
+ * module in the browser (see `dependencyIsEsModule`).
+ * Not JSON and CommonJS modules, whose `require()` returns the value itself.
  *
  * `onSourceFile` gets the source files whose content decides, with the answer (it changes when
  * they are rewritten in the other form: see the plugin's `requirersOf`).
@@ -240,7 +267,7 @@ async function resolvesToEsModule(
   importer: string,
   isSource: (file: string) => boolean,
   onSourceFile?: (file: string, esModule: boolean) => void,
-): Promise<boolean> {
+): Promise<boolean | "dependency"> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external) return false
   // (a plugin's virtual module: never one of the CommonJS modules that the transform below
@@ -250,24 +277,33 @@ async function resolvesToEsModule(
   if (ASSET_QUERY_RE.test(resolved.id)) return true
   if (file.endsWith(".json")) return false
   if (!SCRIPT_FILE_RE.test(file)) return true
-  if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file)) return false
-  if (/\.m[jt]s$/.test(file)) return true
-  if (/\.c[jt]s$/.test(file)) return false
-  let esModule = false
-  try {
-    const { mtimeMs } = fs.statSync(file)
-    let cached = esModuleSourceCache.get(file)
-    if (cached?.mtimeMs !== mtimeMs) {
-      cached = { mtimeMs, esModule: !isCommonJsSource(fs.readFileSync(file, "utf8")) }
-      if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
-      esModuleSourceCache.set(file, cached)
-    }
-    esModule = cached.esModule
-  } catch {
-    // (it can't be read right now, e.g. while it is being replaced)
-  }
-  onSourceFile?.(file, esModule)
+  if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file))
+    return dependencyIsEsModule(plugin, file) ? "dependency" : false
+  const esModule = isEsModuleFile(file)
+  // (an .mjs or .cjs file is what its extension says, whatever it is rewritten to)
+  if (!/\.[mc][jt]s$/.test(file)) onSourceFile?.(file, esModule)
   return esModule
+}
+
+/**
+ * Whether the dev server serves a dependency to the browser as an ES module: pre-bundled, unless
+ * Vite's optimizer gives it its CommonJS interop (`needsInterop`), and served as it is (what the
+ * files of plugin packages import, which Vite doesn't pre-bundle) by its content. In server
+ * rendering Node loads dependencies, and the module runner's interop applies to them
+ * (develop/ssr-runner.ts): there, `false`.
+ */
+function dependencyIsEsModule(plugin: Rolldown.PluginContext, file: string): boolean {
+  const environment = (plugin as any).environment
+  if (environment?.config?.consumer !== "client") return false
+  const metadata: DepOptimizationMetadata | undefined = environment.depsOptimizer?.metadata
+  const optimized = metadata?.depInfoList.find((dep) => dep.file === file)
+  if (optimized) {
+    if (optimized.needsInterop !== undefined) return !optimized.needsInterop
+    // (discovered, and not bundled yet: by its entry, as the optimizer will decide it)
+    return optimized.src !== undefined && isEsModuleFile(optimized.src)
+  }
+  if (file.includes("/.vite/") || file.includes("/.cache/vite/")) return false
+  return isEsModuleFile(file)
 }
 
 /**
