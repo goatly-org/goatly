@@ -25,8 +25,8 @@ place of gatsby-plugin-mdx, with `@mdx-js/react` (2 or 3) for `MDXProvider`:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "@goatly/mdx": "^0.4.0",
+    "gatsby": "npm:goatly@^0.5.0",
+    "@goatly/mdx": "^0.5.0",
     "@mdx-js/react": "^3.1.1"
   }
 }
@@ -56,8 +56,8 @@ and in a theme's (e.g. `@lekoarts/gatsby-theme-minimal-blog` or `gatsby-theme-ca
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "gatsby-plugin-mdx": "npm:@goatly/mdx@^0.4.0"
+    "gatsby": "npm:goatly@^0.5.0",
+    "gatsby-plugin-mdx": "npm:@goatly/mdx@^0.5.0"
   }
 }
 ```

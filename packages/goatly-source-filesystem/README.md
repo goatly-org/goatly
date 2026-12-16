@@ -66,8 +66,8 @@ goatly, instead of gatsby-source-filesystem:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "@goatly/source-filesystem": "^0.4.0"
+    "gatsby": "npm:goatly@^0.5.0",
+    "@goatly/source-filesystem": "^0.5.0"
   }
 }
 ```
@@ -78,8 +78,8 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "gatsby-source-filesystem": "npm:@goatly/source-filesystem@^0.4.0"
+    "gatsby": "npm:goatly@^0.5.0",
+    "gatsby-source-filesystem": "npm:@goatly/source-filesystem@^0.5.0"
   }
 }
 ```
