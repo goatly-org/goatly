@@ -92,7 +92,6 @@ async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
     .getState()
     .flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
   if (plugins.length === 0) return { alias: {}, define: {}, provide: {} }
-  store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
   const marker =
     (kind: string) =>
     (...args: unknown[]) => ({ __goatlyWebpackPlugin: kind, args })
@@ -108,15 +107,18 @@ async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
   const loadersHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
     get: (_t, kind: string) => (options: unknown) => ({ loader: kind, options }),
   })
-  const config = {
+  // As in Gatsby, getConfig() is the config so far, with the earlier plugins' setWebpackConfig,
+  // so `replaceWebpackConfig(getConfig())` (e.g. gatsby-plugin-svgr-svgo) keeps their settings
+  const base = {
     mode: stage.startsWith("build") ? "production" : "development",
-    resolve: { alias: {}, extensions: [] },
+    resolve: { alias: {}, extensions: [], plugins: [] },
     module: { rules: [] },
     plugins: [],
   }
+  store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: base })
   await apiRunnerNode("onCreateWebpackConfig", {
     stage,
-    getConfig: () => config,
+    getConfig: () => store.getState().webpack,
     rules: rulesHelper,
     loaders: loadersHelper,
     plugins: pluginsHelper,
@@ -139,7 +141,10 @@ async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
       Object.assign(provide, webpackProvideToInject(p.definitions))
     else if (p?.definitions) Object.assign(define, p.definitions)
   }
-  const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
+  // (settings that a plugin changed: base's own objects are kept by reference)
+  const ignored = Object.keys(webpack ?? {}).filter(
+    (k) => !["resolve", "plugins"].includes(k) && webpack[k] !== (base as any)[k],
+  )
   if (ignored.length)
     reporter.verbose(
       `onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`,

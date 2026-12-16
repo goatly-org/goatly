@@ -11,7 +11,14 @@ vi.mock("../src/node/api-runner", async () => {
     apiRunnerNode: async (api: string, args: { stage: string }) => {
       if (api !== "onCreateWebpackConfig") return []
       if (hook.run) {
-        hook.run({ ...args, actions: { setWebpackConfig: setWebpackConfig(store) } })
+        hook.run({
+          ...args,
+          actions: {
+            setWebpackConfig: setWebpackConfig(store),
+            replaceWebpackConfig: (payload: any) =>
+              store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload }),
+          },
+        })
         return []
       }
       await new Promise((resolve) =>
@@ -100,5 +107,27 @@ describe("onCreateWebpackConfig (runWebpackCompat)", () => {
     })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`ProvidePlugin definition of "deep"`))
     warn.mockRestore()
+  })
+  it("gives getConfig() the earlier plugins' settings, so replaceWebpackConfig keeps them", async () => {
+    store.dispatch({
+      type: "SET_SITE_FLATTENED_PLUGINS",
+      payload: [{ name: "a-plugin", nodeAPIs: ["onCreateWebpackConfig"] }] as any,
+    })
+    hook.run = ({ actions, plugins, getConfig }) => {
+      // gatsby-plugin-manifest, then gatsby-plugin-svgr-svgo (ebpf.io)
+      actions.setWebpackConfig({
+        resolve: { alias: { "@": "/src" } },
+        plugins: [plugins.define({ __MANIFEST_PLUGIN_HAS_LOCALISATION__: "false" })],
+      })
+      const config = getConfig()
+      expect(config.resolve.plugins).toEqual([])
+      config.module.rules = [...config.module.rules, { test: /\.svg$/ }]
+      actions.replaceWebpackConfig(config)
+    }
+    expect(await runWebpackCompat("develop")).toEqual({
+      alias: { "@": "/src" },
+      define: { __MANIFEST_PLUGIN_HAS_LOCALISATION__: "false" },
+      provide: {},
+    })
   })
 })
