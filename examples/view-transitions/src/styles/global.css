@@ -92,6 +92,10 @@ a {
 .goat h1 {
   width: fit-content;
   margin-bottom: 0;
+}
+
+/* a goat's name, in the list and on its page: for the selectors below, like .avatar */
+.goat-name {
   view-transition-class: goat;
 }
 
@@ -140,30 +144,32 @@ a {
 
 @media (prefers-reduced-motion: no-preference) {
   /*
-   * From one goat to the next or the previous one (the links' "goat-to-goat" type, goat.tsx): the
-   * page and the goats' pictures and names slide. "forward" and "back" are the direction: the
-   * previous goat's link has the type "back", so it slides the other way.
+   * Every navigation slides the page by its direction: "forward" (a link) to the left, "back" (the
+   * back button, or the previous goat's link with the type "back") to the right. So back always
+   * undoes the slide that forward made.
+   *
+   * A goat's picture and name morph when they are on both pages (the list and the goat's page).
+   * When they are on only one of them (one goat to the next), they slide with the page:
+   * :only-child matches a snapshot that has no counterpart on the other page.
    */
-  html:active-view-transition-type(goat-to-goat) {
-    &:active-view-transition-type(forward) {
-      &::view-transition-old(root),
-      &::view-transition-old(.goat) {
-        animation: 0.35s ease both slide-to-left;
-      }
-      &::view-transition-new(root),
-      &::view-transition-new(.goat) {
-        animation: 0.35s ease both slide-from-right;
-      }
+  html:active-view-transition-type(forward) {
+    &::view-transition-old(root),
+    &::view-transition-old(.goat):only-child {
+      animation: 0.35s ease both slide-to-left;
     }
-    &:active-view-transition-type(back) {
-      &::view-transition-old(root),
-      &::view-transition-old(.goat) {
-        animation: 0.35s ease both slide-to-right;
-      }
-      &::view-transition-new(root),
-      &::view-transition-new(.goat) {
-        animation: 0.35s ease both slide-from-left;
-      }
+    &::view-transition-new(root),
+    &::view-transition-new(.goat):only-child {
+      animation: 0.35s ease both slide-from-right;
+    }
+  }
+  html:active-view-transition-type(back) {
+    &::view-transition-old(root),
+    &::view-transition-old(.goat):only-child {
+      animation: 0.35s ease both slide-to-right;
+    }
+    &::view-transition-new(root),
+    &::view-transition-new(.goat):only-child {
+      animation: 0.35s ease both slide-from-left;
     }
   }
 }

@@ -17,20 +17,15 @@ export default function GoatPage({ pageContext }: PageProps<object, Context>) {
   return (
     <article className="goat">
       <GoatAvatar goat={goat} size="large" />
-      <h1 style={{ viewTransitionName: `goat-name-${goat.slug}` }}>{goat.name}</h1>
+      <h1 className="goat-name" style={{ viewTransitionName: `goat-name-${goat.slug}` }}>
+        {goat.name}
+      </h1>
       <p className="breed">{goat.breed}</p>
       <p>{goat.bio}</p>
       <nav className="pager">
-        {/*
-          The type "goat-to-goat" slides the page (global.css). "back" animates this link like
-          going back: the page slides in from the left.
-        */}
+        {/* types: ["back"] animates these links like going back: the page slides in from the left */}
         {previous && (
-          <Link
-            to={goatPath(previous)}
-            viewTransition={{ types: ["back", "goat-to-goat"] }}
-            id="previous"
-          >
+          <Link to={goatPath(previous)} viewTransition={{ types: ["back"] }} id="previous">
             ← {previous.name}
           </Link>
         )}
@@ -38,7 +33,7 @@ export default function GoatPage({ pageContext }: PageProps<object, Context>) {
           All goats
         </Link>
         {next && (
-          <Link to={goatPath(next)} viewTransition={{ types: ["goat-to-goat"] }} id="next">
+          <Link to={goatPath(next)} id="next">
             {next.name} →
           </Link>
         )}

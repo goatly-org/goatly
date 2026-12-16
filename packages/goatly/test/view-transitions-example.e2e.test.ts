@@ -64,34 +64,35 @@ describe("e2e: the view transitions example", () => {
       await page.waitForFunction(() => (window as any).___navigate)
       await page.evaluate(() => ((window as any).__notReloaded = true))
 
-      // the herd to a goat: the picture morphs, nothing slides
+      /** the slides of a transition: the page, and the goats on one of the two pages only */
+      const slide = (direction: "forward" | "back", from: string[], to: string[]) => {
+        const [out, into] =
+          direction === "forward" ? ["to-left", "from-right"] : ["to-right", "from-left"]
+        const names = (goats: string[]) => [
+          "root",
+          ...goats.flatMap((g) => [`goat-${g}`, `goat-name-${g}`]),
+        ]
+        return {
+          types: [direction],
+          animations: [
+            ...names(from).map((name) => `::view-transition-old(${name}) slide-${out}`),
+            ...names(to).map((name) => `::view-transition-new(${name}) slide-${into}`),
+          ].sort(),
+        }
+      }
+
+      // the herd to a goat: the page slides, the goat's picture and name morph (they don't slide),
+      // the other goats slide out with the page
       await page.click("#goat-heidi")
       await expect.poll(heading).toBe("Heidi")
-      await expect.poll(transitions).toEqual([{ types: ["forward"], animations: [] }])
+      const toHeidi = slide("forward", ["pepper", "clover", "biscuit"], [])
+      await expect.poll(transitions).toEqual([toHeidi])
 
-      // goat to goat: the link's "goat-to-goat" type, and the CSS slides the page
-      const slides = (to: string, from: string) =>
-        [
-          `::view-transition-new(goat-name-${to}) slide-from-${from}`,
-          `::view-transition-new(goat-${to}) slide-from-${from}`,
-          `::view-transition-new(root) slide-from-${from}`,
-        ].sort()
+      // goat to goat: both goats slide with the page
       await page.click("#next")
       await expect.poll(heading).toBe("Pepper")
-      await expect
-        .poll(async () => (await transitions())[1])
-        .toEqual({
-          types: ["forward", "goat-to-goat"],
-          animations: [
-            ...slides("pepper", "right"),
-            "::view-transition-old(goat-heidi) slide-to-left",
-            "::view-transition-old(goat-name-heidi) slide-to-left",
-            "::view-transition-old(root) slide-to-left",
-          ].sort(),
-        })
-
-      // the previous goat (types: ["back", "goat-to-goat"]) slides the other way; back and
-      // forward don't have the link's type, so they don't slide
+      // the previous goat (types: ["back"]) and the back button slide the other way, forward
+      // like a link: back always undoes forward's slide
       await page.click("#previous")
       await expect.poll(heading).toBe("Heidi")
       await page.goBack()
@@ -99,11 +100,14 @@ describe("e2e: the view transitions example", () => {
       await page.goForward()
       await expect.poll(heading).toBe("Heidi")
       await expect
-        .poll(async () => (await transitions()).slice(2).map((t: any) => t.types))
-        .toEqual([["back", "goat-to-goat"], ["back"], ["forward"]])
-      expect((await transitions())[2].animations).toContain(
-        "::view-transition-new(root) slide-from-left",
-      )
+        .poll(transitions)
+        .toEqual([
+          toHeidi,
+          slide("forward", ["heidi"], ["pepper"]),
+          slide("back", ["pepper"], ["heidi"]),
+          slide("back", ["heidi"], ["pepper"]),
+          slide("forward", ["pepper"], ["heidi"]),
+        ])
 
       // the About link (viewTransition={false}): no transition
       await page.click("#to-about")
