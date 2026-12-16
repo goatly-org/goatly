@@ -4,7 +4,11 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import { externalNamespace, interopExternalNamespace } from "../src/node/develop/ssr-runner"
+import {
+  explainExternalLoadError,
+  externalNamespace,
+  interopExternalNamespace,
+} from "../src/node/develop/ssr-runner"
 
 /** What native Node's `import()` returns for a CommonJS file: default = module.exports, plus lexer-detected names. */
 function nodeCjsNamespace(moduleExports: any, names: string[] = Object.keys(moduleExports)) {
@@ -104,5 +108,43 @@ describe("dev SSR external interop", () => {
     expect(interopExternalNamespace(fn)).toBe(fn)
     const esm = { default: { a: 1 }, a: 1 }
     expect(interopExternalNamespace(esm)).toBe(esm)
+  })
+})
+
+describe("dev SSR: errors of externals that Node can't load", () => {
+  const entry = "file:///site/node_modules/react-timeago/es6/index.js"
+  const nodeError = (message: string, code?: string) => Object.assign(new Error(message), { code })
+
+  it("names the package and ssr.noExternal for code that only a bundler accepts", () => {
+    const extensionless = nodeError(
+      "Cannot find module '/site/node_modules/react-timeago/es6/dateParser' imported from /site/node_modules/react-timeago/es6/index.js",
+      "ERR_MODULE_NOT_FOUND",
+    )
+    const out = explainExternalLoadError(entry, extensionless) as Error
+    expect(out).toBe(extensionless)
+    expect(out.message).toContain("Cannot find module")
+    expect(out.message).toContain('vite: { ssr: { noExternal: ["react-timeago"] } }')
+
+    // a required .css file, which Node reads as JavaScript
+    const css = new SyntaxError("Unexpected token '.'")
+    css.stack = `/site/node_modules/react-spinkit/css/base.css:1\n.sk-spinner {\n^\n\n${css.stack}`
+    const scoped = "file:///site/node_modules/@acme/spinner/index.js"
+    expect((explainExternalLoadError(scoped, css) as Error).message).toContain(
+      'noExternal: ["@acme/spinner"]',
+    )
+  })
+
+  it("leaves other errors as they are", () => {
+    const missing = nodeError(
+      "Cannot find package 'left-pad' imported from /site/node_modules/a/index.js",
+      "ERR_MODULE_NOT_FOUND",
+    )
+    const thrown = new ReferenceError("window is not defined")
+    for (const error of [missing, thrown]) {
+      const message = error.message
+      expect(explainExternalLoadError(entry, error)).toBe(error)
+      expect(error.message).toBe(message)
+    }
+    expect(explainExternalLoadError(entry, "a string")).toBe("a string")
   })
 })

@@ -51,6 +51,9 @@ function getDefines(stage: ViteStage): Record<string, string> {
     // SSR build loads such packages from node_modules instead), so provide it here.
     __DEV__: JSON.stringify(!stage.startsWith("build")),
   }
+  // webpack 5 (and so Gatsby) still replaces Node's `global` in browser bundles; older npm packages
+  // read it. Node has it, so only the client gets it.
+  if (stage === "develop" || stage === "build-javascript") defines.global = "globalThis"
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)
       defines[`process.env.${key}`] = JSON.stringify(value)

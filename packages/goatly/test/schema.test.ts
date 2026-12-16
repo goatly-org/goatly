@@ -476,11 +476,35 @@ describe("schema", () => {
     await createNode(file("f-img", "img.png"))
     await createNode(node("Md", "md", { frontmatter: { image: "./img.png" } }, "f-md"))
     const schema = await buildSchema()
-    // `base` of a File resolves to the File itself – Gatsby keeps it a String
-    expect(String((schema.getType("File") as any).getFields().base.type)).toBe("String")
-    expect(String((schema.getType("File") as any).getFields().relativePath.type)).toBe("String")
+    // `base` of a File resolves to the File itself – Gatsby keeps it a String (its built-in
+    // File type declares both)
+    expect(String((schema.getType("File") as any).getFields().base.type)).toBe("String!")
+    expect(String((schema.getType("File") as any).getFields().relativePath.type)).toBe("String!")
     const data = await q(`{ md { frontmatter { image { base } } } }`)
     expect(data.md.frontmatter.image.base).toBe("img.png")
+  })
+
+  it("has Gatsby's File and Directory types without File nodes", async () => {
+    // (like gatsby-transformer-sharp on a site without gatsby-source-filesystem)
+    freshState([
+      {
+        name: "sharp-like",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({ File: { isImage: { type: "Boolean", resolve: () => false } } }),
+        },
+      },
+    ])
+    const warn = vi.spyOn(reporter, "warn")
+    const schema = await buildSchema()
+    expect(String((schema.getType("File") as any).getFields().absolutePath.type)).toBe("String!")
+    expect(schema.getType("Directory")).toBeDefined()
+    expect(Object.keys(schema.getQueryType()!.getFields())).toEqual(
+      expect.arrayContaining(["file", "allFile", "directory", "allDirectory"]),
+    )
+    expect(await q(`{ allFile { totalCount } }`)).toEqual({ allFile: { totalCount: 0 } })
+    expect(String((schema.getType("File") as any).getFields().isImage.type)).toBe("Boolean")
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("doesn't exist in the schema")
   })
 
   it("infers empty strings like Gatsby (hasOnlyEmptyStrings)", async () => {
