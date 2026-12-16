@@ -222,7 +222,7 @@ const config: GatsbyConfig = {
   reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
-  parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
+  parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run, or fewer that would keep the main thread busy for 10+ s
   inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
   generatorMeta: true, // <meta name="generator" content="goatly ..."> in each page's <head>; false leaves it out

@@ -147,7 +147,7 @@ interface GoatlyExtras {
   vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
   /** Number of worker threads for query running / HTML rendering. Defaults to available parallelism - 1 */
   renderWorkers?: number
-  /** Run page queries in worker threads for large sites (default: true for 500+ pages) */
+  /** Run page queries in worker threads (default: true for 500+ queries, or fewer slow ones) */
   parallelQueryRunning?: boolean
   /** Inline page data in the HTML instead of fetching page-data.json on first load */
   inlinePageData?: boolean
