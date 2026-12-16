@@ -7,7 +7,7 @@ import Html from "virtual:goatly/html"
 import { createApiRunner } from "./api-runner"
 import { HeadRoot, Root, type SsrSinks } from "./app"
 import type { PageData, PageResources } from "./loader"
-import { isRedirect } from "./router"
+import { isRedirect, serverLocation } from "./router"
 import { createHtmlAttributeCollector } from "./head-tags"
 import { headMarkupParts } from "./head-markup"
 import { inlineJson } from "./inline-json"
@@ -167,19 +167,7 @@ export async function renderPage(input: RenderPageInput): Promise<RenderPageOutp
 
   const basePath = typeof __BASE_PATH__ !== "undefined" ? __BASE_PATH__ : ""
   const url = input.url ?? `${basePath}${pagePath}`
-  const location = {
-    pathname: url,
-    search: "",
-    hash: "",
-    href: url,
-    origin: "",
-    protocol: "",
-    host: "",
-    hostname: "",
-    port: "",
-    state: null,
-    key: "initial",
-  }
+  const location = serverLocation(url)
   const ssr: SsrSinks = {
     staticQueryUsage: new Set<string>(pageData.staticQueryHashes ?? []),
     htmlAttributes: createHtmlAttributeCollector(),
