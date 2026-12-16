@@ -374,8 +374,10 @@ export function extractFromSource(file: string, code: string): FileExtractionRes
         )
         return
       }
-      text = quasi.quasis.map((q: any) => q.value.cooked ?? q.value.raw).join("")
+      // the raw text, as Gatsby reads it: GraphQL has its own escapes (`regex: "/a\\.b/"`)
+      text = quasi.quasis.map((q: any) => q.value.raw).join("")
     } else if (isGraphqlCall(node)) {
+      // (the argument's string value, as for any string and as gql.tada reads it)
       const arg = node.arguments?.[0]
       if (arg?.type === "Literal" && typeof arg.value === "string") text = arg.value
       else if (arg?.type === "TemplateLiteral" && !arg.expressions?.length)

@@ -171,9 +171,9 @@ interface ParsedTag extends ExtractedTag {
  * text starts. Only for errors: it reads the file's source up to the tag.
  */
 function filePosition(tag: ParsedTag, location: { line: number; column: number } | undefined) {
-  // where the text starts: after the tag's backtick or the call's quote. (The text is the cooked
-  // string: one with escapes, or of a file with CRLF line ends, is not in the code as is – then
-  // after the first quote.)
+  // where the text starts: after the tag's backtick or the call's quote. (A call's text with
+  // escapes, or a text of a file with CRLF line ends, is not in the code as is – then after the
+  // first quote.)
   let at = tag.code.indexOf(tag.text, tag.start)
   if (at < 0 || at >= tag.end) {
     const quote = tag.code.slice(tag.start, tag.end).search(/[`'"]/)
