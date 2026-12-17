@@ -4,6 +4,9 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { extractFromSource } from "../src/node/query/extract"
+import { runGraphQL } from "../src/node/query/graphql-runner"
+import { buildSchema } from "../src/node/schema"
+import { actionsFor, freshState } from "./helpers"
 import {
   transformCommonJsApiFile,
   transformGraphQLTags,
@@ -33,6 +36,30 @@ describe("query extraction", () => {
   it("ignores graphql tags imported from other libraries", () => {
     const code = `import { graphql } from "react-relay"\nconst q = graphql\`query { a }\``
     expect(extractFromSource("/a.ts", code).tags).toEqual([])
+  })
+  it("reads a tag's raw text, as Gatsby, and a call's string value: GraphQL has its own escapes", async () => {
+    freshState()
+    for (const slug of ["a.b", "axb"])
+      await actionsFor("src").createNode({
+        id: slug,
+        parent: null,
+        children: [],
+        slug,
+        internal: { type: "Post", contentDigest: slug },
+      })
+    await buildSchema()
+    const query = String.raw`{ allPost(filter: { slug: { regex: "/a\\.b/" } }) { nodes { slug } } }`
+    const code = `import { graphql } from "gatsby"
+export const tag = graphql\`${query}\`
+export const call = graphql(${JSON.stringify(query)})
+export const templateCall = graphql(\`${query.replaceAll("\\", "\\\\")}\`)
+`
+    const { tags } = extractFromSource("/a.js", code)
+    expect(tags.map((t) => t.text)).toEqual([query, query, query])
+    // (only the literal dot)
+    expect(await runGraphQL(tags[0]!.text)).toEqual({
+      data: { allPost: { nodes: [{ slug: "a.b" }] } },
+    })
   })
   it("rewrites static queries to data module imports and removes page queries", () => {
     const out = transformGraphQLTags(source, "/site/src/pages/x.tsx", {
