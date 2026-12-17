@@ -216,6 +216,11 @@ CSS Modules export their class names as in Gatsby, with dashes camelCased: `.cop
 "dashesOnly"`). `vite: { css: { modules: { localsConvention: "dashes" } } }` keeps the names as they
 are too.
 
+Imports resolve by the `paths` and `baseUrl` of the site's `tsconfig.json`, in develop as in the build
+(Vite's `resolve.tsconfigPaths`), where Gatsby needs a plugin for this. As in TypeScript, they apply
+only to the files that the tsconfig includes (`.js` and `.jsx` files only with `allowJs`). A
+`jsconfig.json` works from Vite 8.4.4 on. `vite: { resolve: { tsconfigPaths: false } }` turns this off.
+
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
 [`@goatly/redact`](../goatly-redact). The renderer interface (`Renderer`, `RendererServer`,

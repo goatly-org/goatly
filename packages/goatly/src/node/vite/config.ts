@@ -293,6 +293,9 @@ export async function createViteConfig({
     resolve: {
       alias,
       dedupe: rendererConfig.dedupe,
+      // a tsconfig.json's `paths` and `baseUrl`: the build's Rolldown reads them by itself, but
+      // only for an import that Vite did not resolve, and develop not at all
+      tsconfigPaths: true,
     },
     oxc: {
       // .js/.mjs files with JSX are compiled by the goatly plugin. In node_modules only
