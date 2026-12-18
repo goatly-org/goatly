@@ -44,6 +44,34 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("---\n")).toEqual({ data: {}, body: "", source: "\n" })
   })
 
+  it("loads YAML with the schema of gray-matter's js-yaml 3: dates, merge keys, YAML 1.1 tags", () => {
+    const yaml = [
+      "date: 2026-01-02T10:20:30Z",
+      "draft: yes",
+      "n: 012",
+      "base: &b {x: 1}",
+      "derived: {<<: *b, y: 2}",
+      "bin: !!binary aGk=",
+      "o: !!omap [a: 1, b: 2]",
+      "p: !!pairs [a: 1]",
+      "s: !!set {a, b}",
+      "? [c, d]",
+      ": 3",
+    ].join("\n")
+    expect(splitFrontmatter(`---\n${yaml}\n---\n`).data).toEqual({
+      date: new Date("2026-01-02T10:20:30Z"),
+      draft: "yes",
+      n: 12,
+      base: { x: 1 },
+      derived: { x: 1, y: 2 },
+      bin: new Uint8Array([104, 105]),
+      o: [{ a: 1 }, { b: 2 }],
+      p: [["a", 1]],
+      s: { a: null, b: null },
+      "c,d": 3,
+    })
+  })
+
   it("closes frontmatter only at a line that is the fence", () => {
     const { data, body } = splitFrontmatter("---\ntitle: Wait...\nlead: a ---\n---\n# Hi\n")
     expect(data).toEqual({ title: "Wait...", lead: "a ---" })
