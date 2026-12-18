@@ -2,7 +2,7 @@
 
 [`gatsby-source-filesystem`](https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/) for
 [goatly](../goatly): the same `File` and `Directory` nodes, options and helpers, without chokidar 3,
-xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5,
+xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 6,
 mime 4, picomatch and file-type 21: 14 packages (1.3 MB), against 107 (26 MB) for
 gatsby-source-filesystem.
 
@@ -145,7 +145,7 @@ gatsby-source-filesystem's CommonJS modules gives, and the subpaths can end in `
   kept in one cache entry per sourced directory, by path, with the file's modification time, inode
   and size: a warm build reads no unchanged file and one cache entry per directory, and writes none
   if nothing changed. gatsby-source-filesystem reads a cache entry per file.
-- **In develop**, a chokidar 5 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
+- **In develop**, a chokidar 6 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
   `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It is
   ready before the directory is sourced, and what it sees meanwhile is handled after, in order, so
   that no change is missed. `goatly build` starts no watcher.

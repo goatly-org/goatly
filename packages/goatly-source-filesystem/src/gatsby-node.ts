@@ -189,7 +189,7 @@ interface PathEvent {
 
 /**
  * Keeps the nodes of `pluginOptions.path` up to date while goatly develop runs, like
- * gatsby-source-filesystem's watcher (chokidar 5 here). Resolves once the watcher is ready, with
+ * gatsby-source-filesystem's watcher (chokidar 6 here). Resolves once the watcher is ready, with
  * `flush`: handles the events that came while the files were sourced, in order, then each one as
  * it comes (as gatsby-source-filesystem handles those of chokidar 3's first scan).
  */
