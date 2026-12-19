@@ -2,7 +2,7 @@ import fs from "node:fs"
 import { SourceMap } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import type { ErrorPayload, ViteDevServer } from "vite"
+import { parseSync, type EnvironmentModuleNode, type ErrorPayload, type ViteDevServer } from "vite"
 import type { QueryProblem } from "../query/compile"
 import {
   DEV_ERRORS_EVENT,
@@ -155,6 +155,48 @@ function queryHint(message: string): string {
     : ""
 }
 
+/** a file as the messages name it: relative to the site's directory, if it is in it */
+export function sitePath(root: string, file: string): string {
+  const relative = path.relative(root, file)
+  return relative.startsWith("..") || path.isAbsolute(relative)
+    ? file
+    : relative.replaceAll("\\", "/")
+}
+
+/** An import of a name that the module does not export: Rolldown's MISSING_EXPORT, and the importer. */
+export const missingExportMessage = (name: string, module: string, importer: string) =>
+  `"${name}" is not exported by "${module}", imported by "${importer}".`
+
+/**
+ * The browser's message for an import of a name that the module does not export, which fails the
+ * linking of the modules (none of them runs): V8's names the module as the import writes it,
+ * SpiderMonkey's and JavaScriptCore's only the name.
+ */
+const MISSING_EXPORT_RE =
+  /^The requested module '([^']+)' does not provide an export named '([^']+)'$|^import not found: (\S+)$|^Importing binding name '([^']+)' is not found\.?$/
+
+/** the static imports (and re-exports) of a module's code, and the names it exports */
+function moduleRecord(code: string) {
+  const { module } = parseSync("module.js", code)
+  const name = (n: { kind: string; name: string | null }) =>
+    n.kind === "Default" ? "default" : n.kind === "Name" ? n.name : null
+  const entries = [
+    ...module.staticImports.flatMap((i) =>
+      i.entries.map((e) => ({ ...e, moduleRequest: i.moduleRequest })),
+    ),
+    ...module.staticExports.flatMap((e) => e.entries),
+  ]
+  return {
+    imports: entries.flatMap((e) =>
+      e.moduleRequest
+        ? [{ from: e.moduleRequest.value, name: name(e.importName), at: e.importName.start ?? 0 }]
+        : [],
+    ),
+    /** (null: `export *`, which may export any name) */
+    exports: module.staticExports.flatMap((e) => e.entries.map((x) => name(x.exportName))),
+  }
+}
+
 /** how long after the dev server's answer a page's own error still counts as following from it */
 const ANSWERED_RECENTLY_MS = 2000
 
@@ -165,17 +207,14 @@ const ANSWERED_RECENTLY_MS = 2000
 export function createDevErrors(
   vite: ViteDevServer,
   pagePathOf: (pathname: string) => string | undefined,
+  /** prints an error in the terminal */
+  logError: (text: string) => void,
 ) {
   const environment = vite.environments.client
   const hot = environment.hot
   const { root } = vite.config
   /** a file of the site as the messages name it: relative to the site's directory */
-  const short = (file: string) => {
-    const relative = path.relative(root, file)
-    return relative.startsWith("..") || path.isAbsolute(relative)
-      ? file
-      : relative.replaceAll("\\", "/")
-  }
+  const short = (file: string) => sitePath(root, file)
   /** ` in Render (src/pages/index.tsx:4)`: the place of an error, for its message */
   const place = (own: Position | undefined) =>
     !own
@@ -221,7 +260,12 @@ export function createDevErrors(
   const reported = new WeakMap<
     object,
     {
-      errors: { key: string; title: string; mapped: Promise<{ stack: string; own?: Position }> }[]
+      errors: {
+        key: string
+        title: string
+        /** the stack, mapped; and another title (of an error that the dev server explains) */
+        mapped: Promise<{ title?: string; stack: string; own?: Position }>
+      }[]
       sent: number
     }
   >()
@@ -264,9 +308,14 @@ export function createDevErrors(
       return undefined
     }
     const mod = await environment.moduleGraph.getModuleByUrl(pathname).catch(() => undefined)
-    const map = mod?.transformResult?.map
+    return mod && sourcePosition(mod, line, column)
+  }
+
+  /** a position in a module's code → the position in its source file */
+  function sourcePosition(mod: EnvironmentModuleNode, line: number, column: number) {
+    const map = mod.transformResult?.map
     // (a module without a map has `{ mappings: "" }`)
-    if (!mod?.file || !map || !("sources" in map) || !map.mappings) return undefined
+    if (!mod.file || !map || !("sources" in map) || !map.mappings) return undefined
     let sourceMap = sourceMaps.get(map)
     if (!sourceMap) {
       sourceMap = new SourceMap({
@@ -322,6 +371,50 @@ export function createDevErrors(
     }
   }
 
+  /**
+   * A browser's error for an import of a name that the module does not export (MISSING_EXPORT_RE),
+   * as the build reports it: the import in a module the browser loaded of the name from the
+   * module that V8 names, or else from a module that does not export it. Printed in the terminal
+   * too. Otherwise the stack, mapped.
+   */
+  async function describeLinkError(message: string, stack: string) {
+    const m = MISSING_EXPORT_RE.exec(message)
+    if (!m) return mapStack(stack)
+    const from = m[1]
+    const name = (m[2] ?? m[3] ?? m[4])!
+    const mayExport = async (url: string) => {
+      const target = await environment.moduleGraph.getModuleByUrl(url).catch(() => undefined)
+      const code = target?.transformResult?.code
+      const exports = code ? moduleRecord(code).exports : [null]
+      return exports.includes(name) || exports.includes(null)
+    }
+    for (const mod of environment.moduleGraph.idToModuleMap.values()) {
+      const code = mod.transformResult?.code
+      if (!mod.file || !code?.includes(name) || (from && !code.includes(from))) continue
+      for (const i of moduleRecord(code).imports) {
+        if (i.name !== name || (from ? i.from !== from : await mayExport(i.from))) continue
+        const target = await environment.moduleGraph.getModuleByUrl(i.from).catch(() => undefined)
+        // (a pre-bundled dependency: its file in node_modules, as the build names it)
+        const optimized = Object.values(environment.depsOptimizer?.metadata.optimized ?? {}).find(
+          (d) => d.file === target?.file,
+        )
+        const text = missingExportMessage(
+          name,
+          short(optimized?.src ?? target?.file ?? i.from),
+          short(mod.file),
+        )
+        const before = code.slice(0, i.at)
+        const own = sourcePosition(mod, before.split("\n").length, i.at - before.lastIndexOf("\n"))
+        const frame = own && located(own.file, own.line, own.column).frame
+        logError(
+          own ? `${text}\n\n${short(own.file)}:${own.line}:${own.column}\n${frame ?? ""}` : text,
+        )
+        return { title: `SyntaxError: ${text}`, stack, own }
+      }
+    }
+    return mapStack(stack)
+  }
+
   hot.on(DEV_ERRORS_EVENT, (data: any, client) => {
     if (typeof data?.path !== "string") return
     const error = errorFor(data.path)
@@ -365,24 +458,31 @@ export function createDevErrors(
     // (React reports some errors twice)
     const key = `${title}\n${stack}`
     if (state.errors.some((e) => e.key === key)) return
-    state.errors.push({ key, title, mapped: mapStack(stack).catch(() => ({ stack })) })
+    state.errors.push({
+      key,
+      title,
+      mapped: (name === "SyntaxError"
+        ? describeLinkError(data.message, stack)
+        : mapStack(stack)
+      ).catch(() => ({ stack })),
+    })
     const sent = ++state.sent
     const { errors } = state
     const mapped = await Promise.all(errors.map((e) => e.mapped))
     if (sent !== state.sent) return // (a later report sends them all)
     const main = mapped[0]!
     const others = errors.slice(1).map((e, i) => {
-      const own = mapped[i + 1]!.own
+      const { own, title = e.title } = mapped[i + 1]!
       return own
-        ? `${e.title}\n    at ${own.fn ? `${own.fn} (${own.file}:${own.line}:${own.column})` : `${own.file}:${own.line}:${own.column}`}`
-        : e.title
+        ? `${title}\n    at ${own.fn ? `${own.fn} (${own.file}:${own.line}:${own.column})` : `${own.file}:${own.line}:${own.column}`}`
+        : title
     })
     client.send({
       type: "error",
       err: {
         goatly: "browser",
         root,
-        message: `Unhandled runtime error${place(main.own)}\n\n${errors[0]!.title}`,
+        message: `Unhandled runtime error${place(main.own)}\n\n${main.title ?? errors[0]!.title}`,
         stack:
           withoutDependencyFrames(main.stack) +
           (others.length

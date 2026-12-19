@@ -1,7 +1,12 @@
 import { describe, expect, it, beforeEach, vi } from "vitest"
 import { graphql } from "../src/node/gql"
 import { freshState, actionsFor } from "./helpers"
-import { buildSchema, createGraphQLContext } from "../src/node/schema"
+import {
+  buildSchema,
+  createGraphQLContext,
+  getInferenceMetadata,
+  setInferenceSnapshot,
+} from "../src/node/schema"
 import { createContentDigest } from "../src/node/utils/content-digest"
 import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
@@ -699,5 +704,39 @@ describe("schema", () => {
       { shout: "FOO", double: 4, n: 102 },
     ])
     expect(data.itemCount).toBe(2)
+  })
+
+  it("keeps createResolvers fields on a type that is not a node type", async () => {
+    // (like gatsby-transformer-cloudinary's `gatsbyImageData`)
+    freshState([
+      {
+        name: "my-plugin",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({
+              Img: {
+                extra: { type: "String", resolve: () => "yes" },
+                src: { resolve: (s: any) => s.src.toUpperCase() },
+              },
+            }),
+        },
+      },
+    ])
+    const { createTypes } = actionsFor("my-plugin", "createSchemaCustomization")
+    createTypes(`
+      type Img { src: String }
+      type P implements Node @dontInfer { img: Img }
+    `)
+    await actionsFor("my-plugin").createNode(node("P", "p1", { img: { src: "a.png" } }))
+    const query = `{ p(id: { eq: "p1" }) { img { src extra } } }`
+    const expected = { p: { img: { src: "A.PNG", extra: "yes" } } }
+    expect(await q(query)).toEqual(expected)
+    // a query worker's schema (built from the main thread's inference results)
+    setInferenceSnapshot(getInferenceMetadata())
+    try {
+      expect(await q(query)).toEqual(expected)
+    } finally {
+      setInferenceSnapshot(undefined)
+    }
   })
 })
