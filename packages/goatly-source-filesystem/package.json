@@ -24,28 +24,6 @@
   "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./types/index.d.ts",
-  "typesVersions": {
-    "*": {
-      "create-file-node": [
-        "./types/create-file-node.d.ts"
-      ],
-      "create-file-node.js": [
-        "./types/create-file-node.d.ts"
-      ],
-      "utils": [
-        "./types/utils.d.ts"
-      ],
-      "utils.js": [
-        "./types/utils.d.ts"
-      ],
-      "index.js": [
-        "./types/index.d.ts"
-      ],
-      "index": [
-        "./types/index.d.ts"
-      ]
-    }
-  },
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
