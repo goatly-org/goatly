@@ -92,9 +92,9 @@
     "picomatch": "^4.0.7"
   },
   "devDependencies": {
-    "@types/picomatch": "^4.0.2",
+    "@types/picomatch": "^4.0.3",
     "gatsby": "workspace:goatly@*",
-    "tsdown": "^0.23.8"
+    "tsdown": "^0.23.10"
   },
   "peerDependencies": {
     "gatsby": "*"
