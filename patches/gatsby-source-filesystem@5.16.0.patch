@@ -7,7 +7,7 @@ index 57b1e4439c37f7208d0753f987f6baf28554dd40..0539c7dda83469e4b7b4452075b1d050
  const fs = require(`fs-extra`);
  const path = require(`path`);
 -const fileType = require(`file-type`);
-+const { fileTypeFromBuffer } = require(`file-type/node`);
++const { fileTypeFromBuffer } = require(`file-type`);
  const {
    createFileNode
  } = require(`./create-file-node`);

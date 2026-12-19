@@ -7,7 +7,7 @@ index 2653211d2474e1043df96a728652c0bcc2fc6cfe..ba4b3d4e57d678c3df796d6cfd8591ef
  exports.__esModule = true;
  exports.fetchRemoteFile = fetchRemoteFile;
 -var _fileType = _interopRequireDefault(require("file-type"));
-+var _fileType = require("file-type/node");
++var _fileType = require("file-type");
  var _path = _interopRequireDefault(require("path"));
  var _fsExtra = _interopRequireDefault(require("fs-extra"));
  var _fastq = _interopRequireDefault(require("fastq"));

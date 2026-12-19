@@ -3,7 +3,7 @@
 [`gatsby-source-filesystem`](https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/) for
 [goatly](../goatly): the same `File` and `Directory` nodes, options and helpers, without chokidar 3,
 xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5,
-mime 4, picomatch and file-type 21: 14 packages (1.3 MB), against 107 (26 MB) for
+mime 4, picomatch and file-type 22: 14 packages (1.3 MB), against 107 (26 MB) for
 gatsby-source-filesystem.
 
 Sites keep their code and their queries: the nodes have the same ids, fields and values, so
@@ -215,8 +215,8 @@ and `pnpm build` again for a warm build.
   - `fetch` decides some headers: on Node it sends its own `Host`, and neither runtime sends
     `Keep-Alive`, `Expect`, `Upgrade` or `Transfer-Encoding`. Node's refuses the ports that
     browsers block (such as 6000), and Bun's uses `HTTP_PROXY` and `HTTPS_PROXY`.
-  - The extension of a file without one comes from file-type 21, which knows more types than
-    gatsby-core-utils' file-type 16 (such as `.vtt`); goatly patches gatsby-core-utils to use 21 too.
+  - The extension of a file without one comes from file-type 22, which knows more types than
+    gatsby-core-utils' file-type 16 (such as `.vtt`); goatly patches gatsby-core-utils to use 22 too.
   - The ETags are kept in gatsby-source-filesystem's plugin cache (gatsby-core-utils keeps them in a
     database of its own): a site that switches plugins downloads its files once more.
   - A download that fails after its attempts rejects with an `Error` (gatsby-core-utils rejects
