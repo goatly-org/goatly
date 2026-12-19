@@ -86,7 +86,7 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "chokidar": "^5.0.0",
+    "chokidar": "^6.0.1",
     "file-type": "^21.3.1",
     "mime": "^4.1.2",
     "picomatch": "^4.0.7"
