@@ -17,7 +17,8 @@ import {
   type Ref,
 } from "react"
 import { LocationContext, resolve } from "./router"
-import type { HistoryLocation } from "./router/history"
+import type { HistoryLocation, NavigateOptions } from "./router/history"
+import type { ViewTransitionOption } from "./view-transitions"
 
 const SCHEME = /^[a-zA-Z][a-zA-Z\d+\-.]*?:/
 
@@ -129,7 +130,7 @@ export function rewriteLinkPath(path: string | number, relativeTo: string): stri
 
 declare global {
   interface Window {
-    ___navigate?: (to: string | number, options?: { state?: unknown; replace?: boolean }) => void
+    ___navigate?: (to: string | number, options?: NavigateOptions) => void
     ___loader?: any
   }
 }
@@ -164,6 +165,8 @@ export interface UseLinkOptions<TState = any> {
   replace?: boolean
   partiallyActive?: boolean
   prefetch?: LinkPrefetch
+  /** Run the navigation in a view transition (default: the `LinkProvider`'s or gatsby-config's `viewTransitions`) */
+  viewTransition?: ViewTransitionOption
   /** Links with a `target` are left to the browser */
   target?: string
   onClick?: (event: MouseEvent<any>) => void
@@ -201,6 +204,8 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   state?: TState
   /** When the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /** Run the navigation in a view transition (default: the `LinkProvider`'s or gatsby-config's `viewTransitions`) */
+  viewTransition?: ViewTransitionOption
   /** The element or component to render instead of `<a>`; it gets `href`, `onClick`, `ref`, … */
   as?: ElementType
   getProps?: (props: {
@@ -222,6 +227,8 @@ export interface LinkConfig {
   component?: ComponentType<any>
   /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /** Default `viewTransition` of the links (instead of gatsby-config's `viewTransitions`) */
+  viewTransition?: ViewTransitionOption
   /** Default `activeClassName` of the links */
   activeClassName?: string
   /** Default `activeStyle` of the links */
@@ -244,6 +251,7 @@ export function LinkProvider({
   children,
   component,
   prefetch,
+  viewTransition,
   activeClassName,
   activeStyle,
   partiallyActive,
@@ -251,10 +259,17 @@ export function LinkProvider({
   const parent = useContext(LinkConfigContext)
   const value = useMemo(() => {
     const merged: LinkConfig = { ...parent }
-    const own: LinkConfig = { component, prefetch, activeClassName, activeStyle, partiallyActive }
+    const own: LinkConfig = {
+      component,
+      prefetch,
+      viewTransition,
+      activeClassName,
+      activeStyle,
+      partiallyActive,
+    }
     for (const [key, v] of Object.entries(own)) if (v !== undefined) (merged as any)[key] = v
     return merged
-  }, [parent, component, prefetch, activeClassName, activeStyle, partiallyActive])
+  }, [parent, component, prefetch, viewTransition, activeClassName, activeStyle, partiallyActive])
   return <LinkConfigContext.Provider value={value}>{children}</LinkConfigContext.Provider>
 }
 
@@ -294,6 +309,8 @@ export function useLink<TState = any>(
     onPointerDown,
   } = options
   const partiallyActive = options.partiallyActive ?? config.partiallyActive
+  // (undefined: gatsby-config's viewTransitions decides, see client.tsx)
+  const viewTransition = options.viewTransition ?? config.viewTransition
   const prefetchOption = options.prefetch ?? config.prefetch ?? getGlobalPrefetch()
   const prefetch = prefetchOption === true ? "viewport" : prefetchOption
   const href = rewriteLinkPath(to, location.pathname) as string
@@ -380,7 +397,7 @@ export function useLink<TState = any>(
       e.preventDefault()
       let shouldReplace = replace
       if (typeof replace !== "boolean" && isCurrent) shouldReplace = true
-      window.___navigate?.(href, { state, replace: shouldReplace })
+      window.___navigate?.(href, { state, replace: shouldReplace, viewTransition })
     },
   }
   if (isCurrent) linkProps["aria-current"] = "page"
@@ -405,6 +422,7 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
     state,
     replace,
     prefetch,
+    viewTransition,
     as: Component = "a",
     ...rest
   } = props
@@ -422,6 +440,7 @@ function BuiltinLink(props: GatsbyLinkProps & { forwardedRef?: Ref<HTMLAnchorEle
       replace,
       partiallyActive,
       prefetch,
+      viewTransition,
       target: rest.target,
       onClick,
       onMouseEnter,
@@ -466,6 +485,6 @@ export const Link = forwardRef<HTMLAnchorElement, GatsbyLinkProps>(function Link
   return <BuiltinLink {...props} forwardedRef={ref} />
 })
 
-export function navigate(to: string | number, options?: { state?: unknown; replace?: boolean }) {
+export function navigate(to: string | number, options?: NavigateOptions) {
   window.___navigate?.(rewriteLinkPath(to, window.location.pathname), options)
 }

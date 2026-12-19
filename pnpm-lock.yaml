@@ -387,6 +387,28 @@ importers:
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.4)
 
+  examples/view-transitions:
+    dependencies:
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../../packages/goatly
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@types/node':
+        specifier: ~22.18.0
+        version: 22.18.13
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.3)
+
   packages/goatly:
     dependencies:
       '@sindresorhus/slugify':

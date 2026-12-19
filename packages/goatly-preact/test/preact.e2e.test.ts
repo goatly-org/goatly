@@ -381,6 +381,44 @@ describe("e2e: Preact", () => {
       await page.close()
     })
 
+    it("captures the new page of a view transition rendered and scrolled (viewTransitions: true)", async () => {
+      const { page, errors } = await newPage(browser, { warnings: true })
+      // what the document shows when each transition's update is done: the browser captures it
+      await page.addInitScript(() => {
+        const w = window as any
+        const start = document.startViewTransition.bind(document)
+        w.__viewTransitions = []
+        document.startViewTransition = ((arg: any) => {
+          const transition = start(arg)
+          const record: Record<string, unknown> = { types: Array.from(transition.types) }
+          w.__viewTransitions.push(record)
+          void transition.updateCallbackDone.then(() => {
+            record.page = document.querySelector("h1")?.textContent
+            record.scrollY = Math.round(window.scrollY)
+            const target = document.getElementById("target")
+            if (target) record.targetTop = Math.abs(Math.round(target.getBoundingClientRect().top))
+          })
+          return transition
+        }) as typeof document.startViewTransition
+      })
+      await page.goto(url("/"))
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
+      await page.setViewportSize({ width: 800, height: 600 })
+      const transitions = () => page.evaluate(() => (window as any).__viewTransitions)
+      await page.click("#to-long-hash")
+      await pageEffects(page, 2)
+      const toLong = { types: ["forward"], page: "Long", targetTop: 0 }
+      await expect.poll(transitions).toEqual([{ ...toLong, scrollY: expect.any(Number) }])
+      await page.goBack()
+      await pageEffects(page, 3)
+      await expect.poll(transitions).toEqual([
+        { ...toLong, scrollY: expect.any(Number) },
+        { types: ["back"], page: "Home", scrollY: 0 },
+      ])
+      expect(errors).toEqual([])
+      await page.close()
+    })
+
     it("runs the scripts of the Head export once", async () => {
       const { page, errors } = await load("/head-extras/")
       const runs = () =>

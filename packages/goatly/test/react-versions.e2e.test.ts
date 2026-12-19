@@ -435,6 +435,108 @@ describe.each(variants)("e2e: React $major", ({ major, makeSite, serve, develop 
         await page.close()
       })
 
+      it("animates navigations to another page in a view transition (viewTransitions: true)", async () => {
+        const { page, errors } = await newPage(browser, { warnings: true })
+        // a swipe back, which the browser animates itself: its popstate event, with
+        // hasUAVisualTransition (before the runtime's listeners, which run in their order)
+        await page.addInitScript(() => {
+          window.addEventListener("popstate", (event) => {
+            const w = window as any
+            if (!w.__swipeBack || !event.isTrusted) return
+            w.__swipeBack = false
+            event.stopImmediatePropagation()
+            const init = { state: event.state, hasUAVisualTransition: true }
+            window.dispatchEvent(new PopStateEvent("popstate", init))
+          })
+          // each view transition: when it starts, the browser has not captured the old page yet
+          const start = document.startViewTransition.bind(document)
+          document.startViewTransition = ((arg: any) => {
+            const transition = start(arg)
+            const heading = () => document.querySelector("h1")?.textContent ?? null
+            const record: Record<string, unknown> = {
+              to: location.pathname,
+              types: Array.from(transition.types),
+              oldPage: heading(),
+            }
+            const w = window as any
+            ;(w.__viewTransitions ??= []).push(record)
+            // what the browser captures as the new page: rendered and scrolled
+            void transition.updateCallbackDone.then(() => {
+              record.newPage = heading()
+              record.scrollY = Math.round(window.scrollY)
+            })
+            return transition
+          }) as typeof document.startViewTransition
+        })
+        await page.goto(url("/"))
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        await page.evaluate(() => ((window as any).__noReload = true))
+        const transitions = () => page.evaluate(() => (window as any).__viewTransitions ?? [])
+        const scrollY = () => page.evaluate(() => Math.round(window.scrollY))
+        const transition = (from: string, to: string, direction: string, scrollY = 0) => ({
+          to,
+          types: [direction],
+          oldPage: from === "/" ? "Home" : "About",
+          newPage: to === "/" ? "Home" : "About",
+          // the new page is captured where it is scrolled to
+          scrollY,
+        })
+        await page.click("#to-about")
+        const first = transition("/", "/about/", "forward")
+        await expect.poll(transitions).toEqual([first])
+        await page.evaluate(() => window.scrollTo(0, 1500))
+        // (saved under the key of the entry the navigation pushed)
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              Object.keys(sessionStorage).some(
+                (key) =>
+                  key.startsWith("@@scroll|/about/|") && sessionStorage.getItem(key) === "[0,1500]",
+              ),
+            ),
+          )
+          .toBe(true)
+        // back and forward are "back" and "forward", with the position of the entry restored
+        await page.goBack()
+        await expect.poll(transitions).toEqual([first, transition("/about/", "/", "back")])
+        await page.goForward()
+        const third = transition("/", "/about/", "forward", 1500)
+        await expect.poll(transitions).toEqual([first, transition("/about/", "/", "back"), third])
+        expect(await scrollY()).toBe(1500)
+        const sofar = (await transitions()).length
+
+        // a link to a fragment of the page: no view transition
+        await page.click("#to-about-end")
+        await expect.poll(scrollY).toBeGreaterThan(2000)
+        await page.waitForTimeout(100)
+        expect(await transitions()).toHaveLength(sofar)
+        // viewTransition={false}: none either
+        await page.click("#to-home-instant")
+        await expect.poll(() => page.textContent("h1")).toBe("Home")
+        await page.waitForTimeout(100)
+        expect(await transitions()).toHaveLength(sofar)
+        // the link's types, with a direction: it replaces "forward"
+        await page.click("#to-about")
+        await expect.poll(transitions).toHaveLength(sofar + 1)
+        await page.click("#to-home-back")
+        await expect
+          .poll(async () => (await transitions())[sofar + 1])
+          .toEqual({
+            ...transition("/about/", "/", "forward"),
+            types: ["slide", "back"],
+          })
+
+        // back that the browser animated itself (a swipe): no view transition on top
+        await page.evaluate(() => ((window as any).__swipeBack = true))
+        await page.goBack()
+        await expect.poll(() => page.textContent("h1")).toBe("About")
+        await page.waitForTimeout(100)
+        expect(await transitions()).toHaveLength(sofar + 2)
+        expect(await page.evaluate(() => (window as any).__noReload)).toBe(true)
+        expect(errors).toEqual([])
+        await page.close()
+      })
+
       it("does not keep <html>/<body> attributes of the first page's Head", async () => {
         const { page, errors } = await load("/about/")
         let state = await headState(page)

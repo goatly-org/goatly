@@ -17,6 +17,13 @@ export type WindowLocation<S = unknown> = HistoryLocation & { state: S }
 export interface NavigateOptions<TState = unknown> {
   state?: TState
   replace?: boolean
+  /**
+   * goatly: run the navigation in a view transition (`document.startViewTransition`): `true`
+   * (also when gatsby-config's `viewTransitions` is off), `false` (never) or `{ types }` (with these
+   * view transition types). Default: gatsby-config's `viewTransitions`, for a navigation to
+   * another page. Only for the site's history (`navigate`, `useNavigate()`, `<Link>`).
+   */
+  viewTransition?: boolean | { types?: string[] }
 }
 export type NavigateFn = (to: string | number, options?: NavigateOptions) => Promise<void>
 
