@@ -40,26 +40,35 @@ export const chromium: any = (() => {
 
 export function waitForOutput(child: ChildProcess, text: string, name: string) {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${name} did not start:\n${output}`)), 60_000)
     let output = ""
-    const onData = (d: unknown) => {
-      output += String(d)
-      if (output.includes(text)) {
-        clearTimeout(timer)
-        resolve()
-      }
+    // Settles once, and removes what it added: a test that waits for output of one process many
+    // times (each hot update) would otherwise keep every earlier wait's listeners on it, each
+    // still copying all of the process's output
+    const settle = (error?: Error) => {
+      clearTimeout(timer)
+      child.stdout!.off("data", onStdout)
+      child.stderr!.off("data", onStderr)
+      child.off("exit", onExit)
+      if (error) reject(error)
+      else resolve()
     }
-    child.stdout!.on("data", onData)
-    child.stderr!.on("data", (d) => {
+    const timer = setTimeout(() => settle(new Error(`${name} did not start:\n${output}`)), 60_000)
+    const onStdout = (d: unknown) => {
+      output += String(d)
+      if (output.includes(text)) settle()
+    }
+    const onStderr = (d: unknown) => {
       output += String(d)
       // (develop moves to the next port when its port is in use, `reporter.warn` in
       // src/node/develop/index.ts: the test would talk to another process's server on it)
-      if (/Port \d+ is in use/.test(output)) {
-        clearTimeout(timer)
-        reject(new Error(`${name}: its port is in use:\n${output}`))
-      }
-    })
-    child.on("exit", (code) => reject(new Error(`${name} exited with ${code}:\n${output}`)))
+      if (/Port \d+ is in use/.test(output))
+        settle(new Error(`${name}: its port is in use:\n${output}`))
+    }
+    const onExit = (code: number | null) =>
+      settle(new Error(`${name} exited with ${code}:\n${output}`))
+    child.stdout!.on("data", onStdout)
+    child.stderr!.on("data", onStderr)
+    child.on("exit", onExit)
   })
 }
 
