@@ -7,7 +7,8 @@ import fs from "node:fs"
 import { generateImageData } from "./image-data"
 import { base64, fixed, fluid, queueImageResizing } from "./legacy"
 import { getPluginOptions, setPluginOptions } from "./options"
-import { getImageMetadata, type ImageFile, type Reporter } from "./processing"
+import { loadNative } from "./native"
+import { getImageMetadata, reportError, type ImageFile, type Reporter } from "./processing"
 
 export { fixed, fluid, base64, queueImageResizing, generateImageData }
 export { getPluginOptions, setPluginOptions }
@@ -32,6 +33,29 @@ export async function getDominantColor(absolutePath: string): Promise<string> {
     internal: { contentDigest: `${absolutePath}:${stat.size}:${stat.mtimeMs}` },
   }
   return (await getImageMetadata(file, true)).dominantColor ?? `rgba(0,0,0,0.5)`
+}
+
+/**
+ * Whether the image has transparent pixels (gatsby-remark-images' `disableBgImageOnAlpha`), or
+ * null when it can't be read (reported, as gatsby-plugin-sharp does)
+ */
+export async function stats({
+  file,
+  reporter,
+}: {
+  file: ImageFile
+  reporter?: Reporter
+}): Promise<{ isTransparent: boolean } | null> {
+  try {
+    const { opaque } = await loadNative().metadata(file.absolutePath, {
+      failOn: getPluginOptions().failOn,
+      opaque: true,
+    })
+    return { isTransparent: !opaque }
+  } catch (err) {
+    reportError(`Failed to get stats for image ${file.absolutePath}`, err, reporter)
+    return null
+  }
 }
 
 let warnedTraceSVG = false

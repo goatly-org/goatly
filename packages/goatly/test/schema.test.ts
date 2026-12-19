@@ -393,6 +393,9 @@ describe("schema", () => {
   it("does not cache results of queries that ran while nodes changed", async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
+    // (the query is resolving the field: a resolver waits at the gate)
+    let waiting!: () => void
+    const resolving = new Promise<void>((resolve) => (waiting = resolve))
     let waitForGate = true
     freshState([
       {
@@ -404,7 +407,10 @@ describe("schema", () => {
                   score: {
                     type: "Int",
                     resolve: async (s: any) => {
-                      if (waitForGate) await gate
+                      if (waitForGate) {
+                        waiting()
+                        await gate
+                      }
                       return s.n
                     },
                   },
@@ -424,7 +430,8 @@ describe("schema", () => {
         contextValue: createGraphQLContext("/"),
       }) as Promise<any>
     const first = run()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    const ended = first.then(() => "the query ended before a resolver reached the gate")
+    expect(await Promise.race([resolving.then(() => "at the gate"), ended])).toBe("at the gate")
     // a node is created while the query waits for its resolvers
     await createNode(node("Item", "i3", { n: 3 }))
     waitForGate = false
@@ -469,11 +476,77 @@ describe("schema", () => {
     await createNode(file("f-img", "img.png"))
     await createNode(node("Md", "md", { frontmatter: { image: "./img.png" } }, "f-md"))
     const schema = await buildSchema()
-    // `base` of a File resolves to the File itself – Gatsby keeps it a String
-    expect(String((schema.getType("File") as any).getFields().base.type)).toBe("String")
-    expect(String((schema.getType("File") as any).getFields().relativePath.type)).toBe("String")
+    // `base` of a File resolves to the File itself – Gatsby keeps it a String (its built-in
+    // File type declares both)
+    expect(String((schema.getType("File") as any).getFields().base.type)).toBe("String!")
+    expect(String((schema.getType("File") as any).getFields().relativePath.type)).toBe("String!")
     const data = await q(`{ md { frontmatter { image { base } } } }`)
     expect(data.md.frontmatter.image.base).toBe("img.png")
+  })
+
+  it("has Gatsby's File and Directory types without File nodes", async () => {
+    // (like gatsby-transformer-sharp on a site without gatsby-source-filesystem)
+    freshState([
+      {
+        name: "sharp-like",
+        module: {
+          createResolvers: ({ createResolvers }: any) =>
+            createResolvers({ File: { isImage: { type: "Boolean", resolve: () => false } } }),
+        },
+      },
+    ])
+    const warn = vi.spyOn(reporter, "warn")
+    const schema = await buildSchema()
+    expect(String((schema.getType("File") as any).getFields().absolutePath.type)).toBe("String!")
+    expect(schema.getType("Directory")).toBeDefined()
+    expect(Object.keys(schema.getQueryType()!.getFields())).toEqual(
+      expect.arrayContaining(["file", "allFile", "directory", "allDirectory"]),
+    )
+    expect(await q(`{ allFile { totalCount } }`)).toEqual({ allFile: { totalCount: 0 } })
+    expect(String((schema.getType("File") as any).getFields().isImage.type)).toBe("Boolean")
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("doesn't exist in the schema")
+  })
+
+  it("infers empty strings like Gatsby (hasOnlyEmptyStrings)", async () => {
+    const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
+    const { createNode, createNodeField } = actionsFor()
+    await createNode(
+      node("File", "f-img", {
+        base: "img.png",
+        relativePath: "img.png",
+        dir: "/site/content",
+        absolutePath: "/site/content/img.png",
+      }),
+    )
+    const values = [
+      // only "": String
+      { tags: [""], meta: { note: "" } },
+      // "" and dates: Date; "" and strings: String; "" and numbers: a conflict, no field
+      { date: "", label: "", count: "", image: "" },
+      { date: "2024-01-02", label: "x", count: 3, image: "./img.png" },
+    ]
+    for (const [i, data] of values.entries()) {
+      await createNode(node("Empty", `e${i}`, data, "f-img"))
+      createNodeField({ node: getDataStore().getNode(`e${i}`)!, name: "author", value: "" })
+    }
+    await createNode(node("Rev", "r0", { image: "./img.png" }, "f-img"))
+    await createNode(node("Rev", "r1", { image: "" }, "f-img"))
+    const schema = await buildSchema()
+    const fields = (schema.getType("Empty") as any).getFields()
+    const typeOf = (name: string) => String(fields[name]?.type)
+    expect(typeOf("tags")).toBe("[String]")
+    expect(typeOf("date")).toBe("Date")
+    expect(typeOf("label")).toBe("String")
+    // (the first string is the example: "" is no File path)
+    expect(typeOf("image")).toBe("String")
+    expect(String((schema.getType("Rev") as any).getFields().image.type)).toBe("File")
+    expect(fields.count).toBeUndefined()
+    const data = await q(`{ empty(id: { eq: "e0" }) { fields { author } tags meta { note } } }`)
+    expect(data.empty).toEqual({ fields: { author: "" }, tags: [""], meta: { note: "" } })
+    const messages = warn.mock.calls.map((c) => String(c[0]))
+    expect(
+      messages.some((m) => m.includes("conflicting field types") && m.includes("Empty.count")),
+    ).toBe(true)
   })
 
   it("infers types, filters, sorts and paginates", async () => {

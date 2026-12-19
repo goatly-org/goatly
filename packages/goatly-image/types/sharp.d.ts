@@ -1,6 +1,7 @@
 /**
  * gatsby-plugin-sharp's programmatic API (fixed, fluid, resize…), for plugins that process images
- * themselves: alias `gatsby-plugin-sharp` to `@goatly/image/sharp` for them
+ * themselves: goatly loads it for their `require("gatsby-plugin-sharp")` while @goatly/image is in
+ * gatsby-config
  */
 
 /** a File node (the fields that are read) */
@@ -105,6 +106,11 @@ export declare function getImageSizeAsync(
   file: ImageFile,
 ): Promise<{ width: number; height: number; type: string }>
 export declare function getDominantColor(absolutePath: string): Promise<string>
+/** whether the image has transparent pixels; null when it can't be read */
+export declare function stats(args: {
+  file: ImageFile
+  reporter?: Reporter
+}): Promise<{ isTransparent: boolean } | null>
 export declare function getPluginOptions(): PluginOptions
 export declare function setPluginOptions(options: Record<string, any> | undefined): PluginOptions
 

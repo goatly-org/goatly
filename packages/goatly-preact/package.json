@@ -1,6 +1,6 @@
 {
   "name": "@goatly/preact",
-  "version": "0.3.3",
+  "version": "0.5.0",
   "description": "Render a goatly site with Preact (preact/compat) instead of react-dom: smaller browser bundles (opt-in)",
   "keywords": [
     "goatly",
@@ -38,14 +38,14 @@
   "dependencies": {
     "@prefresh/core": "1.5.11",
     "@prefresh/utils": "1.2.1",
-    "magic-string": "^1.4.5"
+    "magic-string": "^1.5.1"
   },
   "devDependencies": {
     "goatly": "workspace:*",
     "preact": "11.3.0",
-    "preact-render-to-string": "6.8.3",
-    "tsdown": "^0.23.9",
-    "vite": "^8.4.2"
+    "preact-render-to-string": "6.8.4",
+    "tsdown": "^0.23.10",
+    "vite": "^8.4.4"
   },
   "peerDependencies": {
     "goatly": "*",

@@ -62,9 +62,51 @@ export function externalNamespace(url: string, ns: any): any {
   return isCommonJsNamespace(url, ns) ? interopExternalNamespace(ns) : ns
 }
 
+/** errors of Node's loaders for code that only a bundler accepts */
+const BUNDLER_ONLY_CODES = new Set([
+  "ERR_UNKNOWN_FILE_EXTENSION",
+  "ERR_MODULE_NOT_FOUND",
+  "ERR_UNSUPPORTED_DIR_IMPORT",
+  "ERR_REQUIRE_ESM",
+])
+
+/**
+ * Explains an error of Node loading a dependency that dev SSR externalized, when the package has
+ * code that only a bundler accepts: an ES module with extensionless imports (react-timeago), a
+ * `require()` of CSS (react-spinkit). The build bundles every dependency, so it works there; in
+ * develop the site adds the package to `ssr.noExternal`. Other errors are left as they are (a
+ * dependency that isn't installed, an error that the package's code throws).
+ */
+export function explainExternalLoadError(filepath: string, error: unknown): unknown {
+  if (!(error instanceof Error)) return error
+  const code = (error as NodeJS.ErrnoException).code
+  const bundlerOnly =
+    (code !== undefined &&
+      BUNDLER_ONLY_CODES.has(code) &&
+      !error.message.startsWith("Cannot find package")) ||
+    // (Node reads a required .css file as JavaScript)
+    (error instanceof SyntaxError && /\.(css|s[ac]ss|less)\b/.test(error.stack ?? ""))
+  if (!bundlerOnly) return error
+  const at = filepath.lastIndexOf("/node_modules/")
+  if (at === -1) return error
+  const parts = filepath.slice(at + "/node_modules/".length).split("/")
+  const name = parts[0]!.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0]!
+  error.message =
+    `${error.message}\n\nNode can't load the package "${name}" as it is: develop loads dependencies with Node, ` +
+    `and this one has code that only a bundler accepts. The build bundles it. To bundle it in develop too, ` +
+    `add it to \`ssr.noExternal\` in gatsby-config: vite: { ssr: { noExternal: [${JSON.stringify(name)}] } }`
+  return error
+}
+
 class InteropEvaluator extends ESModulesEvaluator {
   override async runExternalModule(filepath: string): Promise<any> {
-    return externalNamespace(filepath, await super.runExternalModule(filepath))
+    let ns: any
+    try {
+      ns = await super.runExternalModule(filepath)
+    } catch (error) {
+      throw explainExternalLoadError(filepath, error)
+    }
+    return externalNamespace(filepath, ns)
   }
 }
 

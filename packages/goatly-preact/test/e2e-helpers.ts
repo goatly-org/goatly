@@ -4,6 +4,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 
 export {
+  freePort,
   chromium,
   newPage,
   stopProcess,

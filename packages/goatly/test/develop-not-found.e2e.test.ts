@@ -1,9 +1,16 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  createSite,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * develop's own 404 page (a URL without a page, in a site without a 404 page) runs the site in the
@@ -12,8 +19,7 @@ import { chromium, newPage, removeSite, stopProcess, waitForOutput } from "./e2e
  * and a build serves those from the host's 404.html or a redirect page.
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9421
+const PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "dev-not-found-site", private: true, type: "module" }),
@@ -60,22 +66,11 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
   }
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-not-found-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    dir = createSite("dev-not-found", { files })
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, ENABLE_GOATLY_REFRESH_ENDPOINT: "true" },
     })
-    await waitForOutput(child, "/___graphql", "dev server")
     if (chromium) browser = await chromium.launch()
   })
   afterAll(async () => {
@@ -172,9 +167,21 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
     expect(page.url()).toBe(url("/data/two/"))
     // another data update leaves a 404 page whose URL still has no page as it is
     const other = await open()
+    // (the questions the page asks the dev server on Vite's websocket, and the answers "found")
+    let questions = 0
+    let found = 0
+    other.page.on("websocket", (socket: any) => {
+      socket.on("framesent", (frame: any) => {
+        if (String(frame.payload).includes("goatly:dev-not-found")) questions++
+      })
+      socket.on("framereceived", (frame: any) => {
+        if (String(frame.payload).includes("goatly:dev-found")) found++
+      })
+    })
     await other.page.goto(url("/data/three/"))
     await other.page.waitForFunction(() => (window as any).__clientEntries === 1)
     await other.page.evaluate(() => ((window as any).__same = true))
+    const asked = questions
     fs.writeFileSync(path.join(dir, "data/four"), "")
     expect((await fetch(url("/__refresh"), { method: "POST" })).status).toBe(200)
     await expect
@@ -182,8 +189,20 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
         async () => (await fetch(url("/data/four/"), { headers: { accept: "text/html" } })).status,
       )
       .toBe(200)
-    // (time for the page's question and an answer)
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await expect
+      .poll(() => questions, { message: "the page asked after the update" })
+      .toBeGreaterThan(asked)
+    // A round trip on the page's websocket: the server handled the question, and an answer
+    // "found" would have come first. (A string: Vitest would transform a function's `import()`.)
+    await other.page.evaluate(`import("/@vite/client").then(({ createHotContext }) => {
+      const hot = createHotContext("/__test-probe")
+      return new Promise((resolve, reject) => {
+        setTimeout(() => reject(new Error("no answer to goatly:data-version")), 15000)
+        hot.on("goatly:data-update", resolve)
+        hot.send("goatly:data-version")
+      })
+    })`)
+    expect(found).toBe(0)
     expect(await other.page.evaluate(() => (window as any).__same)).toBe(true)
     expect(await other.page.textContent("h1")).toBe("404: page not found")
     expect([errors(), other.errors()]).toEqual([[], []])

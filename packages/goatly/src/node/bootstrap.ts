@@ -37,6 +37,7 @@ import type { TypeMetadata } from "./schema/infer"
 import { clearQueryEngineCaches } from "./schema/query-engine"
 import { deleteNode } from "./actions"
 import { pruneCompletedJobs } from "./actions/job-store"
+import { restorePluginStatus, startPluginStatusRun } from "./plugin-status"
 import {
   sitePageNodesCreated,
   startSitePageNodes,
@@ -44,11 +45,12 @@ import {
   withoutSitePageReads,
   writeSitePageRecord,
 } from "./site-page-nodes"
-import { registerGatsbyModuleHooks } from "./compat/module-hooks"
+import { checkReplacedPackagesLoaded, registerGatsbyModuleHooks } from "./compat/module-hooks"
 import { useRenderer, type RendererDescriptor } from "./renderer"
 import { createContentDigest } from "./utils/content-digest"
 import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
+import { siteDirectory } from "./utils/paths"
 import { runtimeName } from "./utils/runtime"
 import type { Node } from "./types"
 
@@ -96,7 +98,7 @@ export const BOOTSTRAP_PHASES = [
 
 type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
-const GOATLY_VERSION = "0.3.3"
+const GOATLY_VERSION = "0.5.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 export async function loadEnvFiles(directory: string, command: string) {
@@ -129,7 +131,7 @@ export let publicDirWasMissing = false
 const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
 /** inference results of the persisted nodes (types are only scanned again when they changed) */
 const inferenceStateFile = (cacheDir: string) => path.join(cacheDir, "data", "inference-state.v8")
-const INFERENCE_STATE_VERSION = 1
+const INFERENCE_STATE_VERSION = 2
 
 function computeCacheKey(directory: string, pluginKeys: string[]): string {
   const { flattenedPlugins, config } = store.getState()
@@ -437,7 +439,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     phases[phase] = [phaseStart, end]
     phaseStart = end
   }
-  const directory = path.resolve(options.directory)
+  const directory = siteDirectory(options.directory)
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
   const metaFile = path.join(cacheDir, "goatly-cache.json")
@@ -457,6 +459,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   if (process.cwd() !== directory) process.chdir(directory)
   if (options.verbose) reporter.setVerbose(true)
   reporter.isBuild = options.command === "build"
+  // as gatsby-cli, for bootstrap called without the CLI too: plugins read it (e.g.
+  // gatsby-source-filesystem watches its files in develop)
+  process.env.gatsby_executing_command = options.command
   await loadEnvFiles(directory, options.command)
   registerGatsbyModuleHooks({ build: options.command === "build" })
 
@@ -468,6 +473,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // not made before a node persist that completed (commitCacheRun). This run's writes become
   // permanent with its nodes (persistState).
   const reverted = startCacheRun()
+  startPluginStatusRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
   const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
@@ -558,6 +564,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   // (the completed jobs of earlier builds are kept: those whose files are gone are not)
   const prunedJobs = await pruneCompletedJobs()
   if (prunedJobs) reporter.verbose(`Deleted ${prunedJobs} completed job(s) whose files are gone`)
+  // setPluginStatus of the last run, like Gatsby's restored redux `status` (gone with the plugin
+  // caches above when they were deleted; only with the restored nodes, not for a store without
+  // load(), whose plugin caches are kept)
+  await restorePluginStatus({ nodesRestored: cacheRestored })
   activity.end()
   phaseDone("cache")
 
@@ -641,6 +651,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   }
 
   await apiRunnerNode("onPostBootstrap", {})
+  checkReplacedPackagesLoaded()
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
   phaseDone("postBootstrap")

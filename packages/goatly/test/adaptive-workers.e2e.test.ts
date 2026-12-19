@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * The adaptive pool of query workers: their number and budgets follow the free memory. The memory
@@ -13,8 +12,6 @@ import { removeSite } from "./e2e-helpers"
  * a page built again shows up twice.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const PAGES = 600
 
 const files: Record<string, string> = {
@@ -63,18 +60,9 @@ export const query = graphql\`
 }
 
 const sites: string[] = []
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-adaptive-"))
+function newSite(): string {
+  const dir = createSite("adaptive", { files })
   sites.push(dir)
-  fs.symlinkSync(
-    fs.realpathSync(path.join(pkgDir, "test/fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
   return dir
 }
 afterAll(() => {
@@ -174,7 +162,7 @@ function ownMemoryMb(dir: string): number {
 }
 
 describe("adaptive query workers", () => {
-  const dir = createSite()
+  const dir = newSite()
   let own = 0
 
   it("start as many workers as fit, and keep them while memory is free", () => {
@@ -202,7 +190,7 @@ describe("adaptive query workers", () => {
     // (the queries of the last 600 of 6,600 pages read SitePage nodes, which the workers of the
     // first run don't have: a second run builds them – 200 pages a worker, too few for a larger
     // young generation to gain anything. In a site of its own: nothing of an earlier build to remove)
-    const r = build(createSite(), {
+    const r = build(newSite(), {
       GOATLY_TEST_MEMORY: "0:64000",
       PAGES: "6600",
       SITE_PAGES_FROM: "6001",
@@ -262,7 +250,7 @@ describe("adaptive query workers", () => {
 })
 
 describe("render workers of a build whose main thread ran the page queries", () => {
-  const dir = createSite()
+  const dir = newSite()
   const env = { GOATLY_PARALLEL_QUERIES: "false", QUERY_MS: "0", GARBAGE_MB: "800" }
 
   it("are planned as they are while there is memory to spare: nothing is released", () => {
@@ -291,7 +279,7 @@ describe("a build on 2 CPUs: both query workers, or the main thread", () => {
    * each in a site of its own: nothing of an earlier build to remove
    */
   const buildAfter = (saved: object) => {
-    const dir = createSite()
+    const dir = newSite()
     const file = path.join(dir, ".cache", "worker-need.json")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(saved))

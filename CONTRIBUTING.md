@@ -9,7 +9,9 @@ Requirements: Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, and pnpm (the
 ```bash
 pnpm install
 pnpm build          # build the packages
-pnpm test           # vitest (unit + e2e build of examples/blog)
+pnpm test           # vitest: the unit and the end-to-end tests
+pnpm test:unit      # the unit tests (seconds)
+pnpm test:e2e       # the end-to-end tests: builds, develop servers, browsers (minutes)
 pnpm typecheck      # TypeScript
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt (CI runs pnpm fmt:check)
@@ -26,8 +28,25 @@ Run processes with `execFile` rather than `execFileSync`: without `stdio`, `exec
 the process's stderr into the output of every run, and with it, the stderr is lost when the
 process succeeds and the test then fails on its output.
 
+The tests are two Vitest projects, by the name of the file:
+
+- `e2e`, `*.e2e.test.ts(x)` (`pnpm test:e2e`): tests that run goatly or a package's CLI as a
+  process (`build`, `develop`, `serve` of a fixture, an example or a site the test writes), or
+  drive a browser. 120 seconds per test and hook.
+- `unit`, every other test file (`pnpm test:unit`): tests of the modules in the test's process,
+  also with worker threads or a short process of their own (`node -e` to load a module, `tsc`).
+  20 seconds per test and hook; a test that is slow by design sets its own timeout.
+
+What a test does decides, not what it imports (unit tests use helpers from `e2e-helpers.ts` too).
+A unit test file holds no end-to-end test: move those into a `.e2e.test.ts` file of their own
+(`cache-runfiles.test.ts` and `cache-runfiles.e2e.test.ts`). An e2e file may keep fast tests of the
+feature it runs. `pnpm test:watch` watches the unit tests.
+
 Test files run at the same time, so a server that a test starts needs a port that no other test
 file uses: a test that finds another file's server on its port fails on what that server answers.
+Get it from `freePort()` in `packages/goatly/test/e2e-helpers.ts`, never write a fixed one. And
+wait for what a test needs rather than for a fixed time (`expect.poll`, a file or message that the
+fixture writes when it gets there): a machine under load takes longer than any time chosen.
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a
@@ -179,7 +198,13 @@ The release workflows keep the code of the dependencies away from the permission
   release branch, has a read-only token. If the check rejects a real release (a new pattern of
   install instructions, a changesets update), teach `scripts/release-lib.mjs` the change; never
   skip the check.
-- The Publish workflow builds and packs without the OIDC permission. The job that has it runs only
+- The Publish workflow builds and packs without the OIDC permission, and so it builds the addons
+  that `@goatly/image` is published with (Rust, linked to the libvips of sharp's
+  `@img/sharp-libvips-<platform>` packages from the lockfile, a runner per platform:
+  `packages/goatly-image/scripts/platform.mjs`; the pack job fails unless each is there, built for
+  its platform). An addon needs the exact version of that package it was built with: its version
+  in `@goatly/image`'s `optionalDependencies` is exact, and changing it is a change of the package
+  (a changeset), which the next release builds the addons with. The job that has it runs only
   npm and `scripts/npm-publish.mjs`, which checks `release.json` against the packages' `package.json`
   files, and npm only stages: nothing is public before a maintainer approves it with 2FA.
 - Every job declares its permissions, no workflow runs on `pull_request_target` or `workflow_run`,

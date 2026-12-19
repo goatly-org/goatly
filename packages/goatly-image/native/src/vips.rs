@@ -38,6 +38,8 @@ static ERRORS: Mutex<()> = Mutex::new(());
 pub fn init() -> VResult<&'static VipsApp> {
   APP
     .get_or_init(|| {
+      #[cfg(libvips_dll)]
+      load_libvips()?;
       MMAP_THRESHOLD.get_or_init(set_mmap_threshold);
       // libvips loads its modules (AVIF and HEIF, JPEG XL, PDF… in Debian's and Homebrew's
       // builds) from the libdir it works out when it starts, from the environment variable
@@ -70,8 +72,10 @@ pub fn init() -> VResult<&'static VipsApp> {
           null_mut(),
         );
       }
-      // jobs run side by side on our own threads (see lib.rs), each image's pipeline on one
-      app.concurrency_set(1);
+      // Outputs run side by side on our own threads (see lib.rs), each pipeline on one libvips
+      // worker: images are marked so when they are loaded (see one_thread). libvips' own thread
+      // count stays as it is (one per CPU, or VIPS_CONCURRENCY): from 8.16, heifsave gives it to
+      // the AV1 encoder, which would otherwise encode each AVIF on one thread.
       // the operation cache keeps references to images (and their memory) for reuse: images are
       // processed once here
       app.cache_set_max(0);
@@ -86,6 +90,65 @@ pub fn init() -> VResult<&'static VipsApp> {
 /// The size from which glibc's malloc maps memory of its own for a block (`mallopt`'s
 /// `M_MMAP_THRESHOLD`), as this addon set it (glibc accepted it): 0 when it didn't (not glibc on a
 /// 64-bit system, `GOATLY_IMAGE_MMAP_THRESHOLD=0`, or the user's own malloc settings).
+/// Windows, linked to sharp's libvips-42.dll (build.rs): the addon loads the DLL with delay
+/// loading, and Windows has no rpath. Loaded here first, by its path, from sharp's
+/// @img/sharp-win32-<arch> package where package managers put it (the directories of `SEARCH` in
+/// build.rs, from the addon's own directory), the DLL's first call then finds it loaded. Its own
+/// dependencies are Windows' (and the DLLs next to it).
+#[cfg(libvips_dll)]
+fn load_libvips() -> VResult<()> {
+  use std::ffi::{c_void, OsString};
+  use std::os::windows::ffi::{OsStrExt, OsStringExt};
+  use std::path::PathBuf;
+
+  type Module = *mut c_void;
+  #[link(name = "kernel32")]
+  extern "system" {
+    fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut Module) -> i32;
+    fn GetModuleFileNameW(module: Module, name: *mut u16, size: u32) -> u32;
+    fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> Module;
+  }
+  const FROM_ADDRESS: u32 = 0x4;
+  const UNCHANGED_REFCOUNT: u32 = 0x2;
+  // (the DLL's own dependencies are looked for in its directory first)
+  const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
+
+  // the addon's file, from the address of this function
+  let mut module: Module = null_mut();
+  let address = load_libvips as fn() -> VResult<()> as *const u16;
+  if unsafe { GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT, address, &mut module) } == 0 {
+    return Err("libvips-42.dll: could not find the addon's own file".into());
+  }
+  let mut name = vec![0u16; 32768];
+  let length = unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) };
+  let addon = PathBuf::from(OsString::from_wide(&name[..length as usize]));
+  let native = addon.parent().ok_or("libvips-42.dll: the addon's file has no directory")?;
+
+  let dirs: Vec<PathBuf> = env!("GOATLY_IMAGE_LIBVIPS_DIRS")
+    .split(';')
+    .map(|dir| native.join(dir.replace('/', "\\")))
+    .collect();
+  for dir in &dirs {
+    let dll = dir.join("libvips-42.dll");
+    if !dll.is_file() {
+      continue;
+    }
+    let wide: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
+    if unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) }.is_null() {
+      return Err(format!(
+        "libvips-42.dll: could not load {}: {}",
+        dll.display(),
+        std::io::Error::last_os_error()
+      ));
+    }
+    return Ok(());
+  }
+  Err(format!(
+    "libvips-42.dll: not found in {}",
+    dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")
+  ))
+}
+
 pub fn mmap_threshold() -> u32 {
   MMAP_THRESHOLD.get().copied().unwrap_or(0)
 }
@@ -290,6 +353,15 @@ fn raw(image: &VipsImage) -> *mut bindings::VipsImage {
 fn from_raw(image: *mut bindings::VipsImage) -> VipsImage {
   // SAFETY: as above; the new `VipsImage` owns the reference the operation returned
   unsafe { std::mem::transmute::<*mut bindings::VipsImage, VipsImage>(image) }
+}
+
+/// Marks `image` to be computed on one libvips worker (`VIPS_META_CONCURRENCY`, which libvips'
+/// pipelines read before their thread count): the images made from it carry the mark too. Where
+/// several outputs run on our threads at once, more workers would only take turns for the CPUs.
+pub fn one_thread(image: VipsImage) -> VipsImage {
+  // SAFETY: the image was just made: no other thread reads its metadata yet
+  unsafe { bindings::vips_image_set_int(raw(&image), c"concurrency".as_ptr(), 1) };
+  image
 }
 
 /// The name of `thumbnail_image`'s option for the profile to convert to: `output-profile` from

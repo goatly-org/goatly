@@ -6,13 +6,15 @@ import { createServer as createViteServer, isCSSRequest, type ViteDevServer } fr
 import { bootstrap, persistState } from "../bootstrap"
 import { finishCaches } from "../cache"
 import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
-import { extractAndCompileQueries, type QueryProblem } from "../query/compile"
+import { extractAndCompileQueries, forgetQueryFiles, type QueryProblem } from "../query/compile"
+import { QueryDependencies } from "../query/dependencies"
 import { graphqlEnvFile } from "../query/graphql-env"
-import { clearDocumentCache, graphqlForApis, runGraphQL } from "../query/graphql-runner"
+import { graphqlForApis, runGraphQL } from "../query/graphql-runner"
 import { emitter, store } from "../redux"
 import { reporter } from "../reporter"
 import type { ReporterTransport } from "../reporter-transports"
-import { buildSchema } from "../schema"
+import { buildSchema, getSchema, schemaFingerprint } from "../schema"
+import { pageQueryHash } from "../build/incremental"
 import { createViteConfig } from "../vite/config"
 import { getRenderer } from "../renderer"
 import {
@@ -26,7 +28,7 @@ import { inlineJson } from "../../runtime/inline-json"
 import { DATA_UPDATE_EVENT, DATA_VERSION_EVENT } from "../../runtime/data-update"
 import { pick } from "../../runtime/router/utils"
 import { pageFileExtensions } from "../internal-plugins/page-creator"
-import { slash, trailingSlashRedirect } from "../utils/paths"
+import { siteDirectory, slash, trailingSlashRedirect } from "../utils/paths"
 import { DEV_STATEFUL_TRACE_ID, deletePage } from "../actions"
 import { hasJobsBeingCreated, waitUntilJobsCreated } from "../actions/jobs"
 import { HOST_PAGE_DATA } from "../build/page-data"
@@ -34,6 +36,7 @@ import { createApp } from "./express-compat"
 import { createDevSsrRunner } from "./ssr-runner"
 import { createHydrationReportListener, HYDRATION_EVENT } from "./hydration-report"
 import { createDevErrors, type DevErrors } from "./dev-errors"
+import { NodeChangeTracker } from "./node-change-tracker"
 import { graphiqlHtml } from "./graphiql"
 import { transformAroundMarkup } from "./page-markup"
 import { localUrl } from "./local-url"
@@ -272,7 +275,7 @@ function publicFiles(publicDir: string) {
 export async function develop(options: DevelopOptions) {
   process.env.NODE_ENV = "development"
   if (options.reporter) reporter.setTransports(options.reporter)
-  const directory = path.resolve(options.directory)
+  const directory = siteDirectory(options.directory)
   const host = options.host ?? "localhost"
   let port = options.port ?? 8000
   const embedded = options.embedded
@@ -293,8 +296,19 @@ export async function develop(options: DevelopOptions) {
   let devErrors: DevErrors | undefined
   let staticQueryProblems: QueryProblem[] = []
 
+  /**
+   * The node changes since query results were last checked: results whose dependencies they hit
+   * are computed again (see refreshQueries)
+   */
+  const nodeChanges = new NodeChangeTracker()
+
   // ---- static queries --------------------------------------------------------------------
   const staticResults = new Map<string, unknown>()
+  /** what each static query's result was computed from: its query, errors and dependencies */
+  const staticRuns = new Map<
+    string,
+    { query: string; problems: QueryProblem[]; dependencies: QueryDependencies }
+  >()
   let extraction: Promise<void> = Promise.resolve()
   /**
    * Resolves once changed source files are handled (their queries extracted again): until then
@@ -303,42 +317,83 @@ export async function develop(options: DevelopOptions) {
    */
   let filesSettled: Promise<void> = Promise.resolve()
   let settleFiles: (() => void) | undefined
-  async function runStaticQueries(): Promise<string[]> {
+  /**
+   * Runs the static queries – with `isStale`, only those that are new, changed, failed or whose
+   * dependencies changed (the others keep their results). Returns the hashes of the queries
+   * whose results changed.
+   */
+  async function runStaticQueries(
+    isStale?: (dependencies: QueryDependencies) => boolean,
+  ): Promise<string[]> {
     const changed: string[] = []
-    staticQueryProblems = []
+    const queries = [...store.getState().staticQueryComponents.values()]
+    for (const hash of staticRuns.keys())
+      if (!store.getState().staticQueryComponents.has(hash)) staticRuns.delete(hash)
     await Promise.all(
-      [...store.getState().staticQueryComponents.values()].map(async (sq) => {
-        const res = await runGraphQL(sq.query, {}, `sq--${sq.hash}`)
+      queries.map(async (sq) => {
+        const last = staticRuns.get(sq.hash)
+        if (
+          isStale &&
+          last &&
+          last.query === sq.query &&
+          !last.problems.length &&
+          !isStale(last.dependencies)
+        )
+          return
+        const dependencies = new QueryDependencies()
+        const run = { query: sq.query, problems: [] as QueryProblem[], dependencies }
+        staticRuns.set(sq.hash, run)
+        const res = await runGraphQL(sq.query, {}, `sq--${sq.hash}`, dependencies)
         if (res.errors?.length) {
           reporter.error(
             `Error in static query (${sq.componentPath}):\n${res.errors.map((e) => e.message).join("\n")}`,
           )
           for (const e of res.errors)
-            staticQueryProblems.push({ file: sq.componentPath, message: e.message })
+            run.problems.push({ file: sq.componentPath, message: e.message })
         }
+        // (a later refresh ran it again meanwhile: its result counts)
+        if (staticRuns.get(sq.hash) !== run) return
         const prev = staticResults.get(sq.hash)
         if (JSON.stringify(prev) !== JSON.stringify(res.data)) changed.push(sq.hash)
         staticResults.set(sq.hash, res.data)
       }),
     )
+    staticQueryProblems = queries.flatMap((sq) => staticRuns.get(sq.hash)?.problems ?? [])
     return changed
   }
   await runStaticQueries()
 
   // ---- page data -----------------------------------------------------------------------------
-  const pageDataCache = new Map<string, Promise<any>>()
+  /**
+   * Each page's data, with the page and query it is for (`key`: computed again when they change)
+   * and the nodes it read (refreshQueries drops the data that node changes made stale)
+   */
+  const pageDataCache = new Map<string, PageDataEntry>()
+  interface PageDataEntry {
+    key: string
+    dependencies: QueryDependencies
+    failed: boolean
+    data?: Promise<any>
+  }
   async function getPageData(page: Page) {
     await filesSettled
+    await extraction
+    const component = store.getState().components.get(page.componentPath)
+    const key = `${page.componentChunkName}\0${pageQueryHash(page, component?.query)}`
     let cached = pageDataCache.get(page.path)
-    if (!cached) {
-      cached = (async () => {
-        await extraction
-        const state = store.getState()
-        const component = state.components.get(page.componentPath)
+    if (cached?.key !== key) {
+      const entry: PageDataEntry = { key, dependencies: new QueryDependencies(), failed: false }
+      entry.data = (async () => {
         let data: unknown
         if (component?.query) {
-          const res = await runGraphQL(component.query, { ...page, ...page.context }, page.path)
+          const res = await runGraphQL(
+            component.query,
+            { ...page, ...page.context },
+            page.path,
+            entry.dependencies,
+          )
           if (res.errors?.length) {
+            entry.failed = true
             reporter.error(
               `Error running page query for "${page.path}":\n${res.errors.map((e) => e.message).join("\n")}`,
             )
@@ -359,10 +414,13 @@ export async function develop(options: DevelopOptions) {
           slicesMap: {},
         }
       })()
-      pageDataCache.set(page.path, cached)
-      cached.catch(() => pageDataCache.delete(page.path))
+      pageDataCache.set(page.path, entry)
+      entry.data.catch(() => {
+        if (pageDataCache.get(page.path) === entry) pageDataCache.delete(page.path)
+      })
+      cached = entry
     }
-    return cached
+    return cached.data!
   }
   // ---- vite ---------------------------------------------------------------------------------
   const app = createApp()
@@ -761,18 +819,28 @@ export async function develop(options: DevelopOptions) {
     }
   }
 
-  async function refreshQueries() {
+  /**
+   * Compiles the queries again (from the changed files), then drops the stale query results: all
+   * of them with `all` (the schema changed, or the data was reloaded), else those whose nodes
+   * changed and those that failed
+   */
+  async function refreshQueries(all = false) {
     extraction = (async () => {
-      clearDocumentCache()
       const compiled = await extractAndCompileQueries()
       devErrors?.setSiteProblems("queries", compiled.problems)
     })()
     await extraction
-    const changed = await runStaticQueries()
+    const isStale = nodeChanges.takeChanges()
+    nodesChecked = refreshing
+    const { pages } = store.getState()
+    for (const [pagePath, entry] of pageDataCache) {
+      if (all || entry.failed || !pages.has(pagePath) || isStale(entry.dependencies))
+        pageDataCache.delete(pagePath)
+    }
+    const changed = await runStaticQueries(all ? undefined : isStale)
     devErrors?.setSiteProblems("staticQueries", staticQueryProblems)
     for (const hash of changed)
       await invalidateVirtualModule(vite, `${VIRTUAL.staticQueryPrefix}${hash}`)
-    pageDataCache.clear()
   }
 
   async function refreshPages() {
@@ -798,9 +866,9 @@ export async function develop(options: DevelopOptions) {
       touched.has(p) || (!unflagged.has(p) && store.getState().pages.has(p))
     for (const p of createdBefore) {
       if (touched.has(p)) continue
-      // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) but doesn't create an
-      // existing mirror again: it stays while its page does (Gatsby exempts /404.html here). The
-      // same for its copies of sections' 404 pages (`<section>/404.html`)
+      // prod-404-500 mirrors /404/ to /404.html (and /500/ to /500.html) only when that page is
+      // created: the mirror stays while its page does (Gatsby exempts /404.html here). The same
+      // for its copies of sections' 404 pages (`<section>/404.html`)
       const page = store.getState().pages.get(p)
       if (page && isKeptNotFoundMirror(page, kept)) continue
       deletePage({ path: p })
@@ -827,6 +895,13 @@ export async function develop(options: DevelopOptions) {
     notFoundReport = report
   }
 
+  /**
+   * The running refresh checked the node changes: a node change after that is not internal to it
+   * (e.g. a source plugin's watcher) and needs another refresh
+   */
+  let nodesChecked = false
+  /** data was reloaded (/__refresh) since the last refresh: every query result is stale */
+  let dataReloaded = false
   /** the running refresh (onDataChange), resolved when it ends */
   let runningRefresh: Promise<void> | undefined
   /** a running data reload (/__refresh): no schema is built meanwhile */
@@ -842,6 +917,9 @@ export async function develop(options: DevelopOptions) {
     // oxlint-disable-next-line no-unmodified-loop-condition -- reassigned by the running refresh / reload while awaited
     while (runningRefresh || reloading)
       await Promise.all([runningRefresh, reloading?.catch(() => {})])
+    // (the resolvers may give other results for the same nodes, e.g. with a new resolver context,
+    // or read remote data: the next refresh computes every query result again)
+    dataReloaded = true
     const run = (async () => {
       store.dispatch({ type: "CLEAR_SCHEMA_CUSTOMIZATION" })
       await apiRunnerNode("createSchemaCustomization", {
@@ -876,9 +954,12 @@ export async function develop(options: DevelopOptions) {
       while (reloading) await reloading.catch(() => {})
       activity = reporter.activityTimer("refreshing data")
       activity.start()
+      const reloaded = dataReloaded
+      dataReloaded = false
+      const schemaBefore = schemaFingerprint(getSchema())
       await buildSchema()
       await refreshPages()
-      await refreshQueries()
+      await refreshQueries(reloaded || schemaFingerprint(getSchema()) !== schemaBefore)
       notifyClients()
       activity.end()
     } catch (e) {
@@ -887,6 +968,7 @@ export async function develop(options: DevelopOptions) {
       reporter.error(e)
     } finally {
       refreshing = false
+      nodesChecked = false
       runningRefresh = undefined
       refreshEnded()
       if (queued) {
@@ -901,9 +983,7 @@ export async function develop(options: DevelopOptions) {
   }
   // (the payload last: reading a linked parent's payload makes a copy of it)
   const isInternal = (action: any) =>
-    refreshing ||
-    action.plugin?.name === "internal-data-bridge" ||
-    action.payload?.internal?.type === "SitePage"
+    action.plugin?.name === "internal-data-bridge" || action.payload?.internal?.type === "SitePage"
   for (const type of [
     "CREATE_NODE",
     "DELETE_NODE",
@@ -911,7 +991,10 @@ export async function develop(options: DevelopOptions) {
     "ADD_CHILD_NODE_TO_PARENT_NODE",
   ]) {
     emitter.on(type, (action: any) => {
-      if (!isInternal(action)) scheduleRefresh()
+      // (a refresh's own changes come before it checked the node changes)
+      if ((refreshing && !nodesChecked) || isInternal(action)) return
+      if (refreshing) queued = true
+      else scheduleRefresh()
     })
   }
 
@@ -983,6 +1066,7 @@ export async function develop(options: DevelopOptions) {
           const before = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),
           )
+          forgetQueryFiles(files)
           await refreshQueries()
           const after = JSON.stringify(
             [...store.getState().components.values()].map((c) => c.query),

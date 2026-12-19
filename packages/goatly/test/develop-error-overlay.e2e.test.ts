@@ -1,9 +1,15 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { chromium, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  createSite,
+  freePort,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * develop shows the errors that Vite's overlay does not know of in it: uncaught errors in the
@@ -11,8 +17,6 @@ import { chromium, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
  * with its place in the source file and a code frame. Without it, a component that throws or a
  * broken query leaves a blank page, and the error is only in the console or the terminal.
  */
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
 
 const queryPage = (field: string, mark = "") => `import { graphql } from "gatsby"
 export default function Query({ data }: any) {
@@ -32,6 +36,11 @@ export const query = graphql\`
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "dev-error-overlay-site", private: true, type: "module" }),
   "gatsby-config.js": `export default { siteMetadata: { title: "Overlay" } }\n`,
+  // a page has started in the browser, not only shown the server's markup
+  "gatsby-browser.js": `export const onInitialClientRender = () => {
+  window.__initialClientRender = true
+}
+`,
   "src/pages/index.tsx": "export default function Index() { return <h1>index</h1> }\n",
   "src/pages/render.tsx": `export default function Render() {
   throw new Error("thrown while rendering")
@@ -129,21 +138,13 @@ function overlayTests(react: string, fixture: string, PORT: number) {
     }
 
     beforeAll(async () => {
-      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-dev-overlay-")))
-      fs.symlinkSync(
-        fs.realpathSync(path.join(import.meta.dirname, fixture, "node_modules")),
-        path.join(dir, "node_modules"),
-        "dir",
+      dir = fs.realpathSync(
+        createSite("dev-overlay", {
+          files,
+          modules: path.join(import.meta.dirname, fixture, "node_modules"),
+        }),
       )
-      for (const [name, content] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(file(name)), { recursive: true })
-        fs.writeFileSync(file(name), content)
-      }
-      child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-        cwd: dir,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(dir, { port: PORT })
       if (chromium) browser = await chromium.launch()
     })
     // (a test that failed with a broken query must not fail the ones after it)
@@ -246,6 +247,9 @@ function overlayTests(react: string, fixture: string, PORT: number) {
       const page = await browser.newPage()
       await page.goto(url("/query/"))
       await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Overlay")
+      // and started: Vite's client drops an update of a module that has not run yet, and the page
+      // would keep the one it loaded before the change
+      await page.waitForFunction(() => (window as any).__initialClientRender === true)
       // (Vite's client closes the overlay when it updates the module, or loads the page again)
       for (const mark of ["1", "2", "3"]) {
         fs.writeFileSync(file("src/pages/query.tsx"), queryPage("nosuch", mark))
@@ -383,5 +387,5 @@ function overlayTests(react: string, fixture: string, PORT: number) {
   })
 }
 
-overlayTests("React 19", "fixtures/kitchen-sink", 9531)
-overlayTests("React 18", "fixtures/react18", 9532)
+overlayTests("React 19", "fixtures/kitchen-sink", await freePort())
+overlayTests("React 18", "fixtures/react18", await freePort())

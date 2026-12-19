@@ -1,9 +1,17 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * gatsby-plugin-manifest from npm, unchanged: the files it writes in onPostBootstrap, the head tags
@@ -12,8 +20,7 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
  */
 
 const site = path.resolve(import.meta.dirname, "fixtures/manifest")
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9471
+const PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const exists = (url: string) => fs.existsSync(path.join(site, "public", url.split("?")[0]!))
@@ -172,11 +179,7 @@ describe("e2e: gatsby-plugin-manifest", () => {
     let child: ChildProcess | undefined
     beforeAll(async () => {
       clean()
-      child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(site, { port: PORT })
     })
     afterAll(() => stopProcess(child))
 
@@ -196,6 +199,8 @@ describe("e2e: gatsby-plugin-manifest", () => {
         const href = () =>
           page.evaluate(() => document.querySelector('link[rel="manifest"]')!.getAttribute("href"))
         await page.goto(`http://localhost:${PORT}/`)
+        // (a click before hydration would be a full page load; the fixture's gatsby-browser sets it)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
         await page.evaluate(() => ((window as any).__notReloaded = true))
         await page.click("#next")
         await page.waitForURL(`**/de/about/`)

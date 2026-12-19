@@ -31,6 +31,8 @@ export interface RenderTask {
   pageDataStaticQueryHashes?: string
   /** an earlier build wrote the page's files: they are overwritten in place (see writePageFile) */
   filesExist?: boolean
+  /** the page's directories exist: the main thread created them (see createDirectoriesAhead) */
+  dirsMade?: boolean
 }
 
 export interface RendererOptions {

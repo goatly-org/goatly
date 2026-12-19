@@ -2,11 +2,13 @@ import { useEffect, useRef, type CSSProperties } from "react"
 import { GoatScene } from "./goat"
 import { whenInView } from "./in-view"
 
-// docs/benchmarks.md: the cold build of 20,000 Markdown posts (21,022 pages), wall time in seconds
+// The cold build of 20,000 Markdown posts (21,022 pages), wall time in seconds: Gatsby's from
+// docs/benchmarks.md, goatly's the median of 10 runs of goatly 0.4.0
+// (examples/benchmark-api/bench.mjs --sites markdown)
 const LANES = [
   { name: "Gatsby", time: 125.2 },
-  { name: "goatly on Node", time: 59.3, faster: "2.1×" },
-  { name: "goatly on Bun", time: 44.4, faster: "2.8×" },
+  { name: "goatly on Node", time: 44.2, faster: "2.8×" },
+  { name: "goatly on Bun", time: 35.7, faster: "3.5×" },
 ]
 const SLOWEST = Math.max(...LANES.map((lane) => lane.time))
 /** the seconds the axis below the lanes names (it has a tick every 10 s) */

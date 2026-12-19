@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * POST /__refresh in develop runs createSchemaCustomization again (on a cleared customization)
@@ -11,9 +10,7 @@ import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
  * content model that changed.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
-const PORT = 9373
+const PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "develop-refresh-site", private: true, type: "module" }),
@@ -27,10 +24,18 @@ const count = (api) => {
   fs.writeFileSync("calls.json", JSON.stringify(calls))
   return calls[api]
 }
-// a slow remote content model (only when slow.json says so, on a refresh)
-const slow = () => fs.existsSync("slow.json") && new Promise((resolve) => setTimeout(resolve, 1500))
+// a slow remote content model (only when slow.json says so, on a refresh): the hook says that it
+// started (<step>.started) and waits until the test lets it go on (<step>.go)
+const slow = async (step) => {
+  if (!fs.existsSync("slow.json")) return
+  fs.writeFileSync(step + ".started", "")
+  for (const end = Date.now() + 60_000; !fs.existsSync(step + ".go"); ) {
+    if (Date.now() > end) throw new Error(step + ": the test did not go on")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
 export const createSchemaCustomization = async ({ actions }) => {
-  if (count("createSchemaCustomization") > 1) await slow()
+  if (count("createSchemaCustomization") > 1) await slow("customization")
   actions.createTypes(fs.readFileSync("types.graphql", "utf8"))
   actions.createResolverContext({ greeting: "hi" })
 }
@@ -39,7 +44,7 @@ export const sourceNodes = async ({ actions, createNodeId, createContentDigest }
   for (const book of JSON.parse(fs.readFileSync("books.json", "utf8")))
     actions.createNode({ ...book, id: createNodeId(book.title), internal: { type: "Book", contentDigest: createContentDigest(book) } })
   // (deprecated, but plugins do it: e.g. a third-party schema added after fetching it)
-  if (n > 1) await slow()
+  if (n > 1) await slow("sourcing")
   actions.createTypes("type Extra { x: Int } type Query { extra: Extra }")
 }
 export const createResolvers = ({ createResolvers }) => {
@@ -71,20 +76,11 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
   const calls = () => JSON.parse(fs.readFileSync(path.join(dir, "calls.json"), "utf8"))
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-develop-refresh-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files))
-      fs.writeFileSync(path.join(dir, file), content)
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
+    dir = createSite("develop-refresh", { files })
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, ENABLE_GATSBY_REFRESH_ENDPOINT: "true" },
     })
-    await waitForOutput(child, "/___graphql", "dev server")
   })
   afterAll(async () => {
     await stopProcess(child)
@@ -124,7 +120,14 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
   })
 
   it("keeps serving the current schema and resolver context while it reloads", async () => {
-    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const started = (step: string) =>
+      expect
+        .poll(() => fs.existsSync(path.join(dir, `${step}.started`)), {
+          message: `the slow ${step} hook started`,
+          timeout: 45_000,
+        })
+        .toBe(true)
+    const go = (step: string) => fs.writeFileSync(path.join(dir, `${step}.go`), "")
     const probe = () =>
       graphql(`
         {
@@ -146,15 +149,18 @@ describe("e2e: /__refresh runs createSchemaCustomization again", () => {
     try {
       // while createSchemaCustomization runs (the customization is cleared): the context the
       // schema was built with
-      await sleep(700)
+      await started("customization")
       expect((await probe()).data).toEqual(served)
+      go("customization")
       // while sourceNodes runs (a node changed, Extra is not declared again yet): no schema is
       // built from the half-filled customization
-      await sleep(1500)
+      await started("sourcing")
       expect((await probe()).data).toEqual(served)
     } finally {
-      expect((await refresh).status).toBe(200)
+      // (also when a check failed: the refresh must end)
       fs.rmSync(path.join(dir, "slow.json"))
+      for (const step of ["customization", "sourcing"]) go(step)
+      expect((await refresh).status).toBe(200)
     }
     await expect
       .poll(

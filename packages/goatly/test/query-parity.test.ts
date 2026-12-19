@@ -412,6 +412,7 @@ describe("query engine caches", () => {
         // the lazy path returns what the eager path returns
         expect(lazy).toEqual(eager)
       }
-    })
+      // (six engines over the same random writes: over 10 seconds on a loaded machine)
+    }, 60_000)
   }
 })

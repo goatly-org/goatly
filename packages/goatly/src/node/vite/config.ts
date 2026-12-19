@@ -4,10 +4,19 @@ import react from "@vitejs/plugin-react"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import { apiRunnerNode } from "../api-runner"
-import { goatlyVitePlugin, VIRTUAL, type GoatlyPluginContext } from "./plugin"
+import {
+  goatlyTransformPlugins,
+  goatlyVitePlugin,
+  VIRTUAL,
+  type GoatlyPluginContext,
+} from "./plugin"
 import { findStaticImageBabelPlugin, staticImagePlugin } from "./static-image"
 import { findStyledComponentsBabelOptions, styledComponentsPlugin } from "./styled-components"
-import { createReactCompilerTransform, resolveReactCompiler } from "./react-compiler"
+import {
+  createReactCompilerTransform,
+  resolveReactCompiler,
+  type SharedReactCompilations,
+} from "./react-compiler"
 import { clientEntry, routerIndex, runtimeDir, runtimeIndex, ssrEntry } from "./paths"
 import { slash } from "../utils/paths"
 import { proxyToVite } from "../config"
@@ -15,6 +24,10 @@ import { getRenderer } from "../renderer"
 import { SSR_BUILD_DIR } from "../cache-layout"
 import { nodeModulesPluginNames, nodeModulesPlugins, nonSourceNodeModulesRe } from "./source-files"
 import { pluginCommonJsDeps } from "./plugin-deps"
+import { pluginCacheFilesPlugin } from "./plugin-cache-files"
+import { webpackProvidePlugin, webpackProvideToInject, type Inject } from "./webpack-provide"
+
+const hasPlugin = (name: string) => store.getState().flattenedPlugins.some((p) => p.name === name)
 
 export type ViteStage = "develop" | "develop-html" | "build-javascript" | "build-html"
 
@@ -53,6 +66,10 @@ export function runtimeDefines(values: RuntimeValues): Record<string, string> {
     // SSR build loads such packages from node_modules instead), so provide it here.
     __DEV__: JSON.stringify(!values.stage.startsWith("build")),
   }
+  // webpack 5 (and so Gatsby) still replaces Node's `global` in browser bundles; older npm packages
+  // read it. Node has it, so only the client gets it.
+  if (values.stage === "develop" || values.stage === "build-javascript")
+    defines.global = "globalThis"
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith("GATSBY_") && value !== undefined)
       defines[`process.env.${key}`] = JSON.stringify(value)
@@ -77,34 +94,37 @@ function getDefines(stage: ViteStage): Record<string, string> {
   })
 }
 
+/** what onCreateWebpackConfig gives a stage's Vite config (see runWebpackCompat) */
+export interface WebpackCompat {
+  alias: Record<string, string>
+  define: Record<string, string>
+  /** a ProvidePlugin's definitions, as Rolldown's `inject` */
+  provide: Inject
+}
+
 /** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
 let webpackCompatQueue: Promise<unknown> = Promise.resolve()
 
 /**
  * Compatibility shim for `onCreateWebpackConfig`: plugins are called with webpack-like
  * helpers and the parts of the config that have a Vite equivalent (resolve.alias,
- * DefinePlugin definitions) are translated. Everything else is ignored.
+ * DefinePlugin and ProvidePlugin definitions) are translated. Everything else is ignored.
  *
  * One stage at a time: plugins write to the store's single webpack config, which a run resets and
  * reads back – two stages at once (the build creates the client and SSR configs together) could
  * reset or read each other's aliases and definitions.
  */
-export function runWebpackCompat(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+export function runWebpackCompat(stage: ViteStage): Promise<WebpackCompat> {
   const run = webpackCompatQueue.then(() => runWebpackCompatNow(stage))
   webpackCompatQueue = run.catch(() => {})
   return run
 }
 
-async function runWebpackCompatNow(
-  stage: ViteStage,
-): Promise<{ alias: Record<string, string>; define: Record<string, string> }> {
+async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
   const plugins = store
     .getState()
     .flattenedPlugins.filter((p) => p.nodeAPIs.includes("onCreateWebpackConfig"))
-  if (plugins.length === 0) return { alias: {}, define: {} }
-  store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: {} })
+  if (plugins.length === 0) return { alias: {}, define: {}, provide: {} }
   const marker =
     (kind: string) =>
     (...args: unknown[]) => ({ __goatlyWebpackPlugin: kind, args })
@@ -120,15 +140,18 @@ async function runWebpackCompatNow(
   const loadersHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
     get: (_t, kind: string) => (options: unknown) => ({ loader: kind, options }),
   })
-  const config = {
+  // As in Gatsby, getConfig() is the config so far, with the earlier plugins' setWebpackConfig,
+  // so `replaceWebpackConfig(getConfig())` (e.g. gatsby-plugin-svgr-svgo) keeps their settings
+  const base = {
     mode: stage.startsWith("build") ? "production" : "development",
-    resolve: { alias: {}, extensions: [] },
+    resolve: { alias: {}, extensions: [], plugins: [] },
     module: { rules: [] },
     plugins: [],
   }
+  store.dispatch({ type: "REPLACE_WEBPACK_CONFIG", payload: base })
   await apiRunnerNode("onCreateWebpackConfig", {
     stage,
-    getConfig: () => config,
+    getConfig: () => store.getState().webpack,
     rules: rulesHelper,
     loaders: loadersHelper,
     plugins: pluginsHelper,
@@ -136,6 +159,7 @@ async function runWebpackCompatNow(
   const webpack = store.getState().webpack as any
   const alias: Record<string, string> = {}
   const define: Record<string, string> = {}
+  const provide: Inject = {}
   const rawAlias = webpack?.resolve?.alias
   if (rawAlias && typeof rawAlias === "object" && !Array.isArray(rawAlias)) {
     for (const [k, v] of Object.entries(rawAlias))
@@ -143,14 +167,22 @@ async function runWebpackCompatNow(
   }
   for (const p of webpack?.plugins ?? []) {
     if (p?.__goatlyWebpackPlugin === "define" && p.args?.[0]) Object.assign(define, p.args[0])
+    else if (p?.__goatlyWebpackPlugin === "provide")
+      Object.assign(provide, webpackProvideToInject(p.args?.[0]))
+    // (webpack's ProvidePlugin keeps its definitions in `definitions` too)
+    else if (p?.constructor?.name === "ProvidePlugin")
+      Object.assign(provide, webpackProvideToInject(p.definitions))
     else if (p?.definitions) Object.assign(define, p.definitions)
   }
-  const ignored = Object.keys(webpack ?? {}).filter((k) => !["resolve", "plugins"].includes(k))
+  // (settings that a plugin changed: base's own objects are kept by reference)
+  const ignored = Object.keys(webpack ?? {}).filter(
+    (k) => !["resolve", "plugins"].includes(k) && webpack[k] !== (base as any)[k],
+  )
   if (ignored.length)
     reporter.verbose(
       `onCreateWebpackConfig: ignoring webpack-only settings (${ignored.join(", ")})`,
     )
-  return { alias, define }
+  return { alias, define, provide }
 }
 
 async function runViteConfigApi(stage: ViteStage, base: InlineConfig): Promise<InlineConfig> {
@@ -181,7 +213,7 @@ function webpackAliases(
 /** what a stage's config hooks gave (see runViteStageHooks) */
 export interface ViteStageHooks {
   /** the aliases and definitions of onCreateWebpackConfig */
-  webpackCompat: { alias: Record<string, string>; define: Record<string, string> }
+  webpackCompat: WebpackCompat
   /** onCreateBabelConfig ran: its settings are in the store (`babelrc.stages[stage]`) */
   babelConfigured: boolean
 }
@@ -203,12 +235,15 @@ export interface CreateViteConfigOptions {
   ctx: GoatlyPluginContext
   /** the stage's config hooks ran already (else they run now, see runViteStageHooks) */
   hooks?: ViteStageHooks
+  /** for the two builds of a bundle: what React Compiler compiled, for the other build */
+  reactCompilations?: SharedReactCompilations
 }
 
 export async function createViteConfig({
   stage,
   ctx,
   hooks,
+  reactCompilations,
 }: CreateViteConfigOptions): Promise<InlineConfig> {
   const { config, program } = store.getState()
   const directory = program.directory
@@ -251,7 +286,7 @@ export async function createViteConfig({
   ].map(dirRe)
   const reactCompilerOptions = await resolveReactCompiler(stage, renderer.name)
   const reactCompiler = reactCompilerOptions
-    ? await createReactCompilerTransform(reactCompilerOptions, directory)
+    ? await createReactCompilerTransform(reactCompilerOptions, directory, reactCompilations)
     : undefined
 
   // develop: the CommonJS dependencies of the plugins' browser entries are pre-bundled (plugin-deps.ts)
@@ -263,6 +298,15 @@ export async function createViteConfig({
     include: /\.(mdx|[jt]sx?|mjs)$/,
     exclude: [/\/node_modules\//, runtimeRe, ...rendererRuntimeRes],
   }) as PluginOption
+
+  const goatlyCtx: GoatlyPluginContext = {
+    ...ctx,
+    jsxRuntime: config.jsxRuntime,
+    jsxImportSource: config.jsxImportSource,
+    reactCompiler,
+    // goatly's own runtime and the renderer's are never compiled again
+    precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
+  }
 
   let viteConfig: InlineConfig = {
     configFile: false,
@@ -276,9 +320,15 @@ export async function createViteConfig({
     appType: "custom",
     envPrefix: ["GATSBY_", "VITE_"],
     define: { ...getDefines(stage), ...webpackCompat.define },
+    // CSS Modules export their class names as in Gatsby (css-loader's exportLocalsConvention
+    // "dashesOnly"): `.copy-wrapper` as `copyWrapper`, which sites import by name, and not as is
+    css: { modules: { localsConvention: "dashesOnly" } },
     resolve: {
       alias,
       dedupe: rendererConfig.dedupe,
+      // a tsconfig.json's `paths` and `baseUrl`: the build's Rolldown reads them by itself, but
+      // only for an import that Vite did not resolve, and develop not at all
+      tsconfigPaths: true,
     },
     oxc: {
       // .js/.mjs files with JSX are compiled by the goatly plugin. In node_modules only
@@ -293,16 +343,14 @@ export async function createViteConfig({
     plugins: [
       // before the goatly plugin, which compiles the JSX of .js files
       ...(staticImageBabel ? [staticImagePlugin(staticImageBabel)] : []),
-      goatlyVitePlugin({
-        ...ctx,
-        jsxRuntime: config.jsxRuntime,
-        jsxImportSource: config.jsxImportSource,
-        reactCompiler,
-        // goatly's own runtime and the renderer's are never compiled again
-        precompiledDirs: [runtimeRe, ...rendererRuntimeRes],
-      }),
+      goatlyVitePlugin(goatlyCtx),
+      ...goatlyTransformPlugins(goatlyCtx),
       ...(styledComponentsBabel ? [styledComponentsPlugin(styledComponentsBabel)] : []),
       reactPlugin,
+      pluginCacheFilesPlugin(program.cacheDir, store.getState().flattenedPlugins),
+      ...(Object.keys(webpackCompat.provide).length
+        ? [webpackProvidePlugin(webpackCompat.provide)]
+        : []),
       ...(rendererConfig.plugins ?? []),
     ],
     optimizeDeps: {
@@ -319,6 +367,11 @@ export async function createViteConfig({
       ],
       entries: [],
       include: pluginDeps,
+      // the ProvidePlugin of onCreateWebpackConfig, in the dependencies that develop pre-bundles
+      // for the browser (see webpackProvidePlugin)
+      rolldownOptions: Object.keys(webpackCompat.provide).length
+        ? { transform: { inject: webpackCompat.provide } }
+        : undefined,
     },
     server: {
       middlewareMode: true,
@@ -359,6 +412,12 @@ export async function createViteConfig({
           modulePreload: { polyfill: false },
           rolldownOptions: {
             input: { app: clientEntry },
+            // gatsby-plugin-offline finds the client entry by its name `app-*.js` at the root of
+            // public/ (webpack.stats.json), as Gatsby writes it, and its service worker checks that
+            // this file is cached before it serves a page offline
+            output: hasPlugin("gatsby-plugin-offline")
+              ? { entryFileNames: "app-[hash].js" }
+              : undefined,
           },
         },
   }

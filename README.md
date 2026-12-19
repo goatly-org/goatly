@@ -13,7 +13,8 @@ Route API, Head API, `<Script>`, `gatsby/graphql`, reporter …). Existing sites
 Gatsby plugins (`gatsby-source-filesystem`, `gatsby-transformer-remark`, `gatsby-plugin-sitemap`, …) run
 on it. The tests build, for example, gatsby-starter-blog's plugin set from npm: gatsby-transformer-remark
 with gatsby-remark-images, -prismjs, -autolink-headers, -copy-linked-files, -responsive-iframe and
--smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links.
+-smartypants, gatsby-plugin-feed and gatsby-plugin-catch-links. For MDX, use
+[`@goatly/mdx`](packages/goatly-mdx) (MDX 3) in place of `gatsby-plugin-mdx`.
 
 It only produces static sites (SSG). In development the requested page is server-rendered
 through Vite and hydrated.
@@ -37,7 +38,7 @@ npx gatsby develop        # or: gatsby build / gatsby serve / gatsby clean
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,343 packages, 442 MB, with 64 npm audit vulnerabilities; goatly 0.3.1 installs 50 packages, 53 MB, with 0 vulnerabilities." />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,342 packages, 443 MB, with 69 npm audit vulnerabilities; goatly 0.4.0 installs 47 packages, 54 MB, with 0 vulnerabilities." />
 </picture>
 
 How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size).
@@ -52,7 +53,7 @@ How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size)
 | Runtime                         | Node.js (Bun only by running Node)                                                                                                                                           | **Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer and Bun (tested with 1.4) natively** (`bun --bun gatsby build`)                                                                                                                                           |
 | Node storage                    | LMDB (hard-coded)                                                                                                                                                            | **Pluggable `datastore`**: by default append-only segment files read through the OS page cache; memory and SQLite stores                                                                                                                                    |
 | Plugin cache                    | LMDB                                                                                                                                                                         | Built-in SQLite (`node:sqlite` / `bun:sqlite`), shared by all workers, with no native deps                                                                                                                                                                  |
-| CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). Nothing is forced.                                                                                                                                                         |
+| CSS                             | CSS Modules, PostCSS, … built in                                                                                                                                             | Whatever Vite does (CSS Modules via `*.module.css`, PostCSS, Sass if installed). CSS Modules export class names camelCased, like Gatsby (`.copy-wrapper` as `copyWrapper`)                                                                                  |
 | Dev server                      | webpack-dev-server; DEV_SSR renders a **different tree** than the client, so `React.useId()` mismatches                                                                      | Vite with HMR and React Fast Refresh. Dev SSR and hydration render the **same component tree**, so `useId` matches and there are no hydration warnings                                                                                                      |
 | Data changes in develop         | websocket refresh                                                                                                                                                            | Schema/pages/queries recomputed and pushed over Vite HMR; the page updates **without reload**                                                                                                                                                               |
 | React                           | 18; React 19 via workarounds (`createElement` patching for `Head`)                                                                                                           | **18 and 19**. React 19: `Head` renders in the React tree and React hoists it into `<head>`. React 18: rendered separately on the server and synced into `<head>` in the browser, like Gatsby 5                                                             |
@@ -63,6 +64,7 @@ How it was measured: [Benchmarks: install size](docs/benchmarks.md#install-size)
 | `<Link>` customization          | Only by wrapping it; `getProps` replaces `activeClassName`; links of plugins and themes can't be changed                                                                     | **`as` prop**, headless **`useLink()`** hook, **`<LinkProvider>`** for site-wide defaults or a replacement of every `<Link>` (see [Customizing `Link`](#customizing-link))                                                                                  |
 | GraphQL types                   | `graphqlTypegen` (opt-in): GraphQL Code Generator writes `Queries.*` types, which have to be used by name                                                                    | **gql.tada built in**: TypeScript infers the result of `graphql(\`...\`)`queries from the site's schema, and tags get`QueryResult<"Name">`                                                                                                                  |
 | 404 pages                       | One: `src/pages/404` (`/404.html`) for every unknown URL                                                                                                                     | **One per site section** (e.g. per language) with `notFoundPages`, in `develop`, `serve`, the build output and client-side navigation; without it, Gatsby's single 404 page                                                                                 |
+| Collection route URLs           | `{Post.title}` slugified with `@sindresorhus/slugify` 1.x                                                                                                                    | **slugify 4.x**: a few URLs differ (`dont-panic`, not `don-t-panic`), and the build lists them (see [Collection route URLs](#collection-route-urls))                                                                                                        |
 
 ## Performance
 
@@ -72,12 +74,12 @@ machine, Gatsby 5.16.1 against goatly with its defaults:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
-| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **59.3 s** (2.1× faster) | **44.4 s** (2.8× faster) |
-| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.8 s** (6.2× faster) |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **44.2 s** (2.8× faster) | **35.7 s** (3.5× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.1 s** (7.7× faster) |
 | **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
-| **Warm build**, post template edited (code change) |    **34.1 s** | **10.7 s** (3.2× faster) |  **7.0 s** (4.9× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
 
-Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,057 MB with goatly on Node and
+Peak memory (PSS) of a cold build: 4,245 MB with Gatsby, 1,579 MB with goatly on Node and
 1,592 MB on Bun. More in [Benchmarks](docs/benchmarks.md):
 
 - [100k+ pages](docs/benchmarks.md#large-sites-100k-pages): a cold build of 105,022 pages takes 274 s
@@ -111,7 +113,7 @@ and the `gatsby` CLI resolve to it:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.3.3",
+    "gatsby": "npm:goatly@^0.5.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -124,7 +126,7 @@ and the `gatsby` CLI resolve to it:
 React 18 works too (`"react": "^18.0.0"`, `"react-dom": "^18.0.0"`).
 
 `overrides` is for npm. Official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.3.3) does not satisfy; `"$gatsby"` resolves those peer dependencies to
+goatly's version (0.5.0) does not satisfy; `"$gatsby"` resolves those peer dependencies to
 the `gatsby` of `dependencies`. Without it `npm install` stops with `ERESOLVE`, or, in a site that
 has a `package-lock.json`, only warns and writes a lockfile that the next `npm install` and `npm ci`
 reject. (`--legacy-peer-deps` works too, but it has to be given on every install or set in
@@ -154,7 +156,7 @@ Sites with gatsby-plugin-sharp or gatsby-plugin-manifest also need `sharp: true`
 (pnpm 10 before 10.26: `onlyBuiltDependencies: [sharp]`): the sharp 0.32 they pin downloads its
 libvips in its install script. When the script doesn't run, the build fails with `Something went
 wrong installing the "sharp" module`. Yarn 4 needs the version in the alias:
-`yarn add gatsby@npm:goatly@^0.3.3`.
+`yarn add gatsby@npm:goatly@^0.5.0`.
 
 (pnpm workspaces: `"gatsby": "workspace:goatly@*"`, see [`examples/blog`](examples/blog).)
 
@@ -224,7 +226,7 @@ const config: GatsbyConfig = {
   reporter: loggerTransport(logger), // where log output goes (see "Logging")
   vite: { css: { preprocessorOptions: { scss: {} } } }, // merged into the Vite config
   renderWorkers: 3, // worker threads for queries + HTML (default: cores - 1)
-  parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run
+  parallelQueryRunning: true, // default: on when 500+ queries (2,000+ on large sites) have to run, or fewer that would keep the main thread busy for 10+ s
   inlineCss: false, // Gatsby inlines CSS; goatly links it by default
   inlinePageData: false, // inline page-data into the HTML
   generatorMeta: true, // <meta name="generator" content="goatly ..."> in each page's <head>; false leaves it out
@@ -250,6 +252,11 @@ A page links the CSS that its own modules import, plus the site's global CSS (wh
 imports), where Gatsby gives every page the CSS of the whole site. For a site whose pages rely on
 rules from other pages' CSS files, `vite: { build: { cssCodeSplit: false } }` builds one stylesheet
 with all of the site's CSS, which every page links (or inlines, with `inlineCss`).
+
+CSS Modules export their class names as in Gatsby, with dashes camelCased: `.copy-wrapper` is
+`copyWrapper`, and `styles["copy-wrapper"]` is undefined (Vite's `css.modules.localsConvention:
+"dashesOnly"`). `vite: { css: { modules: { localsConvention: "dashes" } } }` keeps the names as they
+are too.
 
 `renderer` names what turns the React elements into HTML and DOM, instead of react-dom: the value a
 renderer package's function returns, such as `redact()` from
@@ -392,6 +399,8 @@ warning. `reactCompiler: false` turns it off in any case.
   `reportDiagnostics: true` (on by default in lint mode), once per file and change, with a code
   frame. With `panicThreshold: "critical_errors"` or `"all_errors"`, they fail the build.
 - **Fast Refresh** works with compiled components in `develop`: edits show and state is kept.
+- **Build time**: a production build compiles each file once for both the browser and the SSR
+  bundle; with source maps (Vite's `build.sourcemap`) or `outputMode: "ssr"`, once for each.
 - Compiled files get their TypeScript removed by Oxc's port, not by Vite with the tsconfig's
   settings. Files React Compiler does not change are left to Vite.
 
@@ -704,6 +713,12 @@ restrictions: owner checks, type ownership, `TOUCH_NODE` for unchanged digests, 
 `onCreateNode`/`onCreatePage`, stale-node deletion by root ancestor, and restricted actions per API.
 The deprecated Jobs API v1 (`createJob`/`setJob`/`endJob`), `unstable_createNodeManifest` (Gatsby
 Cloud previews) and `addRemoteFileAllowedUrl` (Image CDN) can be called and do nothing.
+What plugins set with `setPluginStatus` (`store.getState().status.plugins`) is kept between runs,
+like Gatsby's restored redux state: it is stored with the plugin caches, so it becomes permanent with
+the run's nodes, is deleted with the caches and comes back only with the nodes (not for a datastore
+without `load()`). Source plugins keep their sync state there, e.g.
+gatsby-source-contentful's sync token, with which a cached build fetches only what changed, deleted
+entries included.
 Completed `createJobV2` jobs are kept between builds, like Gatsby's: a job with the same name, args,
 output directory and input file contents resolves with its earlier result without running again
 (e.g. gatsby-plugin-sharp's images when only a template's query changed), as long as its output
@@ -767,7 +782,9 @@ are ignored with a warning.
   natively). Use `onCreateViteConfig` or `vite` in gatsby-config for anything else. A
   `require(NAME)` of a defined name that is a string becomes an import of that string in develop
   too, as webpack resolves it after the substitution (gatsby-plugin-layout's
-  `require(GATSBY_LAYOUT_COMPONENT_PATH)`).
+  `require(GATSBY_LAYOUT_COMPONENT_PATH)`). `ProvidePlugin` definitions become Rolldown's `inject`:
+  a module that uses the name as a global imports it (in SSR, Node's own `process` and `Buffer`
+  stay Node's).
 - **Babel APIs** are accepted and have no effect, except for two plugins that Oxc has a port of:
   - `babel-plugin-styled-components` (e.g. from `gatsby-plugin-styled-components`): its options drive
     Oxc's styled-components transform, with stable component ids always on so dev SSR and the browser
@@ -779,6 +796,25 @@ are ignored with a warning.
     own parser and hashing), or the error the component shows. It works in `.js`, `.jsx` and `.tsx`
     files, also outside `src/` (gatsby-browser/gatsby-ssr files of plugins, themes). In develop a
     changed `StaticImage` or a changed source image gets its new images on the next hot update.
+- **Plugins that replace other packages** list them in their package.json, with the modules that
+  other plugins get instead:
+  `"goatly": { "replaces": { "gatsby-plugin-sharp": { ".": "./sharp", "./plugin-options": "./sharp/plugin-options" } } }`
+  (the keys are the replaced package's modules, the values subpaths of the plugin's `exports`).
+  While the plugin is in gatsby-config, a `require`, `import` or `require.resolve` of the replaced
+  package in Node, from any plugin or dependency, gets the plugin's module, a module of it that the
+  plugin has no equivalent of fails with an error that names it, and the replaced package is listed
+  in `flattenedPlugins` (without APIs) for the plugins that check that it is configured. The
+  replaced package's own requires, when it is installed, and its `package.json` are left alone. On
+  Bun, `require.resolve` gives the package's name. goatly warns when a module loads the replaced
+  package's own code anyway (by its path, say), which then runs next to the plugin.
+  [`@goatly/image`](packages/goatly-image) uses it for gatsby-plugin-sharp and gatsby-plugin-image.
+- **A plugin can run as a Gatsby plugin**, under its name:
+  `"goatly": { "runsAs": "gatsby-source-filesystem" }` in its package.json. Its nodes get the Gatsby
+  plugin's `internal.owner` and ids (`createNodeId`), node types that other plugins create under that
+  name are shared with it (File nodes from gatsby-source-filesystem's `createRemoteFileNode`), and it
+  uses that plugin's cache. A build that lists the Gatsby plugin too, or two plugins that run as it,
+  stops with what to remove. [`@goatly/source-filesystem`](packages/goatly-source-filesystem) runs
+  as gatsby-source-filesystem and also replaces it (`goatly.replaces`, above).
 - **CommonJS `gatsby-browser`/`gatsby-ssr` files** and CJS npm plugins are converted for Vite's dev
   server. `require("./global.css")` works.
 - **JSX in `.js` files** works as in Gatsby, in the site and in the packages of its plugins (which get the
@@ -835,6 +871,19 @@ are ignored with a warning.
   between builds (see API compatibility).
 - **Resolvers** get the query's variables in their context, like Gatsby: for page queries the page
   (`componentPath`, `path`) and its context.
+- **Gatsby internals that source plugins import**: `gatsby/dist/datastore` (`getDataStore()`
+  with `getTypes`, `getNode`, `countNodes` and `iterateNodes`/`iterateNodesByType`, which return a
+  re-iterable `GatsbyIterable` with `slice`, `map`, `filter`, `concat` and `forEach`, plus
+  `getNodes`/`getNodesByType`) and `gatsby/dist/utils/get-cache` (`getCache`).
+- **The `RemoteFile` interface** (`resize`, `gatsbyImage`, `publicUrl` on the asset types of source
+  plugins, e.g. `ContentfulAsset`): goatly has no Image CDN, so it doesn't report Gatsby's
+  `image-cdn` feature, and gatsby-plugin-utils defines the interface and resolves its fields itself,
+  as on Gatsby without Image CDN: the builds download and transform the images with jobs
+  (`createJobV2` runs the `gatsby-worker` of the `resolve` directory a plugin passes with the job,
+  like Gatsby), and develop serves them from the `/_gatsby/image/` routes the source plugin adds in
+  `onCreateDevServer`. gatsby-source-contentful 8 (the Contentful starters) is tested with a mock
+  of Contentful's APIs (`test/contentful.e2e.test.ts`): rich text, `gatsbyImageData` with Images
+  API urls and placeholders, `resize`, and cached builds with its sync token.
 - **`gatsby-core-utils` md5File** is replaced by a native implementation (see Performance).
 - **`gatsby-core-utils`' remote file database** (`fetchRemoteFile`, used by `createRemoteFileNode`,
   and its mutexes) is kept in the built-in SQLite (`.cache/data/gatsby-core-utils.sqlite`) instead
@@ -854,23 +903,68 @@ their gatsby-browser files checked in Playwright) and work as in Gatsby:
   `gatsby-plugin-google-tagmanager` (its `<head>` script, the `<noscript>` iframe and
   `gatsby-route-change` events), `gatsby-plugin-canonical-urls`, `gatsby-plugin-robots-txt`,
   `gatsby-plugin-remove-serviceworker`, `gatsby-transformer-yaml` and `gatsby-transformer-json`.
+- `gatsby-plugin-offline` (6.x), with `gatsby-plugin-manifest`
+  ([`test/offline.e2e.test.ts`](packages/goatly/test/offline.e2e.test.ts)): its service worker
+  precaches the app, the app shell and the web app manifest, and serves visited and prefetched pages
+  offline. While `onPostBuild` runs, the build writes the `public/webpack.stats.json` that the
+  plugin reads (`assetsByChunkName`, from Vite's manifest: goatly doesn't use webpack) and deletes it
+  afterwards; gatsby-plugin-netlify reads it there too. The build names the client entry `app-[hash].js` at the root of `public/` (not in `assets/`) while the plugin is in
+  gatsby-config, because the plugin looks for that file. `getResourceURLsForPathname` lists a page's
+  JS and CSS with its page data, like Gatsby's. Under pnpm, add `core-js: false` to `allowBuilds`:
+  the plugin's `workbox-build` 4 installs `core-js` 2, whose install script only prints a message.
 - `gatsby-plugin-react-helmet-async` with `react-helmet-async` 1.x: both declare React ≤ 18 as their
   peer, but render the `<Helmet>` tags of each page into `<head>` with React 19 too (pnpm prints a
   peer dependency warning).
+
+### Collection route URLs
+
+goatly slugifies the values in collection route file names (`src/pages/{Post.title}.tsx`) with
+`@sindresorhus/slugify` 4.x. Gatsby uses 1.x, so some pages get another URL than in Gatsby:
+
+| Value         | Gatsby (1.x)    | goatly (4.x)   |
+| ------------- | --------------- | -------------- |
+| `Don't Panic` | `/don-t-panic/` | `/dont-panic/` |
+| `the 90's`    | `/the-90-s/`    | `/the-90s/`    |
+| `REST APIs`   | `/rest-ap-is/`  | `/rest-apis/`  |
+| `Щука`        | `/shhuka/`      | `/schuka/`     |
+| `€100 deals`  | `/100-deals/`   | `/e100-deals/` |
+
+The changes are contractions, acronyms with a plural "s", some Cyrillic letters (`й`, `х`, `ц`,
+`щ`, `ъ`, `ь`, and Serbian and Macedonian letters such as `ђ` and `ј`) and currency signs (`€`,
+`£`, `¥`, `₹`, and others). Most values are not affected. Values from slug fields
+(`{Post.fields__slug}`) change only where they contain these characters, and pages created with
+`createPage` keep their paths.
+
+Links from `gatsbyPath` have the new URLs. Links written by hand, bookmarks and links from other
+sites to the old URLs get a 404. The build (and `develop`) shows a warning that lists each page whose
+URL changed, with its old and new URL:
+
+```
+1 collection route page has another URL than in Gatsby:
+  src/pages/blog/{Post.title}.tsx: /blog/don-t-panic/ → /blog/dont-panic/
+```
+
+goatly doesn't run slugify 1.x for this: it works out the old URL of contractions and plural
+acronyms itself. The old URL of a value with one of the changed letters or signs can't be worked out
+that way, so a second warning lists those pages (at most 5) with their new URL, as pages that _may_
+have another URL than in Gatsby.
+
+To keep the old URLs working, create a redirect from each of them (`createRedirect` in
+`gatsby-node`), or give the nodes a slug field and use it in the file name. The first warning leaves
+out old URLs that have a page or a redirect. The page creator's `slugify` option still goes to
+slugify, as in Gatsby (4.x has the options of 1.x, plus `transliterate`, `locale` and others).
 
 ### Not supported
 
 - Rendering modes other than SSG. A page that exports `getServerData` (SSR) fails the build, with steps to
   move its data into the page query or the browser. Deferred pages (`defer: true`, DSG) are built statically.
-- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN.
+- Gatsby Functions, adapters (`adapter` and `headers` in gatsby-config are ignored with a warning), Image CDN
+  (`RemoteFile` fields are processed locally, see [Compatibility shims](#compatibility-shims)).
 - Component shadowing of themes: files in `src/<theme name>/` of the site or of another theme stop the build.
   The error lists the steps to make the theme a local plugin: copy it to `plugins/<name>/`, move its `plugins`
   and `siteMetadata` into your gatsby-config, add `gatsby-plugin-page-creator` for its `src/pages`, point
   imports of the theme package to the copy (e.g. with `vite.resolve.alias`), and apply the shadowed files to
   the copy.
-- `gatsby-plugin-offline`: it needs webpack's `webpack.stats.json`, so the build stops and explains how to
-  remove its service worker (`gatsby-plugin-remove-serviceworker`) or keep offline support with your own
-  `sw.js` and `registerServiceWorker`.
 - Partytown: `<Script strategy="off-main-thread">` runs the script on the main thread when the
   browser is idle (like `idle`), `forward` and `partytownProxiedURLs` are ignored.
 - Slices: `createSlice` logs a warning and is ignored, a page rendering `<Slice>` fails to build, and
@@ -917,7 +1011,11 @@ again. More in [`docs/`](docs/README.md).
   [`@goatly/redact`](packages/goatly-redact) (TanStack Redact as the renderer),
   [`@goatly/preact`](packages/goatly-preact) (Preact as the renderer),
   [`@goatly/image`](packages/goatly-image) (gatsby-plugin-image, gatsby-plugin-sharp and
-  gatsby-transformer-sharp without sharp: libvips through a Rust addon; experimental),
+  gatsby-transformer-sharp without sharp: libvips through a Rust addon),
+  [`@goatly/source-filesystem`](packages/goatly-source-filesystem) (gatsby-source-filesystem
+  without chokidar 3, xstate, fs-extra, got and gatsby-core-utils; not published yet),
+  [`@goatly/mdx`](packages/goatly-mdx) (MDX 3 with gatsby-plugin-mdx's nodes, options and
+  templates; not published yet),
   [`@goatly/devtools`](packages/goatly-devtools) (a Vite DevTools panel that shows
   the live datastore in develop, and a CLI for stores saved on disk; see the
   [DevTools guide](docs/devtools.md)),
@@ -935,7 +1033,7 @@ again. More in [`docs/`](docs/README.md).
 ```bash
 pnpm install
 pnpm build          # build the packages (tsdown)
-pnpm test           # vitest (unit + e2e builds of examples/blog and examples/gallery)
+pnpm test           # vitest: unit and end-to-end tests (pnpm test:unit, pnpm test:e2e)
 pnpm typecheck      # tsrs (TypeScript 7 in Rust)
 pnpm lint           # oxlint
 pnpm fmt            # oxfmt

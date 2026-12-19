@@ -1,32 +1,12 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { removeSite } from "./e2e-helpers"
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const fixture = path.resolve(import.meta.dirname, "fixtures/react18")
+import { bin, createSite, react18Fixture, removeSite } from "./e2e-helpers"
 
 /** a copy of the React 18 fixture with one extra page */
 function siteWith(page: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-ssr-errors-"))
-  for (const entry of [
-    "src",
-    "static",
-    "gatsby-config.mjs",
-    "gatsby-ssr.tsx",
-    "gatsby-browser.tsx",
-    "package.json",
-  ])
-    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(fixture, "node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  fs.writeFileSync(path.join(dir, "src/pages/extra.tsx"), page)
-  return dir
+  return createSite("ssr-errors", { copy: react18Fixture, files: { "src/pages/extra.tsx": page } })
 }
 const build = (dir: string) =>
   execFileSync(process.execPath, [bin, "build"], {

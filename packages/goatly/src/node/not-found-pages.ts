@@ -239,7 +239,7 @@ export function isNotFoundPage(pagePath: string, state = store.getState()): bool
 
 /**
  * develop: whether an untouched page stays after createPages ran again – a copy prod-404-500 made
- * of a page that is still there (it doesn't create an existing copy again). Gatsby exempts
+ * of a page that is still there (it copies a page only when the page is created). Gatsby exempts
  * /404.html (and /500.html) whoever made them.
  */
 export function isKeptNotFoundMirror(

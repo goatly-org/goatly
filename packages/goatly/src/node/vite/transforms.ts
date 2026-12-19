@@ -118,13 +118,24 @@ const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !=
 const REQUIRE_ES_MODULE = `function __goatly_es_module(ns) { const m = Object.defineProperty({}, "__esModule", { value: true }); for (const k of Object.getOwnPropertyNames(ns)) if (k !== "__esModule") Object.defineProperty(m, k, { get: () => ns[k], enumerable: true }); return m }`
 
 /**
+ * What `require(x)` of a dependency's ES module returns: with exports other than `default`, the
+ * object above, so that Babel's `_interopRequireDefault(require("outdent")).default` is the default
+ * export, as with webpack. With only a default export, that export itself, as before: a package
+ * whose `require` entry is CommonJS (`@babel/runtime/helpers/interopRequireDefault`, called as it is)
+ * can be served from its ES module entry.
+ */
+const REQUIRE_ES_DEPENDENCY = `function __goatly_es_dependency(ns) { return Object.keys(ns).some((k) => k !== "default") ? __goatly_es_module(ns) : __goatly_interop(ns) }`
+
+/**
  * Whether the dev server serves what `spec` resolves to as an ES module of its own: one of the
  * site's or its plugins', what Vite makes of a file that is no JavaScript (an image, `?raw`,
- * `?url`), or a module that a Vite plugin provides under a `\0` id. Not a CommonJS module it
- * converts, nor a dependency, whose form differs between the browser (pre-bundled) and server
+ * `?url`), or a module that a Vite plugin provides under a `\0` id. `"dependency"`: an ES module of
+ * a dependency, in the browser. Not a CommonJS module it converts, nor a dependency in server
  * rendering (loaded by Node): those keep the interop above.
  */
-export type ResolvesToEsModule = (spec: string) => boolean | Promise<boolean>
+export type ResolvesToEsModule = (
+  spec: string,
+) => boolean | "dependency" | Promise<boolean | "dependency">
 
 /** the helper call that turns the namespace of each call's module into what `require` returns */
 async function requireHelpers(
@@ -135,13 +146,21 @@ async function requireHelpers(
   for (const { spec } of calls) {
     if (helperOf.has(spec)) continue
     const esModule = resolvesToEsModule ? await resolvesToEsModule(spec) : false
-    helperOf.set(spec, esModule ? "__goatly_es_module" : "__goatly_interop")
+    helperOf.set(
+      spec,
+      esModule === "dependency"
+        ? "__goatly_es_dependency"
+        : esModule
+          ? "__goatly_es_module"
+          : "__goatly_interop",
+    )
   }
-  const esModules = [...helperOf.values()].includes("__goatly_es_module")
-  return {
-    helperOf,
-    declarations: esModules ? `${REQUIRE_INTEROP}\n${REQUIRE_ES_MODULE}` : REQUIRE_INTEROP,
-  }
+  const helpers = new Set(helperOf.values())
+  const declarations = [REQUIRE_INTEROP]
+  if (helpers.has("__goatly_es_module") || helpers.has("__goatly_es_dependency"))
+    declarations.push(REQUIRE_ES_MODULE)
+  if (helpers.has("__goatly_es_dependency")) declarations.push(REQUIRE_ES_DEPENDENCY)
+  return { helperOf, declarations: declarations.join("\n") }
 }
 
 /**
@@ -248,7 +267,8 @@ export interface CjsExports {
  * properties plus `default`, named imports of names the module doesn't export statically read
  * `module.exports`' properties, and the default import of a module compiled from ESM
  * (`__esModule`) is `exports.default`. Only those bindings become constants (initialized where the
- * import was); the others stay import bindings. `cjsExports(spec)`: `null` when `spec` doesn't
+ * import was); the others stay import bindings. Re-exports get the same (`export { a } from`,
+ * `export * as ns from`: see `reexportOfCjs`). `cjsExports(spec)`: `null` when `spec` doesn't
  * resolve to such a CommonJS module.
  */
 export async function transformCjsImportsInEsm(
@@ -256,7 +276,7 @@ export async function transformCjsImportsInEsm(
   id: string,
   cjsExports: (spec: string) => Promise<CjsExports | null>,
 ): Promise<{ code: string; map: any } | null> {
-  if (!/\bimport\s*(?:[\w$]+\s*(?:,|from\b)|[*{])/.test(code)) return null
+  if (!/\bimport\s*(?:[\w$]+\s*(?:,|from\b)|[*{])|\bexport\s*[*{]/.test(code)) return null
   const file = id.split("?")[0]!
   let parsed: any
   try {
@@ -269,6 +289,17 @@ export async function transformCjsImportsInEsm(
   const importedName = (sp: any) => sp.imported.name ?? sp.imported.value
   let changed = false
   for (const [i, stmt] of (parsed.program.body as any[]).entries()) {
+    if (
+      (stmt.type === "ExportNamedDeclaration" && stmt.source) ||
+      (stmt.type === "ExportAllDeclaration" && stmt.exported)
+    ) {
+      const out = await reexportOfCjs(stmt, i, cjsExports)
+      if (out) {
+        s.overwrite(stmt.start, stmt.end, out)
+        changed = true
+      }
+      continue
+    }
     if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue
     const specifiers = (stmt.specifiers as any[]).filter((sp) => sp.importKind !== "type")
     const namespace = specifiers.find((sp) => sp.type === "ImportNamespaceSpecifier")
@@ -313,6 +344,54 @@ export async function transformCjsImportsInEsm(
   if (!changed) return null
   s.append(`\n${CJS_NAMESPACE}\n`)
   return { code: s.toString(), map: s.generateMap({ hires: "boundary", source: file }) }
+}
+
+const exportName = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name))
+
+/**
+ * A re-export of a converted CommonJS module, as `transformCjsImportsInEsm` rewrites its imports:
+ * `export { a, default as b } from` (a barrel such as `export { Link, useTranslation } from
+ * "gatsby-plugin-react-i18next"`) and `export * as ns from`. `null` when it can stay as it is.
+ * (`export * from` gets the static names only: what a module sets at runtime can't be listed.)
+ */
+async function reexportOfCjs(
+  stmt: any,
+  i: number,
+  cjsExports: (spec: string) => Promise<CjsExports | null>,
+): Promise<string | null> {
+  if (stmt.exportKind === "type") return null
+  const specifiers =
+    stmt.type === "ExportAllDeclaration"
+      ? []
+      : (stmt.specifiers as any[]).filter((sp) => sp.exportKind !== "type")
+  if (stmt.type === "ExportNamedDeclaration" && !specifiers.length) return null
+  const target = await cjsExports(stmt.source.value)
+  if (!target) return null
+  const source = JSON.stringify(stmt.source.value)
+  const local = `__goatly_cjs_${i}`
+  const name = (n: any) => n.name ?? n.value
+  if (stmt.type === "ExportAllDeclaration")
+    return `import ${local} from ${source}; const ${local}_ns = __goatly_cjs_ns(${local}); export { ${local}_ns as ${exportName(name(stmt.exported))} };`
+  // names the converted module doesn't export (and exports.default of a module compiled from ESM)
+  const read = specifiers.filter((sp) =>
+    name(sp.local) === "default" ? target.esModule : !target.names.includes(name(sp.local)),
+  )
+  if (!read.length) return null
+  const kept = specifiers.filter((sp) => !read.includes(sp))
+  let out = `import ${local} from ${source};`
+  if (kept.length) {
+    const list = kept.map((sp) =>
+      name(sp.local) === name(sp.exported)
+        ? exportName(name(sp.local))
+        : `${exportName(name(sp.local))} as ${exportName(name(sp.exported))}`,
+    )
+    out += ` export { ${list.join(", ")} } from ${source};`
+  }
+  const constants = read.map((sp, k) => [`${local}_${k}`, sp] as const)
+  for (const [id, sp] of constants)
+    out += ` const ${id} = ${local}[${JSON.stringify(name(sp.local))}];`
+  out += ` export { ${constants.map(([id, sp]) => `${id} as ${exportName(name(sp.exported))}`).join(", ")} };`
+  return out
 }
 
 const isRequireId = (n: any) => n?.type === "Identifier" && n.name === "require"

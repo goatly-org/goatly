@@ -1,0 +1,124 @@
+{
+  "name": "@goatly/source-filesystem",
+  "version": "0.5.0",
+  "description": "gatsby-source-filesystem for goatly: the same File and Directory nodes and helpers, without chokidar 3, xstate, fs-extra, got or gatsby-core-utils",
+  "keywords": [
+    "gatsby-plugin",
+    "gatsby-source-filesystem",
+    "gatsby-source-plugin",
+    "goatly",
+    "goatly-plugin"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-source-filesystem"
+  },
+  "files": [
+    "dist",
+    "types",
+    "gatsby-node.js"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./types/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "create-file-node": [
+        "./types/create-file-node.d.ts"
+      ],
+      "create-file-node.js": [
+        "./types/create-file-node.d.ts"
+      ],
+      "utils": [
+        "./types/utils.d.ts"
+      ],
+      "utils.js": [
+        "./types/utils.d.ts"
+      ],
+      "index.js": [
+        "./types/index.d.ts"
+      ],
+      "index": [
+        "./types/index.d.ts"
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./index": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./index.js": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./create-file-node": {
+      "types": "./types/create-file-node.d.ts",
+      "default": "./dist/create-file-node.js"
+    },
+    "./create-file-node.js": {
+      "types": "./types/create-file-node.d.ts",
+      "default": "./dist/create-file-node.js"
+    },
+    "./utils": {
+      "types": "./types/utils.d.ts",
+      "default": "./dist/utils.js"
+    },
+    "./utils.js": {
+      "types": "./types/utils.d.ts",
+      "default": "./dist/utils.js"
+    },
+    "./gatsby-node": "./gatsby-node.js",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "dependencies": {
+    "chokidar": "^5.0.0",
+    "file-type": "^21.3.1",
+    "mime": "^4.1.2",
+    "picomatch": "^4.0.7"
+  },
+  "devDependencies": {
+    "@types/picomatch": "^4.0.3",
+    "gatsby": "workspace:goatly@*",
+    "tsdown": "^0.23.10"
+  },
+  "peerDependencies": {
+    "gatsby": "*"
+  },
+  "peerDependenciesMeta": {
+    "gatsby": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  },
+  "goatly": {
+    "runsAs": "gatsby-source-filesystem",
+    "replaces": {
+      "gatsby-source-filesystem": {
+        ".": ".",
+        "./index": ".",
+        "./index.js": ".",
+        "./create-file-node": "./create-file-node",
+        "./create-file-node.js": "./create-file-node",
+        "./utils": "./utils",
+        "./utils.js": "./utils"
+      }
+    }
+  }
+}

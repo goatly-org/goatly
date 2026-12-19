@@ -1,9 +1,10 @@
-import { defineConfig } from "vitest/config"
+import { configDefaults, defineConfig } from "vitest/config"
 import { affectedTests } from "./scripts/affected-tests.mjs"
+
+const e2eFiles = "packages/*/test/**/*.e2e.test.{ts,tsx}"
 
 export default defineConfig({
   test: {
-    include: ["packages/*/test/**/*.test.{ts,tsx}", "scripts/test/**/*.test.ts"],
     testTimeout: 120_000,
     hookTimeout: 120_000,
     pool: "forks",
@@ -20,5 +21,20 @@ export default defineConfig({
     // that import a changed file: this adds the ones that use it otherwise, like the tests that
     // run the build of a package on a fixture (scripts/affected-tests.mjs).
     experimental: { vcsProvider: affectedTests },
+    // unit and end-to-end tests, by the name of the file ("Development setup" in CONTRIBUTING.md)
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["packages/*/test/**/*.test.{ts,tsx}", "scripts/test/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, e2eFiles],
+          // a unit test that takes longer hangs. One that is slow by design sets its own timeout.
+          testTimeout: 20_000,
+          hookTimeout: 20_000,
+        },
+      },
+      { extends: true, test: { name: "e2e", include: [e2eFiles] } },
+    ],
   },
 })

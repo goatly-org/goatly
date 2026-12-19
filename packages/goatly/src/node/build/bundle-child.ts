@@ -1,16 +1,16 @@
 import type { ResolvedConfig } from "vite"
 import type { BundleInput, BundlerInit, FromBundler, ToBundler, BuildStage } from "./bundle-process"
+import type { SharedReactCompilations } from "../vite/react-compiler"
 
 /**
  * The bundler's child process (see bundle-process.ts): loads the site when the main process sends
  * `init`, bundles when it sends `bundle`, then exits – which gives Rolldown's memory back.
  */
 function main() {
-  // the main process is gone (e.g. it failed): nothing to bundle for
+  // the main process disconnects once it has the result ("done" or "error"), or it is gone (e.g. it
+  // failed): nothing (more) to bundle for
   let finished = false
-  process.on("disconnect", () => {
-    if (!finished) process.exit(1)
-  })
+  process.on("disconnect", () => process.exit(finished ? 0 : 1))
   const send = (msg: FromBundler) =>
     new Promise<void>((resolve) => {
       if (!process.connected) return resolve()
@@ -20,7 +20,8 @@ function main() {
   const fail = async (e: unknown) => {
     const { serializeError } = await import("./bundle-process")
     await send({ type: "error", error: serializeError(e) })
-    process.exit(1)
+    // (exits once disconnected, see above)
+    if (!process.connected) process.exit(1)
   }
   // (listening before anything is awaited: no message is missed)
   process.on("message", (msg: ToBundler) => {
@@ -38,7 +39,8 @@ function main() {
           finishCaches()
           finished = true
           await send({ type: "done", ...result })
-          process.exit(0)
+          // (exits once disconnected, see above)
+          if (!process.connected) process.exit(0)
         } catch (e) {
           await fail(e)
         }
@@ -77,6 +79,8 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCode
     devSSR: false,
     getStaticQueryResult: (hash: string) => staticResults.get(hash),
   }
+  // the two builds compile each file with React Compiler once (see createReactCompilerTransform)
+  const reactCompilations: SharedReactCompilations = new Map()
   const configFor = (stage: BuildStage) =>
     createViteConfig({
       stage,
@@ -85,6 +89,7 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCode
         webpackCompat: input.hooks[stage].webpackCompat,
         babelConfigured: !!input.babel,
       },
+      reactCompilations,
     })
   const [clientConfig, ssrConfig] = await Promise.all(BUILD_STAGES.map(configFor))
   // Vite's `build.cssCodeSplit` as the client build used it (also what a Vite plugin made of it):

@@ -734,7 +734,8 @@ export function createMemoryGovernor(options: GovernorOptions) {
       let workers = input.workers
       const gone = new Set<number>()
       const shedEvery = options.runtime === "bun" ? 2 * TICK : TICK
-      if (s.zone === "red" && t - lastShed >= shedEvery - 1e-9) {
+      // (half a tick of slack: timers fire a few ms early, and then the next stop would wait a tick)
+      if (s.zone === "red" && t - lastShed >= shedEvery - TICK / 2) {
         const relief = (w: WorkerView) =>
           w.starting ? s.seatMb : Math.max(w.paidMb ?? 0, w.heapMb) + s.overheadMb
         // (those that retire go first: the others go on building)

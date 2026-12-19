@@ -36,7 +36,14 @@ export type PluginRef = string | PluginRefObject
 
 export interface FlattenedPlugin {
   id: string
+  /** the plugin's name, which its nodes, cache and API runs go by */
   name: string
+  /**
+   * the name of its package, as the site installs and imports it: not `name` for a package that
+   * runs as a Gatsby plugin (`goatly.runsAs`, see plugins/resolve-plugin.ts). Not set for goatly's
+   * internal plugins.
+   */
+  packageName?: string
   version: string
   /** Absolute directory of the plugin */
   resolve: string
@@ -145,7 +152,7 @@ interface GoatlyExtras {
   vite?: Record<string, any> | ((env: { command: "build" | "serve"; stage: string }) => any)
   /** Number of worker threads for query running / HTML rendering. Defaults to available parallelism - 1 */
   renderWorkers?: number
-  /** Run page queries in worker threads for large sites (default: true for 500+ pages) */
+  /** Run page queries in worker threads (default: true for 500+ queries, or fewer slow ones) */
   parallelQueryRunning?: boolean
   /** Inline page data in the HTML instead of fetching page-data.json on first load */
   inlinePageData?: boolean

@@ -3,7 +3,16 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { afterAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * React Compiler (Oxc's port, `oxc-transform-react`) on sites: enabled in gatsby-config, through
@@ -12,7 +21,6 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const react18Modules = path.join(import.meta.dirname, "fixtures/react18/node_modules")
 
 const PAGE = `import { useRef, useState } from "react"
@@ -89,10 +97,21 @@ function pageChunk(dir: string): string {
   throw new Error("no chunk with the page")
 }
 
+/** the server bundle: its entry and chunks */
+function serverBundle(dir: string): string {
+  const ssr = path.join(dir, ".cache/page-ssr")
+  return fs
+    .readdirSync(ssr, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".mjs"))
+    .map((file) => fs.readFileSync(path.join(ssr, file), "utf8"))
+    .join("\n")
+}
+
 const MEMO_SENTINEL = "react.memo_cache_sentinel"
 
-async function serveAndClick(dir: string, port: number) {
+async function serveAndClick(dir: string) {
   if (!chromium) return
+  const port = await freePort()
   const server = spawn(process.execPath, [bin, "serve", "-p", String(port)], {
     cwd: dir,
     stdio: "pipe",
@@ -130,10 +149,39 @@ describe("e2e: React Compiler (Oxc)", () => {
       "React Compiler (Oxc, experimental) is on (gatsby-config): target React 19",
     )
     expect(pageChunk(dir)).toContain(MEMO_SENTINEL)
+    // (the server bundle has the compiled page too)
+    expect(serverBundle(dir)).toContain(MEMO_SENTINEL)
     const html = fs.readFileSync(path.join(dir, "public/index.html"), "utf8")
     expect(html).toContain('<ul id="counter"><li>clicks</li><li>0</li></ul>')
     expect(html).toContain('<p id="static">static</p>')
-    await serveAndClick(dir, 9481)
+    await serveAndClick(dir)
+  })
+
+  it("compiles with a source map for a build that writes source maps", () => {
+    // (a .tsx file: only with React Compiler's source map of it does the chunk's map lead to its
+    // source, and not to the compiled code)
+    const about = `import { useState } from "react"
+export default function About({ label = "about" }: { label?: string }) {
+  const [n, setN] = useState(0)
+  return <button onClick={() => setN(n + 1)}>{label} {n}</button>
+}
+`
+    const dir = makeSite({
+      config: "reactCompiler: true, vite: { build: { sourcemap: true } }",
+      files: { "src/pages/about.tsx": about },
+    })
+    build(dir)
+    expect(pageChunk(dir)).toContain(MEMO_SENTINEL)
+    expect(serverBundle(dir)).toContain(MEMO_SENTINEL)
+    const assets = path.join(dir, "public/assets")
+    const maps = fs
+      .readdirSync(assets)
+      .filter((file) => file.endsWith(".js.map"))
+      .map((file) => JSON.parse(fs.readFileSync(path.join(assets, file), "utf8")))
+    const isAbout = (source: string) => source.endsWith("src/pages/about.tsx")
+    const map = maps.find((m) => m.sources.some(isAbout))
+    expect(map).toBeDefined()
+    expect(map.sourcesContent[map.sources.findIndex(isAbout)]).toBe(about)
   })
 
   it("uses babel-plugin-react-compiler of .babelrc, with react-compiler-runtime on React 18", async () => {
@@ -153,7 +201,7 @@ describe("e2e: React Compiler (Oxc)", () => {
     expect(fs.readFileSync(path.join(dir, "public/index.html"), "utf8")).toContain(
       '<p id="static">static</p>',
     )
-    await serveAndClick(dir, 9482)
+    await serveAndClick(dir)
   })
 
   it("lint mode prints diagnostics and leaves the code unchanged", () => {
@@ -162,7 +210,7 @@ describe("e2e: React Compiler (Oxc)", () => {
     expect(out).toContain("lint only (the code is left unchanged)")
     expect(out).toContain("React Compiler: 1 diagnostic in src/pages/index.js")
     expect(out).toContain("Cannot access refs during render")
-    // reported once, though the browser and the SSR bundle both compile the page
+    // reported once, though the page is in the browser and the SSR bundle
     expect(out.split("Cannot access refs during render").length).toBe(2)
     expect(pageChunk(dir)).not.toContain(MEMO_SENTINEL)
   })
@@ -185,12 +233,8 @@ describe("e2e: React Compiler (Oxc)", () => {
 
     it("keeps state and shows edits with Fast Refresh", async () => {
       const dir = makeSite({ config: "reactCompiler: true" })
-      const port = 9483
-      child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
-        cwd: dir,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      const port = await freePort()
+      child = await startDevelop(dir, { port })
       const browser = await chromium.launch()
       try {
         const { page, errors } = await newPage(browser)

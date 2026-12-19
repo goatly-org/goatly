@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import v8 from "node:v8"
@@ -77,6 +77,7 @@ import {
   htmlRemovedEachBuild,
   serializeDependencies,
 } from "./incremental"
+import { QUERY_WAIT_MS, sampleSlowQueries } from "./slow-queries"
 import { openBuildState, type HtmlState } from "./state"
 import { syncDirectory, writeFileIfChanged } from "../cache-layout"
 import { QueryDependencies } from "../query/dependencies"
@@ -143,14 +144,15 @@ export interface BuildResult {
 
 type RenderError = { pagePath: string; message: string; stack?: string }
 
-const GENERATOR = "goatly 0.3.3"
+const GENERATOR = "goatly 0.5.0"
 const IN_PROCESS_THRESHOLD = 150
 const BATCH_SIZE = 32
 
 /**
- * Minimum number of page queries to run them in query workers. Every worker rebuilds the whole
- * data layer (seconds and memory for large sites), so a few dirty queries of an incremental build
- * of a large site run faster in the main thread (overridable for tests).
+ * Minimum number of page queries to run them in query workers from the start. Every worker
+ * rebuilds the whole data layer (seconds and memory for large sites), so a few dirty queries of an
+ * incremental build of a large site run faster in the main thread (overridable for tests) –
+ * unless they are slow: see sampleSlowQueries.
  */
 function parallelQueryThreshold(pageCount: number) {
   const configured = Number(process.env.GOATLY_PARALLEL_QUERY_THRESHOLD)
@@ -373,10 +375,13 @@ async function runBuild(
     )
     const buildHash = hashString(manifestFingerprint(manifest))
     const ssrBundle = path.join(program.cacheDir, "page-ssr", "render-page.mjs")
-    const ssrHash = hashString(
-      fs.readFileSync(ssrBundle, "utf8") +
-        JSON.stringify(manifest) +
-        // render options that change the output
+    // (the parts in turn, and the bundle as bytes: a bundle of megabytes is not decoded or joined.
+    // The same hash as hashString of the joined text, for a bundle that is valid UTF-8)
+    const ssrHash = createHash("sha1")
+      .update(fs.readFileSync(ssrBundle))
+      .update(JSON.stringify(manifest))
+      // render options that change the output
+      .update(
         JSON.stringify({
           inlinePageData: !!config.inlinePageData,
           inlineCss: !!config.inlineCss,
@@ -384,11 +389,13 @@ async function runBuild(
           generatorMeta: config.generatorMeta !== false,
           base,
           pagePrefix,
-        }) +
-        // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
-        getRendererFingerprint() +
-        GENERATOR,
-    )
+        }),
+      )
+      // the renderer and its options (e.g. what its Node hooks do to the SSR bundle's externals)
+      .update(getRendererFingerprint())
+      .update(GENERATOR)
+      .digest("hex")
+      .slice(0, 16)
     const rendererDescriptor = getRendererDescriptor()
     const rendererOptions: RendererOptions = {
       ssrBundle,
@@ -467,6 +474,123 @@ async function runBuild(
   if (previousQueries && reason) reporter.info(`Running all page queries: ${reason}`)
   const unchangedQueries = clean.length ? `${clean.length} unchanged` : ""
 
+  const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
+    for (const e of errors.slice(0, 20)) {
+      reporter.error({
+        id: "85925",
+        context: { sourceMessage: `Error running page query for "${e.pagePath}":\n${e.message}` },
+      })
+    }
+    queryErrors += errors.length
+  }
+  const panicOnQueryErrors = () => {
+    if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
+  }
+
+  // The pending state, written once before the first page: while query workers start (they write
+  // pages once they have the render job, which waits for it), or before the main thread runs
+  // queries. It is taken when this is first called, before any query is recorded.
+  let pendingWritten: Promise<void> | undefined
+  const writePendingState = () => {
+    if (pendingWritten) return pendingWritten
+    pendingWritten = (async () => {
+      // The clean pages only (as classified: no query was recorded yet), with the current node
+      // digests: the persisted nodes may already be the ones of this build. Without dirty pages the
+      // saved state is still true for every page it lists.
+      if (previousQueries && dirty.length)
+        await buildState.writeQueries(nextQueries, { pending: true })
+    })()
+    // (awaited before pages are written: a failure fails the build there)
+    pendingWritten.catch(() => {})
+    return pendingWritten
+  }
+
+  /** the results of the queries the main thread ran, until their pages are rendered */
+  const results = new Map<string, string>()
+  const runPageQuery = async (page: Page) => {
+    const query = componentQueries[page.componentPath]
+    const deps = new QueryDependencies()
+    let data: unknown
+    if (query) {
+      const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
+        // (only serialized)
+        plainObjects: true,
+      })
+      if (res.errors?.length) {
+        reportQueryErrors([
+          { pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") },
+        ])
+      }
+      data = res.data
+    }
+    const resultJson = JSON.stringify({ data, pageContext: page.context })
+    const { n, c } = serializeDependencies(deps, nodeTypeOf)
+    recordQuery([page.path, hashString(resultJson), n, c])
+    return resultJson
+  }
+  /**
+   * Runs page queries in the main thread (small sites / incremental builds), and returns how many
+   * ran. With `moveSlow` it stops when those left are slow (see sampleSlowQueries): the caller
+   * moves them to query workers.
+   *
+   * For that it samples the first queries, 4 at a time: queries take turns at every `await`, and
+   * 64 that work on a CPU all end together, with none left to move. Once the queries left are not
+   * slow, 64 run at a time, and the sampling ends – also for slow queries that come later.
+   */
+  const runQueriesHere = async (queryPages: Page[], status: string, moveSlow = false) => {
+    await writePendingState()
+    const tQueries = performance.now()
+    const progress = reporter.createProgress("run page queries", queryPages.length)
+    progress.start()
+    let next = 0
+    let move = false
+    let sampler = moveSlow ? sampleSlowQueries() : undefined
+    let widen!: () => void
+    const wide = new Promise<void>((resolve) => (widen = resolve))
+    const stopSampling = () => {
+      sampler = undefined
+      widen()
+    }
+    // (a thread that waits runs its timers: it need not wait for a query to end)
+    const waiting =
+      sampler &&
+      setInterval(() => {
+        if (sampler?.waits()) stopSampling()
+      }, QUERY_WAIT_MS)
+    try {
+      await Promise.all(
+        Array.from({ length: 64 }, async (_, i) => {
+          if (moveSlow && i >= 4) await wide
+          while (next < queryPages.length && !move) {
+            const page = queryPages[next++]!
+            results.set(page.path, await runPageQuery(page))
+            progress.tick()
+            // (queries resolve without a turn of the event loop: no timer fires while they run,
+            // and their results are held until the pages are rendered)
+            heapGrowing.check()
+            const slow = sampler?.queryEnded(queryPages.length - next)
+            if (slow === undefined) continue
+            move = slow
+            stopSampling()
+          }
+          // (the runners that wait end, too)
+          widen()
+        }),
+      )
+    } finally {
+      clearInterval(waiting)
+    }
+    progress.total = next
+    // (slow-queries.e2e.test.ts reads this)
+    const left = next < queryPages.length && `${queryPages.length - next} slow queries left`
+    progress.setStatus([left, status].filter(Boolean).join(", "))
+    progress.end()
+    timings.pageQueries = (timings.pageQueries ?? 0) + performance.now() - tQueries
+    segments.until("pageQueries")
+    panicOnQueryErrors()
+    return next
+  }
+
   // GOATLY_WORKERS=<n>: exactly n workers (as many as fit), fixed at the start; else the
   // adaptive pool starts up to `renderWorkers` / GOATLY_RENDER_WORKERS / the cores − 1
   const fixedWorkers = fixedWorkerCount()
@@ -474,13 +598,39 @@ async function runBuild(
   const workerCount = fixedWorkers ?? workersFor(dirty.length)
   // (2 CPUs, a large build: a worker on each – both, or the main thread as for a smaller build)
   const allOrNone = fixedWorkers === undefined && workerCount > workersFor(0)
-  let wantParallel =
-    dirty.length >= parallelQueryThreshold(pages.length) &&
+  const canParallel =
     workerCount > 1 &&
     config.parallelQueryRunning !== false &&
     process.env.GOATLY_PARALLEL_QUERIES !== "false" &&
     typeof ds.persist === "function" &&
     typeof ds.load === "function"
+  // Before the first page file is written or removed: until the build succeeds the saved state must
+  // not describe the output, a failed build would leave newer files behind that the next build
+  // trusted. (With every path this build may write: a later successful build cleans up after it.)
+  // Marked when output is about to change, not up front: a build that writes no page leaves the
+  // state as it is, and can keep it as it is in the end (see `keepState` below).
+  let htmlPending = false
+  const markHtmlPending = () => {
+    if (htmlPending) return
+    htmlPending = true
+    buildState.markHtmlPending(
+      previous,
+      pages.map((p) => p.path),
+    )
+  }
+  // A build after public/ was missing or empty renders every page: an interrupted one must not
+  // leave the state of the files that were deleted trusted (public/ is not empty any more then).
+  if (publicDirWasMissing && previous) markHtmlPending()
+  const workersFromStart = canParallel && dirty.length >= parallelQueryThreshold(pages.length)
+  // Fewer queries run in the main thread, and those left move to query workers when they are slow
+  // (workers that read a shared datastore: they start in about the same time for every site)
+  const ranHere = workersFromStart
+    ? 0
+    : await runQueriesHere(dirty, unchangedQueries, canParallel && !!ds.sharedAcrossThreads)
+  /** the pages the main thread queried, and those whose queries have not run */
+  const queriedHere = dirty.slice(0, ranHere)
+  const toQuery = dirty.slice(ranHere)
+  let wantParallel = canParallel && toQuery.length > 0
   // resolvers in the workers read what the main thread put into the plugin cache: only when it is
   // in the database (opened here, so the main thread creates it before the workers start). When it
   // could not be opened, its entries are in this thread's memory (that was warned).
@@ -497,11 +647,12 @@ async function runBuild(
     ds.trimCache?.()
     releaseCaches()
     // (a number of workers that is decided now – a fixed one (GOATLY_WORKERS), with its budgets,
-    // or both workers on 2 CPUs – is decided by the memory that is free without the garbage of
-    // sourcing)
-    if (allOrNone || fixedWorkers !== undefined) collectGarbage()
+    // both workers on 2 CPUs, or two for queries that moved – is decided by the memory that is
+    // free without the garbage of sourcing and of the main thread's queries)
+    if (allOrNone || fixedWorkers !== undefined || ranHere) collectGarbage()
   }
-  // (the heaps grow by the memory that is free now, after the bootstrap: see heapGrowingPercent)
+  // (the heaps grow by the memory that is free now, after the bootstrap and the queries the main
+  // thread ran: see heapGrowingPercent)
   setHeapGrowing()
   // every query worker rebuilds the data layer: only start as many as fit into memory
   const planInputs = {
@@ -512,7 +663,7 @@ async function runBuild(
     // none: decided by what they told – see readWorkerNeed)
     learnedNeedMb:
       fixedWorkers === undefined ? readWorkerNeed(program.cacheDir, allOrNone) : undefined,
-    pages: dirty.length,
+    pages: toQuery.length,
   }
   const workerPlan = planQueryWorkers(planInputs)
   // the adaptive pool (unless a fixed number is set): the number of workers and their budgets
@@ -530,7 +681,7 @@ async function runBuild(
           workerPlan,
           process.env,
           program.cacheDir,
-          (availableMb, pages = dirty.length) =>
+          (availableMb, pages = toQuery.length) =>
             planQueryWorkers({ ...planInputs, pages, availableMb }).heap,
         )
       : undefined
@@ -559,8 +710,12 @@ async function runBuild(
           : ""
       } – running the page queries in the main thread`,
     )
-  const parallel = wantParallel && workerPlan.count >= (adaptive && !allOrNone ? 1 : 2)
+  // (a single worker of the adaptive pool is for a build too large for the main thread's memory:
+  // it runs queries that moved for their time no faster)
+  const parallel = wantParallel && workerPlan.count >= (adaptive && !allOrNone && !ranHere ? 1 : 2)
   if (wantParallel && !parallel) adaptive?.close()
+  if (ranHere && wantParallel && !parallel)
+    reporter.verbose("no query workers for the slow queries – running them in the main thread")
 
   const nextState: HtmlState = { ssrHash: "", pages: {} }
   // (set by both paths – the main-thread path for leftovers of the parallel one uses its setup)
@@ -579,57 +734,10 @@ async function runBuild(
   const queriedLater = new Set<string>()
   let rendered = 0
   let renderErrors: RenderError[] = []
-  const reportQueryErrors = (errors: Array<{ pagePath: string; message: string }>) => {
-    for (const e of errors.slice(0, 20)) {
-      reporter.error({
-        id: "85925",
-        context: { sourceMessage: `Error running page query for "${e.pagePath}":\n${e.message}` },
-      })
-    }
-    queryErrors += errors.length
-  }
-  const panicOnQueryErrors = () => {
-    if (queryErrors) reporter.panic(`Failed to run ${queryErrors} queries – see the errors above.`)
-  }
-
-  // Before the first page file is written or removed: until the build succeeds the saved state must
-  // not describe the output, a failed build would leave newer files behind that the next build
-  // trusted. (With every path this build may write: a later successful build cleans up after it.)
-  // Marked when output is about to change, not up front: a build that writes no page leaves the
-  // state as it is, and can keep it as it is in the end (see `keepState` below).
-  let htmlPending = false
-  const markHtmlPending = () => {
-    if (htmlPending) return
-    htmlPending = true
-    buildState.markHtmlPending(
-      previous,
-      pages.map((p) => p.path),
-    )
-  }
-  // Query workers render as soon as their queries ran – and they only run with dirty pages, at
-  // least `parallelQueryThreshold` of them: the state is written in the end anyway. A build after
-  // public/ was missing or empty renders every page: an interrupted one must not leave the state of
-  // the files that were deleted trusted (public/ is not empty any more then). Both marked before
-  // the nodes are persisted and the query workers start.
-  if (parallel || (publicDirWasMissing && previous)) markHtmlPending()
-  // The pending state, written once before the first page: while query workers start (they write
-  // pages once they have the render job, which waits for it), or before the main thread runs
-  // queries. It is taken when this is first called, before any query is recorded.
-  let pendingWritten: Promise<void> | undefined
-  const writePendingState = () => {
-    if (pendingWritten) return pendingWritten
-    pendingWritten = (async () => {
-      // The clean pages only (as classified: no query was recorded yet), with the current node
-      // digests: the persisted nodes may already be the ones of this build. Without dirty pages the
-      // saved state is still true for every page it lists.
-      if (previousQueries && dirty.length)
-        await buildState.writeQueries(nextQueries, { pending: true })
-    })()
-    // (awaited before pages are written: a failure fails the build there)
-    pendingWritten.catch(() => {})
-    return pendingWritten
-  }
-
+  // Query workers render as soon as their queries ran – and they only run with dirty pages: the
+  // state is written in the end anyway. Marked before the nodes are persisted and the query
+  // workers start.
+  if (parallel) markHtmlPending()
   // (the adaptive pool's sampler is closed also when the build fails: on macOS it runs vm_stat)
   if (parallel)
     try {
@@ -645,7 +753,7 @@ async function runBuild(
       let workersNow = workerPlan.count
       const liveStatus = () =>
         queried
-          ? `${workersNow} workers, ${Math.min(queried, dirty.length)}/${dirty.length} queries`
+          ? `${workersNow} workers, ${Math.min(queried, toQuery.length)}/${toQuery.length} queries`
           : `starting ${workersNow} query workers`
       progress.setStatus(liveStatus())
       progress.start()
@@ -683,7 +791,7 @@ async function runBuild(
       })
       // queries first, pages with valid results are only rendered (when their HTML is outdated)
       // (each with its previous HTML digest – not the whole map for every worker)
-      const items: WorkItem[] = dirty.map((page) => ({
+      const items: WorkItem[] = toQuery.map((page) => ({
         page,
         previous: previous?.pages[page.path],
       }))
@@ -740,20 +848,38 @@ async function runBuild(
           // (while the workers load the nodes: before the first query is recorded)
           void writePendingState()
           startedWorkers ||= queryWorkers.size
-          result = await queryWorkers.run(work, renderJob, {
-            onQueried: (n) => {
-              queried += n
-              workersNow = queryWorkers.size
-              progress.setStatus(liveStatus())
+          result = await queryWorkers.run(
+            work,
+            renderJob,
+            {
+              onQueried: (n) => {
+                queried += n
+                workersNow = queryWorkers.size
+                progress.setStatus(liveStatus())
+              },
+              onRendered: (n) => progress.tick(n),
             },
-            onRendered: (n) => progress.tick(n),
-          })
+            // (made by the main thread, see createDirectoriesAhead: like outputDirs, none for pages
+            // whose files probably exist – a cached result was read from their page-data.json)
+            {
+              outputDirs: {
+                root: publicDir,
+                of: (item) =>
+                  item.resultHash !== undefined || filesExist(item.page.path)
+                    ? undefined
+                    : [
+                        path.dirname(generateHtmlPath(publicDir, item.page.path)),
+                        path.dirname(generatePageDataPath(publicDir, item.page.path)),
+                      ],
+              },
+            },
+          )
         } finally {
           await started?.close()
         }
         return result
       }
-      let res = await runWorkers(items, sitePageNodes, dirty.length)
+      let res = await runWorkers(items, sitePageNodes, toQuery.length)
       // SitePage nodes read in a worker: created now (and up front by the next build)
       if (res.sitePagesRead || res.deferred.length)
         readSitePageNodes("a page query in a query worker")
@@ -785,7 +911,7 @@ async function runBuild(
       leftovers = res.unfinished
       const deferredItems = res.deferred
       // (the pages left to the main thread are counted there)
-      progress.total = pages.length - leftovers.length - deferredItems.length
+      progress.total = pages.length - leftovers.length - deferredItems.length - queriedHere.length
       progress.setStatus(
         [
           workersText(startedWorkers, res.workers),
@@ -833,7 +959,9 @@ async function runBuild(
       work.renderPageData = workerTimings.pageData
       addPageDataStats(work.pageData, workerTimings.pageData)
       timings.queryWorkers = workerTimings.ready - start
-      timings.pageQueries = Math.max(0, workerTimings.query.end - workerTimings.query.start)
+      timings.pageQueries =
+        (timings.pageQueries ?? 0) +
+        Math.max(0, workerTimings.query.end - workerTimings.query.start)
       timings.render = Math.max(0, workerTimings.render.end - workerTimings.render.start)
       panicOnQueryErrors()
       if (leftovers.length)
@@ -846,53 +974,17 @@ async function runBuild(
     } finally {
       adaptive?.close()
     }
-  if (!parallel || leftovers.length) {
-    // ---- queries in the main thread (small sites / incremental builds), then render ------------
-    // (or the pages query workers left)
-    await writePendingState()
+  if (!parallel || leftovers.length || queriedHere.length) {
+    // ---- render in the main thread (small sites / incremental builds) --------------------------
+    // (or the pages query workers left, and those the main thread queried before them; with the
+    // queries that could not run in workers)
     const queryPages = parallel
       ? leftovers
           .filter((item) => item.resultHash === undefined && !queriedLater.has(item.page.path))
           .map((item) => item.page)
-      : dirty
-    const renderPages = parallel ? leftovers.map((item) => item.page) : pages
-    const tQueries = performance.now()
-    const progress = reporter.createProgress("run page queries", queryPages.length)
-    progress.start()
-    const results = new Map<string, string>()
-    const runPageQuery = async (page: Page) => {
-      const query = componentQueries[page.componentPath]
-      const deps = new QueryDependencies()
-      let data: unknown
-      if (query) {
-        const res = await runGraphQL(query, { ...page, ...page.context }, page.path, deps, {
-          // (only serialized)
-          plainObjects: true,
-        })
-        if (res.errors?.length) {
-          reportQueryErrors([
-            { pagePath: page.path, message: res.errors.map((e) => e.message).join("\n") },
-          ])
-        }
-        data = res.data
-      }
-      const resultJson = JSON.stringify({ data, pageContext: page.context })
-      const { n, c } = serializeDependencies(deps, nodeTypeOf)
-      recordQuery([page.path, hashString(resultJson), n, c])
-      return resultJson
-    }
-    await mapLimit(queryPages, 64, async (page) => {
-      results.set(page.path, await runPageQuery(page))
-      progress.tick()
-      // (queries resolve without a turn of the event loop: no timer fires while they run, and
-      // their results are held until the pages are rendered)
-      heapGrowing.check()
-    })
-    progress.setStatus(parallel ? "" : unchangedQueries)
-    progress.end()
-    timings.pageQueries = (parallel ? timings.pageQueries! : 0) + performance.now() - tQueries
-    segments.until("pageQueries")
-    panicOnQueryErrors()
+      : toQuery
+    const renderPages = parallel ? [...leftovers.map((item) => item.page), ...queriedHere] : pages
+    if (queryPages.length) await runQueriesHere(queryPages, parallel ? "" : unchangedQueries)
     if (!parallel) {
       setup = prepareRender(await bundlePromise)
       segments.until("bundle")
@@ -1149,8 +1241,18 @@ async function runBuild(
 
   const post = reporter.activityTimer("onPostBuild")
   post.start()
-  await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
-  await waitUntilAllJobsComplete()
+  // Plugins read the client's files from webpack's stats in onPostBuild (gatsby-plugin-offline,
+  // gatsby-plugin-netlify): written for it only, and removed after it, since goatly doesn't use
+  // webpack (see `webpackStats`)
+  const statsFile = path.join(publicDir, "webpack.stats.json")
+  const assets = new AssetResolver(setup.manifest, program.directory, base, setup.cssCodeSplit)
+  fs.writeFileSync(statsFile, JSON.stringify(assets.webpackStats(getPageComponents())))
+  try {
+    await apiRunnerNode("onPostBuild", { graphql: graphqlForApis })
+    await waitUntilAllJobsComplete()
+  } finally {
+    fs.rmSync(statsFile, { force: true })
+  }
   post.end()
   segments.until("postBuild")
 

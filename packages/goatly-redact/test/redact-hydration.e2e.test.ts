@@ -11,6 +11,7 @@ import {
   stopProcess,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 import { patchRedactFile } from "../src/redact-patches"
 import { redactFiles } from "../src/specifiers"
@@ -23,8 +24,8 @@ import { redactFiles } from "../src/specifiers"
  * (Checked against the React 19 version of goatly with the same pages.)
  */
 
-const SERVE = 8821
-const DEVELOP = 8822
+const SERVE = await freePort()
+const DEVELOP = await freePort()
 
 /** an inline script that remembers the server's elements (it runs before hydration) */
 const remember = (ids: string[]) =>

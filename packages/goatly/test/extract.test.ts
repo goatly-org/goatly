@@ -4,6 +4,9 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
 import { extractFromSource } from "../src/node/query/extract"
+import { runGraphQL } from "../src/node/query/graphql-runner"
+import { buildSchema } from "../src/node/schema"
+import { actionsFor, freshState } from "./helpers"
 import {
   transformCommonJsApiFile,
   transformGraphQLTags,
@@ -33,6 +36,30 @@ describe("query extraction", () => {
   it("ignores graphql tags imported from other libraries", () => {
     const code = `import { graphql } from "react-relay"\nconst q = graphql\`query { a }\``
     expect(extractFromSource("/a.ts", code).tags).toEqual([])
+  })
+  it("reads a tag's raw text, as Gatsby, and a call's string value: GraphQL has its own escapes", async () => {
+    freshState()
+    for (const slug of ["a.b", "axb"])
+      await actionsFor("src").createNode({
+        id: slug,
+        parent: null,
+        children: [],
+        slug,
+        internal: { type: "Post", contentDigest: slug },
+      })
+    await buildSchema()
+    const query = String.raw`{ allPost(filter: { slug: { regex: "/a\\.b/" } }) { nodes { slug } } }`
+    const code = `import { graphql } from "gatsby"
+export const tag = graphql\`${query}\`
+export const call = graphql(${JSON.stringify(query)})
+export const templateCall = graphql(\`${query.replaceAll("\\", "\\\\")}\`)
+`
+    const { tags } = extractFromSource("/a.js", code)
+    expect(tags.map((t) => t.text)).toEqual([query, query, query])
+    // (only the literal dot)
+    expect(await runGraphQL(tags[0]!.text)).toEqual({
+      data: { allPost: { nodes: [{ slug: "a.b" }] } },
+    })
   })
   it("rewrites static queries to data module imports and removes page queries", () => {
     const out = transformGraphQLTags(source, "/site/src/pages/x.tsx", {
@@ -327,6 +354,41 @@ export const Head = () => <><html lang="en" /><Seo lang="de" /></>`
       mod.counter.add()
       expect(mod.counter.count).toBe(1)
       expect(typeof mod.fn).toBe("function")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it("require() of a dependency's ES module gives Babel's interop its default export, as webpack", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-require-"))
+    try {
+      const write = (name: string, code: string) => {
+        fs.writeFileSync(path.join(dir, name), code)
+        return JSON.stringify(pathToFileURL(path.join(dir, name)).href)
+      }
+      // outdent's ES module entry, which the browser gets: a default export and a named one
+      const outdent = write(
+        "outdent.mjs",
+        `function outdent() { return "outdented" }\nexport { outdent as default, outdent }`,
+      )
+      // the ES module entry of @babel/runtime's helper: only a default export, called as it is
+      const helper = write(
+        "interopRequireDefault.mjs",
+        `export default function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e } }`,
+      )
+      // a plugin's file compiled by Babel (gatsby-plugin-react-i18next's wrapPageElement)
+      const out = (await transformCommonJsApiFile(
+        [
+          `var _interopRequireDefault = require(${helper})`,
+          `var _outdent = _interopRequireDefault(require(${outdent}))`,
+          `exports.text = (0, _outdent.default)()`,
+          `exports.named = require(${outdent}).outdent()`,
+        ].join("\n"),
+        "/site/node_modules/gatsby-plugin-x/dist/wrap.js",
+        undefined,
+        () => "dependency",
+      ))!
+      const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(out)}`)
+      expect([mod.text, mod.named]).toEqual(["outdented", "outdented"])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

@@ -67,6 +67,45 @@ describe("AssetResolver", () => {
     })
   })
 
+  it("gives gatsby-plugin-offline the files of the client entry and of the page components", () => {
+    const assets = new AssetResolver(split, "/site", "/docs/", true)
+    const appShell = "/site/.cache/caches/gatsby-plugin-offline/app-shell.js"
+    const shellManifest: Manifest = {
+      ...split,
+      ".cache/caches/gatsby-plugin-offline/app-shell.js": {
+        file: "assets/app-shell-1.js",
+        src: ".cache/caches/gatsby-plugin-offline/app-shell.js",
+        isDynamicEntry: true,
+        imports: [ENTRY],
+      },
+    }
+    // (relative to public/, without the path prefix; the entry's CSS only under `app`)
+    expect(assets.webpackStats(pages).assetsByChunkName).toEqual({
+      app: ["assets/app-1.js", "assets/app-1.css"],
+      "webpack-runtime": [],
+      "component---src-pages-index-tsx": [
+        "assets/pages-1.js",
+        "assets/pages-1.css",
+        "assets/shared-1.css",
+      ],
+      "component---src-pages-about-tsx": [
+        "assets/about-1.js",
+        "assets/about-1.css",
+        "assets/shared-1.css",
+      ],
+    })
+    // the app shell's files also under the name the plugin looks them up by
+    const stats = new AssetResolver(shellManifest, "/site", "/", true).webpackStats(
+      new Map([["component---cache-caches-gatsby-plugin-offline-app-shell-js", appShell]]),
+    ).assetsByChunkName
+    expect(stats["component---cache-caches-gatsby-plugin-offline-app-shell-js"]).toEqual([
+      "assets/app-shell-1.js",
+    ])
+    expect(stats["component---node-modules-gatsby-plugin-offline-app-shell-js"]).toEqual([
+      "assets/app-shell-1.js",
+    ])
+  })
+
   it("links the one stylesheet of a build without CSS code splitting on every page", () => {
     expect(cssBundle(single)).toBe("assets/style-1.css")
     const assets = new AssetResolver(single, "/site", "/docs/", false)

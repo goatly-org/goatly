@@ -1,10 +1,9 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { execFile } from "./exec"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * Worker threads that run out of memory (ERR_WORKER_OUT_OF_MEMORY, "Worker terminated due to
@@ -30,8 +29,6 @@ import { removeSite } from "./e2e-helpers"
  * The builds use small heap limits (256 MB): running out of one costs ~300 MB, not ~2 GB.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const PAGES = 200 // > IN_PROCESS_THRESHOLD (150): rendered in worker threads
 
 const hogSource = `
@@ -166,18 +163,9 @@ export const query = graphql\`
 }
 
 const sites: string[] = []
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-worker-oom-"))
+function newSite(): string {
+  const dir = createSite("worker-oom", { files })
   sites.push(dir)
-  fs.symlinkSync(
-    fs.realpathSync(path.join(pkgDir, "test/fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
   return dir
 }
 afterAll(() => {
@@ -274,7 +262,7 @@ function workerLimitFor(oldMb: number) {
 describe("worker heap limits", () => {
   let dir: string
   beforeAll(() => {
-    dir = createSite()
+    dir = newSite()
   })
 
   it.each([
@@ -332,7 +320,7 @@ describe("worker heap limits", () => {
 describe("writing the pages on a disk that is slow to write to", () => {
   let dir: string
   beforeAll(() => {
-    dir = createSite()
+    dir = newSite()
   })
 
   // (GOATLY_PAGE_WRITES=overlap: the files of several pages are written at a time, as when the
@@ -359,7 +347,7 @@ describe("writing the pages on a disk that is slow to write to", () => {
 describe("recovering from a worker that ran out of memory", () => {
   let dir: string
   beforeAll(() => {
-    dir = createSite()
+    dir = newSite()
   })
 
   it.each([
@@ -553,7 +541,7 @@ describe("recovering from a worker that ran out of memory", () => {
 describe("peak memory of query workers", () => {
   let dir: string
   beforeAll(() => {
-    dir = createSite()
+    dir = newSite()
   })
 
   it("does not keep every result in memory while the bundles are built", () => {
@@ -570,7 +558,7 @@ describe("peak memory of query workers", () => {
   })
 
   it("renders pages with valid results only after the bundles (large page contexts)", () => {
-    const dir = createSite()
+    const dir = newSite()
     const big = { HOG_CONTEXT_KB: "1024" }
     expect(build(dir, { ...QUERY_WORKERS, ...big }).code).toBe(0)
     // every page's HTML is outdated, one query result: workers that held the other 199 pages
@@ -594,7 +582,7 @@ describe("peak memory of query workers", () => {
   })
 
   it("sends small first batches: large results don't run a worker out of memory", () => {
-    const dir = createSite()
+    const dir = newSite()
     const r = build(dir, { ...QUERY_WORKERS, ...SMALL, HOG_BIG_RESULT_KB: "3072" })
     expect(r.code, r.out).toBe(0)
     expect(r.out).not.toMatch(/out of memory/i)
@@ -602,7 +590,7 @@ describe("peak memory of query workers", () => {
   })
 
   it("dropping caches under memory pressure does not change the output", () => {
-    const dir = createSite()
+    const dir = newSite()
     // (a fixed limit: pages show the heap limit of their thread)
     const env = {
       ...QUERY_WORKERS,
@@ -627,7 +615,7 @@ describe("peak memory of query workers", () => {
 
 describe("one allocation larger than the worker's heap (V8 aborts the process)", () => {
   it("can't be recovered from, but the bin says what to change", () => {
-    const dir = createSite()
+    const dir = newSite()
     const r = build(dir, { ...QUERY_WORKERS, ...SMALL, HOG_ABORT: "5", HOG_MB: "400" })
     // the whole build dies with SIGABRT, from a worker thread
     expect(String(r.signal ?? r.code)).toMatch(/SIGABRT|134/)
@@ -639,7 +627,7 @@ describe("one allocation larger than the worker's heap (V8 aborts the process)",
 describe.runIf(process.env.GOATLY_HEAVY_TESTS)("default limits (heavy: ~2 GB, ~4 s)", () => {
   it("a page that needs 1.7 GB renders in a query worker when the user set no limit", () => {
     // Node's default worker limit here is ~2 GB and the main thread gets 75% of the memory
-    const dir = createSite()
+    const dir = newSite()
     const r = build(dir, { ...QUERY_WORKERS, HOG_RENDER: "5", HOG_MB: "1700" })
     expect(r.code, r.out).toBe(0)
     expect(field(read(dir, "p5/index.html"), "hogged")).toBe(1700)

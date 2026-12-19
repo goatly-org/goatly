@@ -9,6 +9,7 @@ import {
   redactFixtureCopy,
   stopProcess,
   waitForOutput,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -18,8 +19,8 @@ import {
  * same page does with React 19.
  */
 
-const serve = 8801
-const develop = 8802
+const serve = await freePort()
+const develop = await freePort()
 
 const PAGE = `import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"

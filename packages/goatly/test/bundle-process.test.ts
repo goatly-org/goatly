@@ -118,10 +118,10 @@ describe("overlayPlainDataInto", () => {
 
 describe("bundleInput", () => {
   afterEach(() => resetStore())
-  const webpackCompat = { alias: {}, define: {} }
+  const webpackCompat = { alias: {}, define: {}, provide: {} }
   const hooks = {
     "build-javascript": { webpackCompat },
-    "build-html": { webpackCompat: { alias: { a: "/b" }, define: {} } },
+    "build-html": { webpackCompat: { alias: { a: "/b" }, define: {}, provide: {} } },
   }
 
   it("sends the pages without their context, the components without their pages", () => {

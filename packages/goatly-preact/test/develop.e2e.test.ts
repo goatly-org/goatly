@@ -10,6 +10,7 @@ import {
   removeSite,
   stopProcess,
   waitForOutput,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -18,8 +19,7 @@ import {
  */
 
 const SITE_TITLE = "Preact fixture"
-// (goatly-redact's tests use 8464 and 8465, test/preact.e2e.test.ts 8466)
-const develop = 8467
+const develop = await freePort()
 const base = `http://localhost:${develop}`
 
 const split = (html: string) => {

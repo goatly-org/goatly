@@ -2,7 +2,15 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, coreBin, fixture, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  coreBin,
+  fixture,
+  newPage,
+  stopProcess,
+  waitForOutput,
+  freePort,
+} from "./e2e-helpers"
 
 /**
  * A site (test/fixtures/redact) built, served and developed with TanStack Redact in place of React:
@@ -12,9 +20,8 @@ import { chromium, coreBin, fixture, newPage, stopProcess, waitForOutput } from 
 const bin = coreBin
 const site = fixture
 const SITE_TITLE = "Redact fixture"
-// (goatly's react-versions.e2e uses 8460/8461)
-const serve = 8464
-const develop = 8465
+const serve = await freePort()
+const develop = await freePort()
 
 /** the last span of the unicode page (adjacent text is separated with `<!-- -->`) */
 const UNICODE_TAIL = /✓✓✓ <!-- -->2999<!-- --> 日本語<\/span><\/main>/

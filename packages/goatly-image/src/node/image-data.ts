@@ -243,7 +243,20 @@ export async function generateImageDataWithJobs({
     return images
   }
   if (!primaryFormat) return { imageData: undefined, finished: done() }
-  const images = queue(transformsFor(primaryFormat, options))
+  const otherFormats = [`avif`, `webp`].filter((f) => f !== primaryFormat && formats.has(f))
+  const transforms = [
+    transformsFor(primaryFormat, options),
+    ...otherFormats.map((format) => transformsFor(format, formatOptions(format, args))),
+  ]
+  // The outputs of all the formats as one job (gatsby-plugin-sharp makes one per format): the
+  // addon decodes the source once for them, and runs them side by side, so that a job's longest
+  // output doesn't leave CPUs idle
+  const allImages = queue(transforms.flat())
+  const imagesOf = (index: number) => {
+    const start = transforms.slice(0, index).reduce((sum, t) => sum + t.length, 0)
+    return allImages.slice(start, start + transforms[index]!.length)
+  }
+  const images = imagesOf(0)
   const srcSet = getSrcSet(images)
   const sizes = args.sizes || getSizes(imageSizes.unscaledWidth, layout)
   const primaryIndex =
@@ -264,9 +277,8 @@ export async function generateImageDataWithJobs({
     backgroundColor,
     images: { fallback: { src: primaryImage.src, srcSet, sizes }, sources: [] },
   }
-  for (const format of [`avif`, `webp`]) {
-    if (primaryFormat === format || !formats.has(format)) continue
-    const formatImages = queue(transformsFor(format, formatOptions(format, args)))
+  for (const [i, format] of otherFormats.entries()) {
+    const formatImages = imagesOf(i + 1)
     imageProps.images.sources!.push({
       srcSet: getSrcSet(formatImages),
       type: `image/${format}`,

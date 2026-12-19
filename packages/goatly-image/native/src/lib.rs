@@ -1,9 +1,13 @@
 //! The Node-API addon of @goatly/image: image processing with libvips (through the libvips
 //! crate), for the gatsby-plugin-sharp-compatible API in JavaScript.
 //!
-//! Work runs on a thread pool of its own (one thread per CPU, `GOATLY_IMAGE_THREADS`), not on
-//! libuv's: its four threads also do Node's file system work, which long image jobs would hold up.
-//! The promise is settled from the pool's thread.
+//! Work runs on a thread pool of its own (`GOATLY_IMAGE_THREADS`), not on libuv's: its four
+//! threads also do Node's file system work, which long image jobs would hold up. The promise is
+//! settled from the pool's thread.
+//!
+//! The pool has four threads per CPU: a thread mostly waits while its output's pipeline runs on
+//! libvips' threads (one worker that decodes and resizes, and one that encodes, which take turns),
+//! so with one per CPU, the CPUs were idle about 30% of the time.
 
 mod pipeline;
 mod vips;
@@ -22,7 +26,7 @@ fn threads() -> usize {
     .ok()
     .and_then(|v| v.parse::<usize>().ok())
     .filter(|n| *n > 0)
-    .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    .unwrap_or_else(|| 4 * std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 fn pool() -> &'static rayon::ThreadPool {
@@ -118,6 +122,8 @@ pub struct JsMetadata {
   pub pages: u32,
   /// #rrggbb, when asked for
   pub dominant_color: Option<String>,
+  /// whether every pixel is opaque (no alpha channel, or all of it at its maximum), when asked for
+  pub opaque: Option<bool>,
 }
 
 #[napi(object)]
@@ -125,6 +131,8 @@ pub struct JsMetadataOptions {
   pub fail_on: Option<String>,
   /// also the dominant colour (like sharp's `stats().dominant`): decodes the image
   pub dominant_color: Option<bool>,
+  /// also whether every pixel is opaque (like sharp's `stats().isOpaque`): decodes the image
+  pub opaque: Option<bool>,
 }
 
 fn parse_fail_on(value: Option<String>) -> String {
@@ -252,8 +260,9 @@ pub fn metadata(
 ) -> Result<Object<'_>> {
   let fail_on = parse_fail_on(options.as_ref().and_then(|o| o.fail_on.clone()));
   let with_dominant_color = options.as_ref().and_then(|o| o.dominant_color).unwrap_or(false);
+  let with_opaque = options.as_ref().and_then(|o| o.opaque).unwrap_or(false);
   spawn(env, move || {
-    let m = pipeline::metadata(&input, &fail_on, with_dominant_color)?;
+    let m = pipeline::metadata(&input, &fail_on, with_dominant_color, with_opaque)?;
     Ok(JsMetadata {
       width: m.width,
       height: m.height,
@@ -263,6 +272,7 @@ pub fn metadata(
       density: m.density,
       pages: m.pages,
       dominant_color: m.dominant_color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
+      opaque: m.opaque,
     })
   })
 }

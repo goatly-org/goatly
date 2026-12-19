@@ -35,7 +35,7 @@ flowchart TD
   subgraph dev [develop]
     direction TB
     D1["Vite dev server (middleware mode)<br/>+ module runner for SSR"] --> D2["page-data on demand"]
-    D3["data changes"] --> D4["schema / pages / queries refresh"] --> D5["HMR event"] --> D6["page updates in place"]
+    D3["data changes"] --> D4["schema / pages refresh,<br/>queries whose files or nodes changed"] --> D5["HMR event"] --> D6["page updates in place"]
   end
   B14 --> C1
   B14 --> D1

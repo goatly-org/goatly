@@ -108,16 +108,20 @@ export function Location({ children }: { children: (ctx: LocationContextValue) =
   return <>{children(ctx)}</>
 }
 
-export function ServerLocation({ url, children }: { url: string; children?: ReactNode }) {
+/**
+ * The location of `url` (a path) on the server. The href is absolute, so that
+ * `new URL(location.href)` and `new URL(relative, location.href)` work as in the browser. The
+ * server does not know the site's origin: the href has a placeholder origin, and `origin` and
+ * the host fields stay empty, so that URLs made from them stay relative in the HTML.
+ */
+export function serverLocation(url: string): HistoryLocation {
   const searchIndex = url.indexOf("?")
   const searchExists = searchIndex > -1
-  const pathname = searchExists ? url.substring(0, searchIndex) : url
-  const search = searchExists ? url.substring(searchIndex) : ""
-  const location = {
-    pathname,
-    search,
+  return {
+    pathname: searchExists ? url.substring(0, searchIndex) : url,
+    search: searchExists ? url.substring(searchIndex) : "",
     hash: "",
-    href: url,
+    href: `http://localhost${url}`,
     origin: "",
     protocol: "",
     host: "",
@@ -126,6 +130,10 @@ export function ServerLocation({ url, children }: { url: string; children?: Reac
     state: null,
     key: "initial",
   }
+}
+
+export function ServerLocation({ url, children }: { url: string; children?: ReactNode }) {
+  const location = serverLocation(url)
   return (
     <LocationContext.Provider
       value={{

@@ -1,11 +1,10 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createSelfContainedNodeCodec } from "../src/node/datastore/codec"
-import { removeSite } from "./e2e-helpers"
+import { bin, createSite, removeSite } from "./e2e-helpers"
 
 /**
  * The plugin cache (`cache`) over several builds of a small site whose local plugin records what it
@@ -13,7 +12,6 @@ import { removeSite } from "./e2e-helpers"
  */
 
 const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 
 const PLUGIN = `
 const fs = require("fs")
@@ -41,7 +39,8 @@ exports.sourceNodes = async ({ cache, actions, getNodesByType, createContentDige
 exports.createPages = async ({ getNodesByType }) => {
   log({ api: "createPages", items: getNodesByType("Item").map((node) => node.n).sort() })
   if (process.env.CACHE_PROBE_FAIL) {
-    // (after the cache's write-behind (2 s) committed what sourceNodes wrote)
+    // (after the cache's write-behind (2 s) wrote what sourceNodes wrote: its timer was set
+    // earlier, and Node runs timers in the order they expire, also under load)
     await new Promise((resolve) => setTimeout(resolve, 2500))
     throw new Error("cache-probe: failing build")
   }
@@ -82,26 +81,15 @@ module.exports = {
 }
 `
 
-function createSite(files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-plugin-cache-"))
-  const write = (file: string, content: string) => {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  write("package.json", JSON.stringify({ name: "plugin-cache-site", private: true }))
-  for (const [file, content] of Object.entries(files)) write(file, content)
-  write("src/pages/index.js", `export default function Index() {\n  return <h1>Home</h1>\n}\n`)
-  const modules = path.join(dir, "node_modules")
-  fs.mkdirSync(modules)
-  fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
-  for (const name of ["react", "react-dom"])
-    fs.symlinkSync(
-      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
-      path.join(modules, name),
-      "dir",
-    )
-  return dir
-}
+const newSite = (files: Record<string, string>) =>
+  createSite("plugin-cache", {
+    modules: "goatly",
+    files: {
+      "package.json": JSON.stringify({ name: "plugin-cache-site", private: true }),
+      ...files,
+      "src/pages/index.js": `export default function Index() {\n  return <h1>Home</h1>\n}\n`,
+    },
+  })
 
 const buildSite = (site: string, run: string, env: Record<string, string> = {}) =>
   execFileSync(process.execPath, [bin, "build"], {
@@ -155,7 +143,7 @@ const readTrace = (site: string, run: string) =>
 describe("e2e: plugin cache lifecycle", () => {
   let site: string
   beforeAll(() => {
-    site = createSite({
+    site = newSite({
       "gatsby-config.js": `module.exports = { plugins: ["cache-probe"] }\n`,
       "plugins/cache-probe/package.json": JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
       "plugins/cache-probe/gatsby-node.js": PLUGIN,
@@ -271,7 +259,7 @@ exports.createPages = ({ actions }) => {
 describe("e2e: plugin cache that cannot be opened", () => {
   let site: string
   beforeAll(() => {
-    site = createSite({
+    site = newSite({
       // (BREAK_PLUGIN_CACHE: after the main thread opened the plugin cache's manifest, when it
       // persists the nodes for the query workers, the manifest is changed so that a new connection
       // cannot open it: of another version, and its migration fails on a view named like a table it
@@ -406,7 +394,7 @@ exports.onPostBuild = () => {
 describe("e2e: plugin cache writes of query workers", () => {
   let site: string
   beforeAll(() => {
-    site = createSite({
+    site = newSite({
       "gatsby-config.js": `module.exports = { plugins: ["cache-writer"] }\n`,
       "plugins/cache-writer/package.json": JSON.stringify({
         name: "cache-writer",
@@ -476,7 +464,7 @@ export const query = graphql\`query ($i: Int!) { resolved(i: $i) }\`
 describe("e2e: plugin cache without public/", () => {
   let site: string
   beforeAll(() => {
-    site = createSite({
+    site = newSite({
       "gatsby-config.js": PUBLIC_CONFIG,
       "plugins/public-probe/package.json": JSON.stringify({
         name: "public-probe",
@@ -562,7 +550,7 @@ process.exit(0)`,
 describe("e2e: datastore without load()", () => {
   let site: string
   beforeAll(() => {
-    site = createSite({
+    site = newSite({
       "gatsby-config.js": `module.exports = { plugins: ["cache-probe"] }\n`,
       "plugins/cache-probe/package.json": JSON.stringify({ name: "cache-probe", version: "1.0.0" }),
       "plugins/cache-probe/gatsby-node.js": PLUGIN,

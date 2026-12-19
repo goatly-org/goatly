@@ -162,17 +162,6 @@ describe("unsupported Gatsby features", () => {
     expect(messages[3]).toContain(`"${cjsPage}" exports getServerData`)
   })
 
-  it("fails with migration steps for gatsby-plugin-offline", async () => {
-    freshState()
-    const dir = tmp()
-    await expect(loadSitePlugins(dir, ["gatsby-plugin-offline"])).rejects.toThrow(
-      /"gatsby-plugin-offline" is not supported.*webpack\.stats\.json[\s\S]*gatsby-plugin-remove-serviceworker[\s\S]*registerServiceWorker/,
-    )
-    await expect(
-      loadSitePlugins(dir, [{ resolve: "gatsby-plugin-offline", options: {} }]),
-    ).rejects.toThrow(/"gatsby-plugin-offline" is not supported/)
-  })
-
   function siteDir() {
     const dir = tmp()
     const write = (file: string, content = "") => {

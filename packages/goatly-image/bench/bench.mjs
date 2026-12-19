@@ -87,7 +87,7 @@ function prepareSite(name, photosDir) {
   if (name === "libvips") {
     const pkg = path.join(here, "..")
     const installed = path.join(dir, "node_modules/@goatly/image")
-    const { files, dependencies } = JSON.parse(
+    const { files, dependencies, optionalDependencies } = JSON.parse(
       fs.readFileSync(path.join(pkg, "package.json"), "utf8"),
     )
     fs.mkdirSync(path.join(installed, "native"), { recursive: true })
@@ -102,6 +102,14 @@ function prepareSite(name, photosDir) {
         path.join(dir, "node_modules", dep),
         "dir",
       )
+    // (the libvips package for this platform, which the prebuilt addon loads from next to it, as
+    // a package manager installs the optional dependency that fits)
+    for (const dep of Object.keys(optionalDependencies ?? {})) {
+      const from = path.join(pkg, "node_modules", dep)
+      if (!fs.existsSync(from)) continue
+      fs.mkdirSync(path.dirname(path.join(dir, "node_modules", dep)), { recursive: true })
+      fs.symlinkSync(fs.realpathSync(from), path.join(dir, "node_modules", dep), "dir")
+    }
   }
   const own = path.join(example, "content/photos")
   for (const [from, files] of [
