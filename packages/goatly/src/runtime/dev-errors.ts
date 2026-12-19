@@ -44,7 +44,11 @@ interface HotContext {
 const IMPORT_FAILED_RE =
   /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/
 
+let installed: { reportError(error: unknown): void; pageChanged(): void } | undefined
+
+/** Installs the reporter once: develop's dev-errors-entry does it before the client runs. */
 export function installDevErrorReporter(hot: HotContext, container: Element) {
+  if (installed) return installed
   /** an error was shown since the last update */
   let errorShown = false
   /** a report is on its way to the dev server, whose answer shows it */
@@ -137,10 +141,10 @@ export function installDevErrorReporter(hot: HotContext, container: Element) {
   })
 
   askForErrors()
-  return {
+  return (installed = {
     /** an uncaught error that reached a root option (`onUncaughtError`), not `window` */
     reportError: report,
     /** a navigation in the browser, or new data of the page: it may have other errors now */
     pageChanged: askForErrors,
-  }
+  })
 }
