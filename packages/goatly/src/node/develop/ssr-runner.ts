@@ -1,7 +1,15 @@
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { createServerModuleRunner, type DevEnvironment } from "vite"
-import { ESModulesEvaluator, type ModuleRunner } from "vite/module-runner"
+import {
+  ESModulesEvaluator,
+  EvaluatedModules,
+  ssrImportKey,
+  ssrImportMetaKey,
+  type ModuleRunner,
+  type ModuleRunnerContext,
+} from "vite/module-runner"
+import { missingExportMessage, sitePath } from "./dev-errors"
 
 const nodeRequire = createRequire(import.meta.url)
 
@@ -99,6 +107,41 @@ export function explainExternalLoadError(filepath: string, error: unknown): unkn
 }
 
 class InteropEvaluator extends ESModulesEvaluator {
+  constructor(
+    private root: string,
+    private modules: EvaluatedModules,
+  ) {
+    super()
+  }
+
+  /**
+   * Fails an import of a name that the module does not export, as the build and the browser do:
+   * the name would be undefined (Vite checks only externals, and names no importer). Not for a
+   * module that is still running, in a cycle (its exports are sealed when it ends): `export *`
+   * may add the name later.
+   */
+  override runInlinedModule(context: ModuleRunnerContext, code: string): Promise<any> {
+    const { root, modules } = this
+    const request = context[ssrImportKey]
+    const importer = context[ssrImportMetaKey].filename
+    context[ssrImportKey] = async function checkedImport(dep, metadata) {
+      const exports = await request(dep, metadata && { ...metadata, importedNames: undefined })
+      const missing = Object.isSealed(exports)
+        ? metadata?.importedNames?.find((name) => !(name in exports))
+        : undefined
+      if (!missing) return exports
+      let file = modules.getModuleByUrl(dep)?.file ?? dep
+      if (file.startsWith("file:")) file = fileURLToPath(file)
+      const error = new SyntaxError(
+        missingExportMessage(missing, sitePath(root, file), sitePath(root, importer)),
+      )
+      // (the stack starts at the import, where the overlay shows the code)
+      Error.captureStackTrace(error, checkedImport)
+      throw error
+    }
+    return super.runInlinedModule(context, code)
+  }
+
   override async runExternalModule(filepath: string): Promise<any> {
     let ns: any
     try {
@@ -112,8 +155,10 @@ class InteropEvaluator extends ESModulesEvaluator {
 
 /** Module runner for dev SSR: Vite's default runner, plus CommonJS default-import interop for externals. */
 export function createDevSsrRunner(environment: DevEnvironment): ModuleRunner {
+  const evaluatedModules = new EvaluatedModules()
   return createServerModuleRunner(environment, {
-    evaluator: new InteropEvaluator(),
+    evaluatedModules,
+    evaluator: new InteropEvaluator(environment.config.root, evaluatedModules),
     // (Vite's default relies on process.setSourceMapsEnabled, which Bun has but does not apply to
     // the runner's code: this maps the stacks of errors on both)
     sourcemapInterceptor: "prepareStackTrace",
