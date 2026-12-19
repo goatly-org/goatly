@@ -499,6 +499,7 @@ function addTypeToRootQuery(sc: SchemaComposer<any>, tc: AnyTC) {
 
 async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
   const intermediateSchema = sc.buildSchema()
+  const changed = new Set<AnyTC>()
   const createResolvers = (
     resolvers: Record<string, Record<string, any>>,
     { ignoreNonexistentTypes = false } = {},
@@ -514,6 +515,7 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
       }
       const tc: any = sc.getAnyTC(typeName)
       if (!(tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer)) continue
+      changed.add(tc)
       for (const [fieldName, fieldConfig] of Object.entries(fields)) {
         if (tc.hasField(fieldName)) {
           const original = tc.getFieldConfig(fieldName)
@@ -558,6 +560,11 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
     createResolvers,
     traceId: "initial-createResolvers",
   })
+  // The intermediate schema resolved the fields of its GraphQL types, and the final schema reuses
+  // these types: graphql-compose gives a type its changed fields only in getType(), which the
+  // final build calls for the root and node types, but not for a type that only a field leads to
+  // (an SDL type like `type Img { src: String }`).
+  for (const tc of changed) tc.getType()
 }
 
 function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
