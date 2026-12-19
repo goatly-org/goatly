@@ -604,3 +604,58 @@ describe("gatsby-config prefetch", () => {
     expect(() => normalizeConfig({ prefetch: "hover" })).toThrow(/"prefetch" in gatsby-config/)
   })
 })
+
+describe("page loader: hosted in another server", () => {
+  async function setup({ hosted }: { hosted: boolean }) {
+    vi.resetModules()
+    vi.doMock("virtual:goatly/async-requires", () => ({
+      components: { "component---page": () => Promise.resolve({ default: () => null }) },
+    }))
+    vi.doMock("virtual:goatly/match-paths", () => ({ default: [] }))
+    vi.doMock("virtual:goatly/not-found-pages", () => ({ default: [] }))
+    vi.stubGlobal("__BASE_PATH__", "")
+    vi.stubGlobal("__PATH_PREFIX__", "")
+    vi.stubGlobal("__HOSTED__", hosted)
+    const requests: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requests.push(url)
+        const path = /\/page-data(.*)\/page-data\.json/.exec(url)![1]!
+        // the host's page: it left a marker where the page-data would be
+        if (path === "/astro") return Response.json({ hostPage: true })
+        if (path === "/mine" || path === "/404.html") return Response.json(pageData(path))
+        return new Response("Not found", { status: 404 })
+      }),
+    )
+    const { loader } = await import("../src/runtime/loader")
+    return { loader, requests }
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("has no page for a URL of the host: navigating there loads the document", async () => {
+    const { loader, requests } = await setup({ hosted: true })
+    expect((await loader.loadPage("/mine"))?.page.path).toBe("/mine")
+    // the host's marker: no page (the client runtime then loads the document)
+    expect(await loader.loadPage("/astro")).toBeNull()
+    // a URL neither has: the host answers it too, with its 404 page – not goatly's, rendered here
+    expect(await loader.loadPage("/unknown")).toBeNull()
+    expect(requests).toEqual([
+      "/page-data/mine/page-data.json",
+      "/page-data/astro/page-data.json",
+      "/page-data/unknown/page-data.json",
+    ])
+    // the 404 page of a URL the server answered with it is still loaded (hydrating 404.html)
+    expect((await loader.loadNotFoundPage("/served-as-404"))?.page.path).toBe("/404.html")
+  })
+
+  it("renders its 404 page for unknown URLs when it is not hosted, as Gatsby does", async () => {
+    const { loader } = await setup({ hosted: false })
+    const resources = await loader.loadPage("/unknown")
+    expect(resources?.page.path).toBe("/404.html")
+    expect(resources?.notFound).toBe(true)
+    // (a marker means nothing here: it is no page-data)
+    await expect(loader.loadPage("/astro")).rejects.toThrow()
+  })
+})

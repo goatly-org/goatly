@@ -1,0 +1,10 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "allowJs": true
+  },
+  "include": [".astro/types.d.ts", "astro", "src", "gatsby-config.ts", "gatsby-node.ts"],
+  "exclude": ["dist", "public", ".cache"]
+}

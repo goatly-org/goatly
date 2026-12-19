@@ -1,0 +1,38 @@
+---
+import { ClientRouter } from "astro:transitions"
+import { graphql } from "@goatly/astro/data"
+import Header from "../../src/components/header"
+import Counter from "../../src/components/counter"
+
+const { site, allMarkdownRemark } = await graphql(`
+  {
+    site {
+      siteMetadata {
+        title
+        description
+      }
+    }
+    allMarkdownRemark {
+      totalCount
+    }
+  }
+`)
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>About (Astro)</title>
+    <ClientRouter />
+  </head>
+  <body>
+    <Header client:load />
+    <main>
+      <h1>About (the Astro version)</h1>
+      <p data-testid="description">{site.siteMetadata.description}</p>
+      <p data-testid="post-count">{allMarkdownRemark.totalCount} posts</p>
+      <Counter client:load label="Astro count" />
+      <a href="/legacy/" data-testid="plain-legacy">A plain link to a Gatsby page</a>
+    </main>
+  </body>
+</html>

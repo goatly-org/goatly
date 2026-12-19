@@ -64,6 +64,12 @@
       // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
       "ignoreBinaries": ["brew", "cargo-zigbuild", "rustup"],
     },
+    "packages/goatly-astro": {
+      "tsdown": false,
+      // the package exports, and the runtime modules that the integration gives Astro by path
+      "entry": ["src/{index,data,loader}.ts", "src/runtime/*.{ts,tsx}"],
+      "project": ["src/**", "test/**"],
+    },
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
     "packages/goatly-source-filesystem": {
@@ -104,6 +110,12 @@
       "entry": ["static/*.js"],
       // kitchen-sink's local plugin, in its plugins directory
       "ignoreUnresolved": ["local-products"],
+    },
+    // the Astro bridge's fixture: a Gatsby site that Astro hosts
+    "packages/goatly-astro/test/fixtures/site": {
+      "gatsby": true,
+      // a fragment that a static query spreads by name: Gatsby finds fragments in any source file
+      "entry": ["src/components/fragments.ts"],
     },
     "packages/goatly-mdx/test/fixtures/mdx-blog": {
       "gatsby": true,

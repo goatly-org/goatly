@@ -118,6 +118,38 @@ function pluginEntries(kind: "browser" | "ssr") {
 /** (roughly) whether a .js file contains JSX */
 const JSX_RE = /<\/?[A-Za-z]|<>/
 
+/** whether `file` is a `.js` file whose code may contain JSX (see {@link compileJsxInJs}) */
+export function mayHaveJsxInJs(file: string, code: string): boolean {
+  return /\.(m|c)?js$/.test(file) && JSX_RE.test(code)
+}
+
+/**
+ * Compiles the JSX of a `.js` file, as Gatsby does for the site's sources (Vite only parses JSX in
+ * .jsx/.tsx). `dev`: the development JSX runtime; `refresh`: React Fast Refresh (browser code of
+ * the dev server).
+ */
+export async function compileJsxInJs(
+  code: string,
+  file: string,
+  options: Pick<GoatlyPluginContext, "jsxRuntime" | "jsxImportSource"> & {
+    dev?: boolean
+    refresh?: boolean
+    sourcemap?: boolean
+  },
+): Promise<{ code: string; map?: any }> {
+  const out = await transformWithOxc(code, file, {
+    lang: "jsx",
+    sourcemap: options.sourcemap,
+    jsx: {
+      runtime: options.jsxRuntime === "classic" ? "classic" : "automatic",
+      importSource: options.jsxImportSource,
+      development: options.dev,
+      refresh: options.refresh ? {} : undefined,
+    },
+  } as any)
+  return { code: out.code, map: out.map }
+}
+
 /**
  * For Vite's dependency scanner (`optimizeDeps.rolldownOptions.plugins`): compiles JSX in the `.js`
  * files that the goatly plugin compiles too (site sources, themes, npm plugins). Otherwise the
@@ -135,14 +167,7 @@ export function scanJsxInJsPlugin(
         const file = slash(id)
         if (!isSourceFile(file, pluginDirs) || !JSX_RE.test(code)) return null
         try {
-          const out = await transformWithOxc(code, file, {
-            lang: "jsx",
-            jsx: {
-              runtime: jsx.jsxRuntime === "classic" ? "classic" : "automatic",
-              importSource: jsx.jsxImportSource,
-            },
-          } as any)
-          return { code: out.code }
+          return { code: (await compileJsxInJs(code, file, jsx)).code }
         } catch {
           return null // not JSX after all (e.g. `a <b` in plain JavaScript)
         }
@@ -657,17 +682,13 @@ export function goatlyTransformPlugins(ctx: GoatlyPluginContext): Plugin[] {
         const file = id.split("?")[0]!
         if (!isUserFile(file) || !JSX_RE.test(code)) return null
         const isClient = (this as any).environment?.config?.consumer !== "server"
-        const out = await transformWithOxc(code, file, {
-          lang: "jsx",
+        return compileJsxInJs(code, file, {
+          jsxRuntime: ctx.jsxRuntime,
+          jsxImportSource: ctx.jsxImportSource,
+          dev: isServe,
+          refresh: isServe && isClient,
           sourcemap: true,
-          jsx: {
-            runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
-            importSource: ctx.jsxImportSource,
-            development: isServe,
-            refresh: isServe && isClient ? {} : undefined,
-          },
-        } as any)
-        return { code: out.code, map: out.map }
+        })
       },
     },
   })

@@ -1,6 +1,13 @@
 import fs from "node:fs"
 
 /**
+ * What stands where the page-data of a page would be when the page is a host's own (goatly runs
+ * inside another server, see `node/host.ts`): the page loader (`runtime/loader.ts`) then has no
+ * page for the URL and navigating to it loads the document, without a failed request.
+ */
+export const HOST_PAGE_DATA = '{"hostPage":true}'
+
+/**
  * The start of page-data.json as render workers write it, up to the page's query result: the
  * result follows as the JSON text the query produced, so it can be taken out of the file again
  * without parsing (`readPageDataResult`).

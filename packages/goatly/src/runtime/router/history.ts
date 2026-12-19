@@ -43,7 +43,10 @@ export interface HistorySource {
   removeEventListener(name: string, fn: () => void): void
 }
 
-function getLocation(source: HistorySource): HistoryLocation {
+/** The location of a history source (`window`, or anything with its `location` and `history.state`). */
+export function getLocation(
+  source: Pick<HistorySource, "location"> & { history: { state: any } },
+): HistoryLocation {
   const {
     search,
     hash,

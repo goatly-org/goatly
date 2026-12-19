@@ -20,6 +20,7 @@ import type * as React from "react"
 import {
   createHistory,
   createMemorySource,
+  getLocation,
   globalHistory,
   type HistoryLocation,
   type NavigateOptions,
@@ -27,6 +28,7 @@ import {
 import { match, pick, resolve, insertParams } from "./utils"
 
 export { createHistory, createMemorySource, globalHistory, match, pick, resolve, insertParams }
+export { getLocation }
 export type { HistoryLocation, NavigateOptions }
 export type WindowLocation<S = unknown> = HistoryLocation & { state: S }
 
@@ -46,8 +48,22 @@ export function setNavigateImplementation(fn: NavigateFn) {
 
 export const navigate: NavigateFn = (to, options) => navigateImpl(to, options)
 
+let ambientLocation: (() => HistoryLocation | undefined) | undefined
+
+/**
+ * The location of components outside of a `LocationProvider`, read when they render (default: the
+ * history's location). goatly's own app always renders inside a provider. A host that renders
+ * components of the site itself (e.g. as islands of its pages, see @goatly/astro) sets it: on the
+ * server the URL of the request being rendered, in the browser the document's.
+ */
+export function setAmbientLocation(fn: (() => HistoryLocation | undefined) | undefined) {
+  ambientLocation = fn
+}
+
 export const LocationContext = createContext<LocationContextValue>({
-  location: globalHistory.location,
+  get location() {
+    return ambientLocation?.() ?? globalHistory.location
+  },
   navigate,
 })
 LocationContext.displayName = "Location"
