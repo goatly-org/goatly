@@ -39,7 +39,7 @@ export function createFileNodeFromBuffer(
     let filename = (await cache.get(cacheId(hash))) as string | undefined
     if (!filename) {
       if (typeof ext === `undefined`) {
-        const { fileTypeFromBuffer } = await import(`file-type/node`)
+        const { fileTypeFromBuffer } = await import(`file-type`)
         const type = await fileTypeFromBuffer(buffer)
         ext = type ? `.${type.ext}` : `.bin`
       }

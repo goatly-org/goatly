@@ -372,7 +372,7 @@ async function download(
   if (response.status === 200) {
     if (!ext) {
       // the extension that the content tells (file-type, as gatsby-core-utils)
-      const { fileTypeFromFile } = await import(`file-type/node`)
+      const { fileTypeFromFile } = await import(`file-type`)
       const type = await fileTypeFromFile(tmp)
       if (type) {
         ext = `.${type.ext}`
