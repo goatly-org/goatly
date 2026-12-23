@@ -96,8 +96,11 @@ package also needs a changeset (see "Versions and releases").
 
 ## Cross-platform and Bun
 
-- CI also builds and tests on Windows, on Bun (Linux and Windows), and on macOS when started by
-  hand. Code must run on all of them under both Node and Bun.
+- CI on a pull request runs on Linux, with Node and Bun. Windows (Node and Bun) and macOS run on the
+  release pull request, and when CI is started by hand: do that for a change that touches files,
+  paths or processes. Code must run on all of them under both Node and Bun.
+- A new job in `.github/workflows/ci.yml` goes into the `needs` of its `ci-passed` job, the check
+  that a pull request needs to be merged.
 - Don't assume Linux semantics: paths, line endings (LF is enforced by `.gitattributes`), and
   deleting or renaming files that another handle holds open. Use the helpers in
   `packages/goatly/src/node/utils/fs-retry.ts` for those file operations.
