@@ -142,8 +142,8 @@ in; another browser asks for the one-time code it prints.
 
 ![The panel over a saved store](images/devtools/datastore-offline.png)
 
-The note at the top says how the store was last saved: by a completed build, or by develop or a
-build that did not finish.
+The note at the top names the folder and the goatly version that wrote the store. It also says so when
+the store was last saved by develop or by a build that did not finish.
 
 ### Commands
 
@@ -166,13 +166,14 @@ File               3      4
 MarkdownRemark     3      5
 Site               1      2
 SiteBuildMetadata  1      1
+SitePage           8      6
 SitePlugin         7      0
 
 $ goatly-devtools nodes staging --type MarkdownRemark
 ID                                    TYPE            PARENT                                DIGEST        OFFSET  SIZE
-ea6d66ff-558c-5e14-98f1-99a861c2e360  MarkdownRemark  ff637d7a-3e23-5cce-8f12-48ad4007b726  9d33545555d9  8,188   671
-60ee378c-0a34-5e73-b44a-4cadf3c4e0ad  MarkdownRemark  8da4178c-3bca-5d86-a65a-67ccdb2c2a65  287bf2ae24b2  8,859   569
-d0074dcb-f8a4-544f-891e-74d50b93aa89  MarkdownRemark  9b9b1ea8-27ce-537c-9889-7fbbf5dda9ea  c86ed839c559  9,428   788
+ea6d66ff-558c-5e14-98f1-99a861c2e360  MarkdownRemark  ff637d7a-3e23-5cce-8f12-48ad4007b726  9d33545555d9  8,264   671
+d0074dcb-f8a4-544f-891e-74d50b93aa89  MarkdownRemark  9b9b1ea8-27ce-537c-9889-7fbbf5dda9ea  c86ed839c559  8,935   788
+60ee378c-0a34-5e73-b44a-4cadf3c4e0ad  MarkdownRemark  8da4178c-3bca-5d86-a65a-67ccdb2c2a65  287bf2ae24b2  9,723   569
 rows 1–3 of 3
 
 $ goatly-devtools get staging ea6d66ff-558c-5e14-98f1-99a861c2e360 --path frontmatter
@@ -182,7 +183,7 @@ owner     gatsby-transformer-remark
 digest    9d33545555d91ab7a781634be10d83d4 (index and contentDigest agree)
 parent    ff637d7a-3e23-5cce-8f12-48ad4007b726 (File)
 children  0
-record    offset 8,188, 671 bytes
+record    offset 8,264, 671 bytes (segment-my0nqmc1-67f9894e at 8,264)
 path      ["frontmatter"]
 
 {
