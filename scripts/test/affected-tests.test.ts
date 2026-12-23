@@ -318,6 +318,7 @@ describe("affected tests: what a change selects", () => {
         ".changeset/quick-goats-run.md",
         ".changeset/config.json",
         ".github/workflows/publish.yml",
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".oxlintrc.json",
         ".oxfmtrc.json",
         "knip.jsonc",

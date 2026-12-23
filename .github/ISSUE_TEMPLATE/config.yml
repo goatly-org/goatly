@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Gatsby compatibility
+    url: https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md
+    about: What is different from Gatsby, the supported APIs, and what is not supported.
+  - name: Documentation
+    url: https://github.com/goatly-org/goatly/blob/develop/docs/README.md
+    about: Installation, configuration, features, and guides.

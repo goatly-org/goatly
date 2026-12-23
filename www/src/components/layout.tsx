@@ -1,10 +1,22 @@
-import { useEffect, type ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Link, graphql, useStaticQuery, withPrefix } from "goatly"
 import { useReveal } from "./in-view"
 import { Wordmark } from "./wordmark"
 
 export const GITHUB = "https://github.com/goatly-org/goatly"
 const NPM = "https://www.npmjs.com/package/goatly"
+
+/** the pages of the header, the mobile menu and the footer */
+const PAGES = [
+  { title: "Home", to: "/" },
+  { title: "Features", to: "/features/" },
+  { title: "Docs", to: "/docs/" },
+  { title: "Compatibility", to: "/compatibility/" },
+  { title: "Benchmarks", to: "/benchmarks/" },
+]
+
+/** the width of the header, and of the pages with a sidebar */
+export const shell = "mx-auto max-w-[88rem] px-6"
 
 export const link =
   "underline underline-offset-3 hover:decoration-hat focus-visible:outline-2 focus-visible:outline-hat"
@@ -110,9 +122,64 @@ function useGoatReactions() {
   }, [])
 }
 
+/** the pages below lg, where the header has no room for them */
+function MobileMenu({ pathname, version }: { pathname: string; version: string }) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  // a link of the menu doesn't reload the page: close it
+  useEffect(() => {
+    menu.current!.open = false
+  }, [pathname])
+  useEffect(() => {
+    const close = (event: KeyboardEvent | PointerEvent) => {
+      const { current } = menu
+      if (!current?.open) return
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape") return
+        current.querySelector("summary")!.focus()
+      } else if (current.contains(event.target as Node)) return
+      current.open = false
+    }
+    document.addEventListener("keydown", close)
+    document.addEventListener("pointerdown", close)
+    return () => {
+      document.removeEventListener("keydown", close)
+      document.removeEventListener("pointerdown", close)
+    }
+  }, [])
+  return (
+    <details ref={menu} className="site-menu lg:hidden">
+      <summary aria-label="Menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path className="site-menu-open" d="M3 6 H21 M3 12 H21 M3 18 H21" />
+          <path className="site-menu-close" d="M5 5 L19 19 M19 5 L5 19" />
+        </svg>
+      </summary>
+      <div className="site-menu-panel">
+        <ul>
+          {PAGES.map((page) => (
+            <li key={page.to}>
+              <Link to={page.to} partiallyActive={page.to !== "/"} activeClassName="is-active">
+                {page.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <p>
+          <a href={NPM} className={link}>
+            v{version} on npm
+          </a>
+        </p>
+      </div>
+    </details>
+  )
+}
+
 export default function Layout({ children, pathname }: { children: ReactNode; pathname: string }) {
   // the homepage has the big goat, which climbs into the header while scrolling
   const isHome = pathname === withPrefix("/")
+  // the pages with a sidebar are as wide as the header
+  const isWide =
+    pathname.startsWith(withPrefix("/docs/")) || pathname === withPrefix("/compatibility/")
   useClimbProgress(isHome)
   useGoatReactions()
   useReveal(pathname)
@@ -128,16 +195,25 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
   const { version } = site.siteMetadata
   return (
     <>
+      <a href="#content" className="skip-link">
+        Skip to content
+      </a>
       <header className="site-header fixed inset-x-0 top-0 z-10 bg-cream/85 backdrop-blur dark:bg-charcoal/85">
-        <nav className="mx-auto grid max-w-5xl grid-cols-[1fr_auto_1fr] items-center gap-6 px-6 py-4">
-          <div className="flex items-center gap-6">
-            <a
-              href={NPM}
-              aria-label={`goatly ${version} on npm`}
-              className="version px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat"
-            >
-              v{version}
-            </a>
+        <nav
+          aria-label="Main"
+          className={`${shell} grid grid-cols-[1fr_auto_1fr] items-center gap-6 py-4`}
+        >
+          <div>
+            <MobileMenu pathname={pathname} version={version} />
+            <ul className="site-nav hidden lg:flex">
+              {PAGES.map((page) => (
+                <li key={page.to}>
+                  <Link to={page.to} partiallyActive={page.to !== "/"} activeClassName="is-active">
+                    {page.title}
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </div>
           <Link
             to="/"
@@ -147,6 +223,13 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
             <Wordmark variant={isHome ? "rise" : "static"} className="block h-9 w-auto" />
           </Link>
           <div className="flex items-center justify-end gap-6">
+            <a
+              href={NPM}
+              aria-label={`goatly ${version} on npm`}
+              className="version hidden px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums hover:border-hat focus-visible:outline-2 focus-visible:outline-hat lg:block"
+            >
+              v{version}
+            </a>
             <a href={GITHUB} className={link}>
               GitHub
             </a>
@@ -154,17 +237,34 @@ export default function Layout({ children, pathname }: { children: ReactNode; pa
         </nav>
       </header>
 
-      <div className="pt-17">
+      <div id="content" className="pt-17">
         {children}
-        <footer className="mx-auto max-w-5xl px-6">
-          <p className="site-footer">
-            Static sites only (SSG). Built with goatly, TanStack Redact and Tailwind CSS.
-            <br />
-            <a href={GITHUB} className={link}>
-              goatly-org/goatly
-            </a>{" "}
-            · MIT
-          </p>
+        <footer className={isWide ? shell : "mx-auto max-w-5xl px-6"}>
+          <div className="site-footer">
+            <ul>
+              {PAGES.slice(1).map((page) => (
+                <li key={page.to}>
+                  <Link to={page.to} className={link}>
+                    {page.title}
+                  </Link>
+                </li>
+              ))}
+              <li>
+                <a href={GITHUB} className={link}>
+                  GitHub
+                </a>
+              </li>
+              <li>
+                <a href={NPM} className={link}>
+                  npm
+                </a>
+              </li>
+            </ul>
+            <p>
+              Static sites only (SSG). Built with goatly, TanStack Redact and Tailwind CSS. MIT
+              licensed.
+            </p>
+          </div>
         </footer>
       </div>
     </>

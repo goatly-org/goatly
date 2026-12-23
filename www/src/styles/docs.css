@@ -1,0 +1,838 @@
+/*
+ * The pages below the homepage: the menu of the header, the docs and their Markdown (.prose), and
+ * the charts of the benchmarks. Imported by global.css.
+ */
+
+@layer base {
+  html {
+    /* links to a section stop below the fixed header */
+    scroll-padding-top: 6rem;
+  }
+  /* the pages to read stand on a plain sheet, without the grid */
+  body:has(.doc-layout, .docs-index) {
+    background-image: none;
+  }
+  [hidden] {
+    display: none !important;
+  }
+}
+
+@layer components {
+  .skip-link {
+    @apply fixed top-3 left-3 z-20 bg-hat px-4 py-2 font-bold text-charcoal not-focus:sr-only;
+    border: 2px solid var(--color-charcoal);
+    border-radius: var(--corner);
+  }
+
+  /* the pages in the header: the one that is open is underlined on the line of the header */
+  .site-nav {
+    gap: 1.5rem;
+    & a {
+      @apply relative block py-1 text-[0.9375rem] font-medium focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-hat;
+    }
+    & a:is(:hover, .is-active)::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 -1.125rem;
+      height: 5px;
+      background: var(--line);
+    }
+    & a.is-active::after {
+      background: var(--color-hat);
+    }
+  }
+
+  /* below lg: a button that opens the pages below the header */
+  .site-menu {
+    & summary {
+      @apply -m-2 block w-10 cursor-pointer list-none p-2 focus-visible:outline-2 focus-visible:outline-hat;
+      &::-webkit-details-marker {
+        display: none;
+      }
+    }
+    & svg {
+      display: block;
+      width: 1.5rem;
+      height: 1.5rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.5;
+      stroke-linecap: round;
+    }
+    &[open] .site-menu-open,
+    &:not([open]) .site-menu-close {
+      display: none;
+    }
+  }
+  .site-menu-panel {
+    @apply absolute inset-x-0 top-full bg-cream px-6 pt-2 pb-6 dark:bg-charcoal;
+    border-bottom: 2px solid var(--line);
+    & li {
+      border-bottom: 1px solid color-mix(in oklab, currentColor 18%, transparent);
+    }
+    & li a {
+      @apply block py-3 text-lg font-medium focus-visible:outline-2 focus-visible:outline-hat;
+    }
+    & a.is-active {
+      box-shadow: inset 5px 0 0 var(--color-hat);
+      padding-left: 1rem;
+      font-weight: 700;
+    }
+    & p {
+      @apply mt-5 font-mono text-sm;
+    }
+  }
+
+  .site-footer ul {
+    @apply mb-4 flex flex-wrap gap-x-5 gap-y-2;
+  }
+
+  /* the title of a page (components/page-head.tsx) */
+  .page-head {
+    margin-bottom: 3rem;
+  }
+  .page-title {
+    font-size: clamp(2.5rem, 7vw, 4.5rem);
+    line-height: 0.95;
+  }
+
+  /* the sidebar, the page, and its sections */
+  .doc-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 1.5rem 5rem;
+    @variant lg {
+      grid-template-columns: 15rem minmax(0, 1fr);
+      column-gap: 3.5rem;
+      padding-top: 0;
+    }
+    @variant xl {
+      grid-template-columns: 15rem minmax(0, 46rem) 14rem;
+      justify-content: space-between;
+    }
+    & main {
+      @variant lg {
+        padding-top: 2.5rem;
+      }
+    }
+  }
+  .doc-layout-wide {
+    padding-top: 0;
+    @variant xl {
+      grid-template-columns: 15rem minmax(0, 1fr);
+    }
+    & main {
+      padding-top: 0;
+    }
+  }
+  .doc-sidebar {
+    @apply sticky top-17 self-start overflow-y-auto overscroll-contain py-10 text-sm;
+    max-height: calc(100svh - 4.25rem);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, currentColor 25%, transparent) transparent;
+    .doc-layout-wide & {
+      padding-top: 0;
+      top: 7rem;
+      max-height: calc(100svh - 7rem);
+    }
+  }
+  .docs-nav {
+    @apply grid gap-7;
+  }
+  .docs-nav,
+  .toc {
+    & h2 {
+      @apply mb-2 font-mono text-xs font-bold tracking-[0.06em] uppercase;
+    }
+    & li {
+      border-left: 2px solid color-mix(in oklab, currentColor 15%, transparent);
+    }
+    & a {
+      @apply -ml-0.5 block py-1 pr-2 pl-3.5 text-slate hover:text-charcoal focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-hat dark:text-horn dark:hover:text-cream;
+      border-left: 2px solid transparent;
+    }
+    & a:is(.is-active, [aria-current="true"]) {
+      @apply font-bold text-charcoal dark:text-cream;
+      border-left: 5px solid var(--color-hat);
+      padding-left: calc(0.875rem - 3px);
+    }
+  }
+  .toc [data-depth="3"] a {
+    padding-left: 1.75rem;
+    &[aria-current="true"] {
+      padding-left: calc(1.75rem - 3px);
+    }
+  }
+  /* the sidebar and the sections on narrow screens */
+  .doc-menu {
+    @apply mb-4 bg-paper dark:bg-shadow;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+    & > summary {
+      @apply cursor-pointer px-4 py-2.5 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat;
+    }
+    & > nav {
+      padding: 0.5rem 1rem 1.25rem;
+    }
+    /* the summary is the title */
+    & > .toc h2 {
+      display: none;
+    }
+  }
+  main > .doc-menu {
+    margin: 1.5rem 0 0;
+  }
+  .doc-group {
+    @apply mt-6 mb-3 font-mono text-xs font-bold tracking-[0.06em] text-slate uppercase lg:mt-0 dark:text-horn;
+  }
+  .doc-title {
+    font-size: clamp(2rem, 5vw, 2.75rem);
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .doc-source {
+    @apply mt-14 text-sm text-slate dark:text-horn;
+  }
+  .doc-neighbours {
+    @apply mt-6 grid gap-4 sm:grid-cols-2;
+    & a {
+      @apply block bg-paper px-5 py-4 font-bold hover:border-hat focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat dark:bg-shadow;
+      border: 2px solid var(--line);
+      border-radius: var(--corner);
+    }
+    & span {
+      @apply block text-sm font-normal text-slate dark:text-horn;
+    }
+    & a[rel="next"] {
+      @apply text-right sm:col-start-2;
+    }
+  }
+
+  /* all docs (pages/docs/index.tsx) */
+  .docs-index {
+    @apply grid gap-14;
+    & section {
+      @apply grid gap-5 lg:grid-cols-[15rem_1fr] lg:gap-14;
+      padding-top: 1.25rem;
+      border-top: 2px solid var(--line);
+    }
+    & h2 {
+      @apply text-xl font-extrabold;
+    }
+    & ul {
+      @apply grid gap-x-8 gap-y-1 md:grid-cols-2;
+    }
+    & a {
+      @apply -mx-3 block rounded-md px-3 py-2.5 hover:bg-paper focus-visible:outline-2 focus-visible:outline-hat dark:hover:bg-shadow;
+      &:hover strong {
+        text-decoration: underline;
+        text-decoration-color: var(--color-hat);
+        text-decoration-thickness: 2px;
+        text-underline-offset: 3px;
+      }
+    }
+    & span {
+      @apply mt-0.5 block text-[0.9375rem] text-slate dark:text-horn;
+    }
+  }
+
+  /* the search of the compatibility tables */
+  .filter {
+    @apply top-17 z-1 -mx-1 mb-8 grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 bg-cream px-1 py-3 sm:sticky sm:grid-cols-[auto_1fr_6rem] dark:bg-charcoal;
+    & label {
+      @apply font-bold;
+    }
+    & input {
+      @apply order-last col-span-2 min-w-0 bg-paper px-3 py-2 font-mono text-base placeholder:text-slate/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hat dark:bg-shadow sm:order-none sm:col-span-1 dark:placeholder:text-horn/60;
+      border: 2px solid var(--line);
+      border-radius: var(--corner);
+    }
+    & p {
+      @apply text-sm text-slate tabular-nums dark:text-horn;
+    }
+  }
+}
+
+/* the HTML of the Markdown files */
+.prose {
+  --rule: color-mix(in oklab, currentColor 18%, transparent);
+  margin-top: 1.75rem;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+
+  & > * + * {
+    margin-top: 1.125rem;
+  }
+  & :is(h2, h3, h4) {
+    position: relative;
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  & > h2 {
+    margin-top: 3.25rem;
+    padding-top: 1.25rem;
+    border-top: 2px solid var(--line);
+    font-size: 1.625rem;
+  }
+  & > h2:first-child {
+    margin-top: 0;
+  }
+  & > h3 {
+    margin-top: 2.25rem;
+    font-size: 1.25rem;
+  }
+  & > h4 {
+    margin-top: 1.75rem;
+    font-size: 1.0625rem;
+  }
+  & > :is(h2, h3, h4) + * {
+    margin-top: 0.75rem;
+  }
+  & a:not(.anchor) {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+    &:hover {
+      text-decoration-color: var(--color-hat);
+      text-decoration-thickness: 2px;
+    }
+  }
+  & a:focus-visible {
+    outline: 2px solid var(--color-hat);
+    outline-offset: 2px;
+  }
+  /* the link to a section, next to its title */
+  & .anchor {
+    margin-left: 0.4em;
+    color: var(--color-hat-shade);
+    font-weight: 700;
+    opacity: 0;
+  }
+  & :is(h2, h3, h4):hover .anchor,
+  & .anchor:focus-visible {
+    opacity: 1;
+  }
+  & strong {
+    font-weight: 700;
+  }
+  & :is(ul, ol) {
+    padding-left: 1.375rem;
+  }
+  & ul {
+    list-style: square;
+  }
+  & ol {
+    list-style: decimal;
+  }
+  & li + li,
+  & li > :is(ul, ol) {
+    margin-top: 0.375rem;
+  }
+  & li > * + p,
+  & li > .code-block {
+    margin-top: 0.75rem;
+  }
+  & li::marker {
+    color: var(--color-slate);
+    @variant dark {
+      color: var(--color-horn);
+    }
+  }
+  & blockquote {
+    padding: 0.875rem 1.25rem;
+    border-left: 5px solid var(--color-hat);
+    background: var(--color-paper);
+    @variant dark {
+      background: var(--color-shadow);
+    }
+    & > * + * {
+      margin-top: 0.75rem;
+    }
+  }
+  & hr {
+    border-top: 2px solid var(--line);
+  }
+  & img {
+    max-width: 100%;
+    height: auto;
+    border: 2px solid var(--line);
+    border-radius: var(--corner);
+  }
+  & :not(pre) > code {
+    padding: 0.125em 0.35em;
+    border-radius: 4px;
+    background: color-mix(in oklab, currentColor 9%, transparent);
+    font-size: 0.875em;
+  }
+}
+
+/* tables scroll sideways where they don't fit */
+.table-scroll {
+  overflow-x: auto;
+  & table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  & :is(th, td) {
+    padding: 0.625rem 1rem 0.625rem 0;
+    border-bottom: 1px solid color-mix(in oklab, currentColor 18%, transparent);
+    text-align: left;
+    vertical-align: top;
+  }
+  & :is(th, td):last-child {
+    padding-right: 0;
+  }
+  & :is(th, td)[style*="right"] {
+    font-variant-numeric: tabular-nums;
+  }
+  & thead th {
+    border-bottom: 2px solid var(--line);
+    font-weight: 700;
+  }
+}
+.prose td:first-child {
+  min-width: 9rem;
+}
+
+/* the tables of the compatibility page have the same columns, one below the other */
+.prose-wide {
+  margin-top: 0;
+  /* below the header and the search, which stays below it */
+  @variant sm {
+    & :is(h2, h3) {
+      scroll-margin-top: 3.5rem;
+    }
+  }
+  /* (not the first one, which explains the statuses) */
+  & table:has(td:nth-child(3)) {
+    min-width: 40rem;
+    table-layout: fixed;
+    & :is(th, td):first-child {
+      width: 32%;
+      overflow-wrap: anywhere;
+    }
+    & :is(th, td):nth-child(2) {
+      width: 9.5rem;
+    }
+  }
+}
+.status {
+  --status: var(--color-slate);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  font-weight: 600;
+  white-space: nowrap;
+  &::before {
+    content: "";
+    flex: none;
+    width: 0.7em;
+    height: 0.7em;
+    border: 2px solid var(--status);
+    border-radius: 50%;
+    background: var(--status);
+  }
+  &[data-status="supported"] {
+    --status: #2e7d4f;
+  }
+  &[data-status="partly"] {
+    --status: #b87900;
+    &::before {
+      background: linear-gradient(90deg, var(--status) 50%, transparent 50%);
+    }
+  }
+  &[data-status="no-effect"]::before {
+    background: none;
+  }
+  &[data-status="not-supported"] {
+    --status: #b3372b;
+    &::before {
+      border-radius: 1px;
+    }
+  }
+  &[data-status="added"] {
+    --status: #2f6fa8;
+    &::before {
+      border-radius: 1px;
+      rotate: 45deg;
+      scale: 0.85;
+    }
+  }
+  @variant dark {
+    --status: #a3a8af;
+    &[data-status="supported"] {
+      --status: #63bd88;
+    }
+    &[data-status="partly"] {
+      --status: #ffb800;
+    }
+    &[data-status="not-supported"] {
+      --status: #ef7d6f;
+    }
+    &[data-status="added"] {
+      --status: #7ab5e6;
+    }
+  }
+}
+
+/* code (markdown/remark.ts), on the charcoal of the logo in light mode too */
+.code-block {
+  overflow-x: auto;
+  padding: 1rem 1.25rem;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  background: var(--color-charcoal);
+  color: var(--color-cream);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  tab-size: 2;
+  @variant dark {
+    background: var(--color-night);
+    border-color: var(--color-edge);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-hat);
+    outline-offset: 2px;
+  }
+  & .token {
+    &:is(.comment, .prolog) {
+      color: #a29a8c;
+    }
+    &:is(.keyword, .rule, .important, .tag, .atrule, .key) {
+      color: var(--color-hat);
+    }
+    &:is(.string, .template-string, .attr-value) {
+      color: #b5d6a3;
+    }
+    &:is(.number, .boolean, .constant, .symbol) {
+      color: #f2ab82;
+    }
+    &:is(.function, .class-name, .builtin) {
+      color: #a8cde6;
+    }
+    &:is(.property, .attr-name, .parameter, .variable) {
+      color: var(--color-ear);
+    }
+    /* code inside of template strings and JSX */
+    &:is(.interpolation, .plain-text, .script) {
+      color: var(--color-cream);
+    }
+    &:is(.punctuation, .operator) {
+      color: var(--color-horn);
+    }
+  }
+}
+
+/* the diagrams (markdown/remark.ts): beautiful-mermaid reads these variables */
+.mermaid {
+  overflow-x: auto;
+  padding: 1rem;
+  border: 2px solid var(--line);
+  border-radius: var(--corner);
+  background: var(--bg);
+  --bg: var(--color-paper);
+  --fg: var(--color-charcoal);
+  --node: color-mix(in oklab, var(--color-hat) 14%, var(--bg));
+  @variant dark {
+    --bg: var(--color-shadow);
+    --fg: var(--color-cream);
+    --node: var(--color-charcoal);
+  }
+  & svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-inline: auto;
+    font-family: var(--font-sans);
+    --_text: var(--fg);
+    --_text-sec: color-mix(in oklab, var(--fg) 85%, var(--bg));
+    --_text-muted: color-mix(in oklab, var(--fg) 75%, var(--bg));
+    --_text-faint: color-mix(in oklab, var(--fg) 60%, var(--bg));
+    --_line: color-mix(in oklab, var(--fg) 60%, var(--bg));
+    --_arrow: var(--fg);
+    --_node-fill: var(--node);
+    --_node-stroke: color-mix(in oklab, var(--fg) 65%, var(--bg));
+    --_group-fill: var(--bg);
+    --_group-hdr: color-mix(in oklab, var(--fg) 7%, var(--bg));
+    --_inner-stroke: color-mix(in oklab, var(--fg) 14%, var(--bg));
+    --_key-badge: color-mix(in oklab, var(--fg) 12%, var(--bg));
+  }
+  & .xychart-grid {
+    fill: none;
+  }
+  & .xychart-bar {
+    fill: var(--color-hat);
+    stroke: var(--line);
+    stroke-width: 1.5;
+  }
+  & .xychart-label {
+    fill: var(--_text-muted);
+  }
+  & .xychart-axis-title {
+    fill: var(--_text-sec);
+  }
+  & .xychart-title {
+    fill: var(--fg);
+  }
+}
+
+/* the MDX files in src/pages (components/mdx-page.tsx) */
+.mdx-page {
+  margin-top: -1.5rem;
+  & > p {
+    max-width: 44rem;
+  }
+  /* the first paragraph introduces the page */
+  & > p:first-child {
+    max-width: 42rem;
+    color: color-mix(in oklab, currentColor 78%, transparent);
+    font-size: 1.125rem;
+  }
+  & > h2 {
+    margin-top: 4.5rem;
+    font-size: 1.875rem;
+  }
+}
+
+/* the features by group, with links to each (components/features.tsx) */
+.feature-index {
+  @apply grid gap-8 sm:grid-cols-2 lg:grid-cols-4;
+  .prose > & {
+    margin-top: 2.75rem;
+  }
+  & p {
+    margin-bottom: 0.625rem;
+    font-weight: 700;
+  }
+  & ul {
+    padding: 0;
+    list-style: none;
+  }
+  & li a {
+    @apply text-[0.9375rem] text-slate dark:text-horn;
+    &:not(:hover) {
+      text-decoration: none;
+    }
+  }
+}
+
+/* a feature: its text, and next to it its code */
+.feature {
+  padding-block: 2rem;
+  & + & {
+    margin-top: 0;
+    border-top: 1px solid var(--rule);
+  }
+  & > * + * {
+    margin-top: 0.75rem;
+  }
+  & h3 {
+    font-size: 1.25rem;
+  }
+  @variant lg {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 9fr);
+    column-gap: 2rem;
+    align-items: start;
+    & > * {
+      grid-column: 1;
+    }
+    & > .code-block {
+      grid-column: 2;
+      grid-row: 1 / span 10;
+      margin-top: 0;
+      padding-inline: 1rem;
+      font-size: 0.8125rem;
+    }
+  }
+}
+
+/* the charts of the benchmarks (components/bars.tsx) */
+.prose > :is(.chart, .chart-grid) {
+  margin-top: 2rem;
+}
+.chart-grid {
+  @apply grid gap-6 md:grid-cols-3;
+}
+.chart {
+  --gatsby: var(--color-slate);
+  @variant dark {
+    --gatsby: #8b9099;
+  }
+  /* (not the lists of the text around it) */
+  & ul {
+    padding: 0;
+    list-style: none;
+  }
+  & li > ul {
+    margin-top: 0;
+  }
+  & figcaption {
+    margin-bottom: 1.25rem;
+    font-weight: 700;
+  }
+}
+.chart-note {
+  @apply mt-5 text-sm text-slate dark:text-horn;
+}
+.bars > li + li {
+  margin-top: 1.75rem;
+}
+.bars-group {
+  @apply mb-2 flex flex-wrap items-baseline gap-x-2 text-[0.9375rem];
+  & span {
+    @apply text-slate dark:text-horn;
+  }
+}
+.bar {
+  /* the longest bar leaves room for its value */
+  --value: 4.75rem;
+  @apply grid items-center gap-x-3 text-sm;
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+  & + & {
+    margin-top: 0.5rem;
+  }
+  /* the same columns in all rows, so that all bars start at one line and share a scale */
+  .bars:has(.bar-note) & {
+    @variant sm {
+      grid-template-columns: 6.5rem minmax(0, 1fr) 6rem;
+    }
+  }
+  .chart-grid & {
+    --value: 3.5rem;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
+}
+.bar-track {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bar-fill {
+  width: calc((100% - var(--value)) * var(--share));
+  height: 1.25rem;
+  border-radius: 0 4px 4px 0;
+  background: var(--gatsby);
+  [data-series="goatly"] & {
+    min-width: 5px;
+    border: 2px solid var(--line);
+    border-left: 0;
+    background: var(--color-hat);
+  }
+}
+.bar-value {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bar-note {
+  @apply hidden text-right text-slate tabular-nums sm:block dark:text-horn;
+}
+.share-table {
+  & :is(th, td) {
+    vertical-align: middle;
+  }
+  & tbody th {
+    font-weight: 600;
+    & a {
+      text-decoration: underline;
+      text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+      text-underline-offset: 3px;
+      &:hover {
+        text-decoration-color: var(--color-hat);
+      }
+    }
+  }
+  & :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(4), :nth-child(6)) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  & td:last-child {
+    font-weight: 700;
+  }
+  & :is(th, td):nth-child(5) {
+    width: 38%;
+    padding-left: 1rem;
+  }
+}
+/* the full width is Gatsby's time */
+.share {
+  display: block;
+  height: 1.125rem;
+  border-radius: 0 4px 4px 0;
+  background: color-mix(in oklab, var(--gatsby) 30%, transparent);
+  &::before {
+    content: "";
+    display: block;
+    width: calc(100% * var(--share));
+    height: 100%;
+    border: 2px solid var(--line);
+    border-left: 0;
+    border-radius: 0 4px 4px 0;
+    background: var(--color-hat);
+  }
+}
+
+/*
+ * On narrow screens a row of these tables is a block, so that nothing has to be scrolled: the name
+ * and the result on the first line, the rest below.
+ */
+@media (width < 48rem) {
+  .share-table,
+  .prose-wide table:has(td:nth-child(3)) {
+    display: block;
+    min-width: 0;
+    & tbody {
+      display: block;
+    }
+    & thead {
+      @apply sr-only;
+    }
+    & tr:not([hidden]) {
+      display: grid;
+      grid-template-columns: var(--columns, minmax(0, 1fr) auto);
+      gap: 0.25rem 1rem;
+      padding-block: 0.75rem;
+      border-bottom: 1px solid color-mix(in oklab, currentColor 18%, transparent);
+    }
+    & tr:not([hidden]) > :is(th, td) {
+      width: auto;
+      padding: 0;
+      border: 0;
+      text-align: left;
+    }
+  }
+  .prose-wide .table-scroll td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+    &:empty {
+      display: none;
+    }
+  }
+  .share-table tr:not([hidden]) {
+    --columns: auto auto 1fr auto;
+    & > th {
+      grid-column: 1 / 4;
+    }
+    & > td:last-child {
+      grid-area: 1 / 4;
+    }
+    & > td[data-label] {
+      @apply text-sm text-slate dark:text-horn;
+      &::before {
+        content: attr(data-label) " ";
+      }
+    }
+    & > td[data-label="pages"] {
+      display: none;
+    }
+    & > td:nth-child(5) {
+      grid-column: 1 / -1;
+      margin-top: 0.25rem;
+    }
+  }
+}
