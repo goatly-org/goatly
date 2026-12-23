@@ -3,7 +3,7 @@
 The default node datastore, `logFileDataStore()` in `goatly/node`, appends nodes to segment
 files in `.cache/data/logfile` and reads them back on demand, so they sit in the operating system's
 page cache instead of the build's memory. How to choose and configure a store is in
-[Node datastore](../README.md#node-datastore) and [Choosing a node datastore](datastores.md).
+[Choosing a node datastore](datastores.md).
 
 ```mermaid
 flowchart LR

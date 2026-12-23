@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an API, an option, or a change in behavior
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The problem on your site, rather than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should goatly do?
+      description: An example of the config, the code, or the output helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today?
+      description: Workarounds, plugins, or how Gatsby and other frameworks solve it.

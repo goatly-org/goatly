@@ -1,0 +1,55 @@
+name: Bug report
+description: Something is broken, or a site or plugin works with Gatsby 5 but not with goatly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please check first whether the problem is listed as [not supported](https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md#not-supported). Report a vulnerability [in private](https://github.com/goatly-org/goatly/security/advisories/new) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what did you expect?
+      description: Include the error message or the output of the command.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: A link to a repository, or a small site and the steps. The smaller it is, the sooner we find the cause.
+    validations:
+      required: true
+  - type: dropdown
+    id: gatsby
+    attributes:
+      label: Does it work with Gatsby 5?
+      options:
+        - "Yes"
+        - "No"
+        - I haven't tried
+        - It uses a feature that only goatly has
+    validations:
+      required: true
+  - type: dropdown
+    id: command
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - gatsby develop
+        - gatsby build
+        - gatsby serve
+        - In the browser, on the built site
+        - Installation
+        - Types or the editor
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: Output of `npx gatsby info`
+      description: It lists the versions of goatly, the runtime, and the plugins. Look through it before you post it.
+      render: text
+    validations:
+      required: true

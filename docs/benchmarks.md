@@ -20,6 +20,18 @@ size of an install. Which datastore fits a site is in [Choosing a node datastore
 
 ## The Markdown site
 
+The newest run is the one in the README: the published goatly 0.4.0 on 13 December 2026, the median
+of 10 runs, against the same Gatsby builds as below. The rest of this section, with the memory and the
+phases of each build, is about an earlier version of goatly.
+
+| 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
+| -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
+| **Cold build** (no `.cache`, `public`)             |   **125.2 s** | **44.2 s** (2.8× faster) | **35.7 s** (3.5× faster) |
+| **Warm build**, nothing changed                    |    **23.6 s** |  **4.3 s** (5.4× faster) |  **3.1 s** (7.7× faster) |
+| **Warm build**, one post edited                    |    **31.0 s** |  **7.7 s** (4.0× faster) |  **6.0 s** (5.1× faster) |
+| **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
+| Peak memory (PSS) of the cold build                |      4,245 MB |                 1,579 MB |                 1,592 MB |
+
 Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That
 makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
 query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](../examples/benchmark).
@@ -27,7 +39,7 @@ All builds use identical site files and content on 4-core / 15 GB Linux machines
 (React 18) on Node 22.23, and goatly (React 19) with its default logfile datastore on Node
 22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). goatly's numbers are the median of 3 runs
 with `.cache` and `public` on a tmpfs, measured later than Gatsby's on another machine of the same
-type, so small differences between the columns are within noise:
+type, so small differences between the columns are within noise. The earlier version of goatly:
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
@@ -434,7 +446,9 @@ query time (`workers busy … in total`). Reproduce: `node examples/benchmark-ap
 
 ## Install size
 
-The chart in the [README](../README.md): a fresh `npm install` into an empty project (`npm init -y`)
+The chart in the [README](../README.md) shows the run of 13 December 2026 with goatly 0.4.0: 47
+packages, 54 MB, and no vulnerabilities, against 1,342 packages, 443 MB, and 69 vulnerabilities for
+Gatsby 5.16.1. The run with all the details: a fresh `npm install` into an empty project (`npm init -y`)
 on 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.3.1,
 both from npm. Both installs include `react@18` and `react-dom@18`:
 

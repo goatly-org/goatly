@@ -1,6 +1,17 @@
 # Contributing
 
-Thanks for contributing to goatly!
+Thanks for contributing to goatly! There are several ways to help:
+
+- **Report a bug**, or a Gatsby 5 site or plugin that doesn't work on goatly:
+  [open an issue](https://github.com/goatly-org/goatly/issues/new/choose).
+- **Suggest a feature** in an issue before you write a large pull request, so that we can agree on it
+  first.
+- **Send a pull request.** The [development setup](#development-setup) and the
+  [title format](#commit-messages-and-pull-request-titles) are below, and a change of a published package
+  needs a [changeset](#changesets).
+- **Report a vulnerability** in private, as the [security policy](SECURITY.md) describes.
+
+Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 

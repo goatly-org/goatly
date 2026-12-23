@@ -53,6 +53,7 @@ const nothing = [
   /^\.claude\//,
   // (ci.yml runs every test, above; an action or a script there is not known)
   /^\.github\/workflows\/[^/]+\.yml$/,
+  /^\.github\/ISSUE_TEMPLATE\/[^/]+\.yml$/,
   /^\.oxfmtrc\.json$/,
   /^\.oxlintrc\.json$/,
   /^knip\.jsonc$/,
