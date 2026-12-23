@@ -48,7 +48,7 @@ Functions, adapters, Image CDN, Slices, or component shadowing:
 - [Configuration](https://github.com/goatly-org/goatly/blob/develop/docs/configuration.md)
 - [Gatsby compatibility](https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md):
   the supported APIs, tested plugins, and
-  [collection route URLs](https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md#collection-route-urls)
+  [collection route URLs](https://github.com/goatly-org/goatly/blob/develop/docs/differences.md#collection-route-urls)
 - [Links](https://github.com/goatly-org/goatly/blob/develop/docs/links.md)
 - [Typed GraphQL](https://github.com/goatly-org/goatly/blob/develop/docs/typed-graphql.md)
 - [Multiple 404 pages](https://github.com/goatly-org/goatly/blob/develop/docs/not-found-pages.md)

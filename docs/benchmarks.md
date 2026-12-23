@@ -1,28 +1,43 @@
 # Benchmarks
 
-The benchmarks behind the numbers in the [README](../README.md#performance): the Markdown site of
-[`examples/benchmark`](../examples/benchmark) at 20k and 100k+ posts, the same posts sourced from an
-API ([`examples/benchmark-api`](../examples/benchmark-api)), a site sourced from a GraphQL API
-([`examples/benchmark-graphql`](../examples/benchmark-graphql)), the page queries alone, and the
-size of an install. Which datastore fits a site is in [Choosing a node datastore](datastores.md).
+The builds behind the numbers in the [README](../README.md#performance), with their setup and how to
+run them yourself.
 
-## Contents
+## Summary
 
-- [The Markdown site](#the-markdown-site)
-- [Large sites (100k+ pages)](#large-sites-100k-pages)
-- [Data from an API](#data-from-an-api)
-  - [Bigger pages: the large profile](#bigger-pages-the-large-profile)
-- [Data from a GraphQL API](#data-from-a-graphql-api)
-  - [Heavy pages: the large profile](#heavy-pages-the-large-profile)
-  - [Little memory: the adaptive pool](#little-memory-the-adaptive-pool)
-- [Page queries](#page-queries)
-- [Install size](#install-size)
+| Benchmark                                           | What it shows                                                    | Result                                                                     |
+| --------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| [The Markdown site](#the-markdown-site)             | 20,000 posts with gatsby-transformer-remark, against Gatsby      | Cold build: 125.2 s with Gatsby, 44.2 s with goatly on Node, 35.7 s on Bun |
+| [Large sites](#large-sites-100k-pages)              | The same site with 100,000 posts, by datastore                   | Cold build: 274 s with 1.8 GB of memory on Node, 198 s on Bun              |
+| [Data from an API](#data-from-an-api)               | The same posts from a REST API instead of Markdown files         | Cold build: 11.7 s on Node, 8.4 s on Bun                                   |
+| [Data from a GraphQL API](#data-from-a-graphql-api) | A site with nine content types, before and after an optimization | 98,862 pages in 54.4 s on Node                                             |
+| [Little memory](#little-memory-the-adaptive-pool)   | The same site in containers of 1–4 GB                            | 30,000 pages in 24–30 s with 1 GB                                          |
+| [Page queries](#page-queries)                       | The query engine alone                                           | 50,001 pages in 7.4 s on Node                                              |
+| [Install size](#install-size)                       | `npm install` of Gatsby and goatly                               | 1,342 packages and 443 MB with Gatsby, 47 and 54 MB with goatly            |
+
+How real sites build, release by release, is in
+[goatly-monitor](https://goatly-org.github.io/goatly-monitor/). Which datastore fits a site is in
+[Choosing a node datastore](datastores.md).
+
+**How to read the numbers:**
+
+- The machines are Linux VMs with 4 cores and 15 or 16 GB. They differ in speed, so compare within a
+  table and not across tables.
+- PSS (proportional set size) is the memory of all processes, where shared pages are split between
+  the processes that share them.
+- A cold build has no `.cache` and no `public`. A warm build has those of the build before.
+
+**The sites:** [`examples/benchmark`](../examples/benchmark) (Markdown),
+[`examples/benchmark-api`](../examples/benchmark-api) (REST API), and
+[`examples/benchmark-graphql`](../examples/benchmark-graphql) (GraphQL API).
 
 ## The Markdown site
 
-The newest run is the one in the README: the published goatly 0.4.0 on 13 December 2026, the median
-of 10 runs, against the same Gatsby builds as below. The rest of this section, with the memory and the
-phases of each build, is about an earlier version of goatly.
+20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That makes
+21,022 pages: posts, 1,001 paginated list pages, 20 tag pages, and 404. Each page has a page query,
+`Head`, and a layout with `useStaticQuery`.
+
+The newest run, with the published goatly 0.4.0 on 13 December 2026 (the median of 10 runs):
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
@@ -32,14 +47,23 @@ phases of each build, is about an earlier version of goatly.
 | **Warm build**, post template edited (code change) |    **34.1 s** |  **6.3 s** (5.4× faster) |  **5.2 s** (6.6× faster) |
 | Peak memory (PSS) of the cold build                |      4,245 MB |                 1,579 MB |                 1,592 MB |
 
-Benchmark: 20,000 Markdown posts with `gatsby-source-filesystem` and `gatsby-transformer-remark`. That
-makes 21,022 pages: posts, 1,001 paginated list pages, 20 tag pages and 404. Each page has a page
-query, `Head` and a layout with `useStaticQuery`. The site is in [`examples/benchmark`](../examples/benchmark).
-All builds use identical site files and content on 4-core / 15 GB Linux machines: Gatsby 5.16.1
-(React 18) on Node 22.23, and goatly (React 19) with its default logfile datastore on Node
-22.23 and on Bun 1.4.4 (`bun --bun gatsby build`). goatly's numbers are the median of 3 runs
-with `.cache` and `public` on a tmpfs, measured later than Gatsby's on another machine of the same
-type, so small differences between the columns are within noise. The earlier version of goatly:
+**Setup:** identical site files and content on 4-core / 15 GB Linux machines. Gatsby 5.16.1 (React 18) runs on Node 22.23. goatly (React 19) uses its default logfile datastore, on Node 22.23 and on
+Bun 1.4.4 (`bun --bun gatsby build`), with `.cache` and `public` on a tmpfs. goatly's numbers were
+measured later than Gatsby's, on another machine of the same type, so small differences between the
+columns are within noise.
+
+**What a warm build does:**
+
+- **One post edited:** both run **1,021** queries again (the post, and the list and tag pages that
+  depend on all `MarkdownRemark` nodes). Both write only that one page's HTML, because the other
+  results did not change.
+- **Template edited:** goatly renders all pages again from their page-data, with no queries. Gatsby
+  renders only the 20,000 pages that use the template, and stitches script tags into the existing
+  HTML. goatly is still faster.
+
+### Memory and phases of each build
+
+These are from an earlier version of goatly, against the same Gatsby builds (the median of 3 runs):
 
 | 21,022 pages                                       | Gatsby 5.16.1 |           goatly on Node |            goatly on Bun |
 | -------------------------------------------------- | ------------: | -----------------------: | -----------------------: |
@@ -57,19 +81,12 @@ Peak memory of the whole process tree (all processes and worker threads), in MB:
 | One post edited      |      3,183 |       1,968 |      654 |       620 |     912 |      861 |
 | Post template edited |      2,613 |       1,561 |      628 |       593 |     679 |      617 |
 
-- **PSS** (proportional set size) splits shared pages between the processes that share them. It is the
-  fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores. Plain RSS
-  double counts those pages: 6,382 MB for Gatsby's cold build vs 1,092 MB for goatly on Node,
-  which is a single process with worker threads.
+- **PSS** is the fairest total for Gatsby, which runs 4–5 processes and memory-maps its LMDB stores.
+  Plain RSS counts those pages twice: 6,382 MB for Gatsby's cold build, against 1,092 MB for goatly
+  on Node, which is a single process with worker threads.
 - **anon** is anonymous memory (heap, stacks): RSS minus memory-mapped files.
-- Incremental builds re-run the same queries as Gatsby: editing one post re-runs **1,021** queries in both
-  (the post, plus the list and tag pages that depend on all `MarkdownRemark` nodes). Both write only that one
-  page's HTML, because the other results did not change.
-- The template edit makes goatly re-render all pages from their existing page-data, with no queries.
-  Gatsby re-renders only the 20,000 pages that use the template (it stitches script tags into existing
-  HTML); goatly is still faster.
 
-Where the time goes (cold build):
+Where the time of a cold build goes:
 
 | Phase                         |                     Gatsby |                             goatly on Node | goatly on Bun |
 | ----------------------------- | -------------------------: | -----------------------------------------: | ------------: |
@@ -77,34 +94,45 @@ Where the time goes (cold build):
 | JS + HTML renderer bundles    |    16.3 s (webpack, Babel) | 0.8 s (Rolldown, in parallel with queries) |         0.8 s |
 | Page queries + page-data/HTML | 60.9 s + 9.3 s (3 workers) |              49.5 s (3 workers, pipelined) |        37.2 s |
 
-Notes:
+Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of the
+CPU time. goatly's query engine and graphql-js take about 3%.
 
-- All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`).
-  With the default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts
-  one hash-wasm instance per file, which exhausts the process's memory mappings (it was still
-  sourcing after 15 minutes with 125 TB of reserved virtual memory). goatly replaces that module
-  with native `node:crypto` (identical digests) and builds the default config cold in about 54 s.
-- Page query time is mostly `gatsby-transformer-remark` parsing Markdown (micromark), about 60% of CPU.
-  goatly's query engine plus graphql-js account for about 3%.
-- Reproduce: `cd examples/benchmark && node generate.mjs 20000 && FAST_HASH=1 pnpm build`.
-  `node measure.mjs [--json out.json] -- <command>` reports wall time and peak RSS/PSS/anonymous memory
-  of a command and all of its child processes. It samples `/proc` every 100 ms and works on Linux only.
-  The goatly numbers above come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
-  (and `--runtime bun`), which runs these four builds through `measure.mjs` (the Markdown site's
-  columns of its tables), Gatsby's from `node measure.mjs -- node node_modules/gatsby/cli.js build`
-  on a quiet machine.
+### Notes on the Markdown site
+
+**`fastHash`.** All runs use `gatsby-source-filesystem`'s `fastHash: true` (`FAST_HASH=1`). With the
+default config, Gatsby got stuck while sourcing the 20k files: `gatsby-core-utils` starts one
+hash-wasm instance per file, which exhausts the process's memory mappings. (It was still sourcing
+after 15 minutes, with 125 TB of reserved virtual memory.) goatly replaces that module with native
+`node:crypto`, which gives identical digests, and builds the default config cold in about 54 s.
+
+**Reproduce:**
+
+```bash
+cd examples/benchmark
+node generate.mjs 20000
+FAST_HASH=1 pnpm build
+```
+
+- `node measure.mjs [--json out.json] -- <command>` reports the wall time and the peak RSS, PSS, and
+  anonymous memory of a command and all of its child processes. It samples `/proc` every 100 ms and
+  works on Linux only.
+- goatly's numbers come from `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3
+  --sites markdown,api,api-delta` (and `--runtime bun`), which runs these four builds through
+  `measure.mjs`.
+- Gatsby's come from `node measure.mjs -- node node_modules/gatsby/cli.js build` on a quiet machine.
 
 ## Large sites (100k+ pages)
 
-The same benchmark site with 100,000 posts (105,022 pages, 300k nodes) and each datastore: a cold
-build, a warm build with nothing changed and a build with one post edited, with Node 22.23 and 3
-query workers, on the machine of the 20k builds above (`.cache` and `public` on a tmpfs). Two rounds
-in opposite store order; mean wall time and peak PSS of the process tree:
+The same benchmark site with 100,000 posts (105,022 pages, 300k nodes), with each datastore:
 
 | 100k posts        | Cold build |   Peak PSS | Warm build |   Peak PSS | One post edited |   Peak PSS |
 | ----------------- | ---------: | ---------: | ---------: | ---------: | --------------: | ---------: |
 | logfile (default) |  **274 s** | **1.8 GB** | **21.3 s** | **1.2 GB** |      **31.4 s** | **1.5 GB** |
 | SQLite            |      274 s |     2.2 GB |     24.4 s |     1.5 GB |          38.6 s |     2.1 GB |
+
+**Setup:** Node 22.23 with 3 query workers, on the machine of the 20k builds above (`.cache` and
+`public` on a tmpfs). Two rounds in opposite store order; the mean wall time and the peak PSS of the
+process tree.
 
 - **logfile** (the default) has the lowest peak memory in every build and the fastest warm builds.
   Cold builds took the same mean time with both stores (logfile's two rounds: 260 s and 287 s).
@@ -127,54 +155,66 @@ store existed (older code, on the same machine type: compare within this table):
 |  100k | SQLite    | Bun     |      221 s |   3.2 GB |     19.9 s |   1.7 GB |
 
 In a profile of a cold build with the logfile store and 100k posts, the datastore itself took 2.7%
-of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches-lsm`)
-9% (7% in a 20k-post profile). The stores keep nodes out of memory and pay with CPU when a query
-reads every node of a type (e.g. `createPages` listing every post), because they decode those nodes.
+of the CPU time, Markdown about half and the plugin cache (remark's ASTs in `.cache/caches-lsm`) 9%
+(7% in a 20k-post profile). The stores keep nodes out of memory and pay with CPU when a query reads
+every node of a type (e.g. `createPages` listing every post), because they decode those nodes.
 
-The stores compared by their store operations and in Docker builds:
-[Choosing a node datastore](datastores.md).
+More about builds of this size:
 
-Memory at these sizes: the CLI raises the main thread's V8 heap limit to 75% of the machine's
-memory, and query workers follow the memory that is free now (an adaptive pool that changes their
-budgets and their number while the build runs; `GOATLY_WORKERS=<n>` starts a fixed number).
-How the heap limits, budgets, caches and retries work on Node and Bun, and the `GOATLY_*`
-settings that change them: [Architecture: memory and the worker pool](architecture-memory.md).
+- [Choosing a node datastore](datastores.md): the stores compared by their operations, and in Docker
+  builds.
+- [Memory and the worker pool](architecture-memory.md): how query workers follow the free memory,
+  and the settings.
+- [Decision: writing the pages](decisions-writing-pages.md): how the build writes hundreds of
+  thousands of files.
 
-Other limits that large sites hit, and what goatly does about them:
+### Limits that large sites hit
+
+What goatly does about them:
 
 - **inotify watches** (`ENOSPC`): `gatsby-source-filesystem` starts a chokidar watcher even in
   `gatsby build`. During builds plugins get a chokidar that only lists files
   (`GOATLY_BUILD_FILE_WATCHERS=true` restores real watchers).
 - **Open files** (`EMFILE`): `loadNodeContent` reads at most 256 files at a time, instead of
   `gatsby-transformer-remark` opening all of them at once.
-- **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes
-  recorded by actions are applied to the previous build's node digests, inference results of
-  unchanged node types are reused, unchanged nodes and pages are only touched (the lazy stores
-  answer from their digest indexes), and stale nodes are found through the store's indexes.
-- Reproduce: in `examples/benchmark`, `node generate.mjs 100000`, then
-  `FAST_HASH=1 node measure.mjs -- node ../../packages/goatly/bin/goatly.js build`
-  (`DATASTORE=sqlite` for the SQLite store). For the store operations, build the site
-  once with its SitePage nodes in the store (`node generate.mjs 2000 &&
-  GOATLY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build`) and run
-  `node datastores.mjs [--posts N]`.
+- **Warm builds** with the logfile and SQLite stores don't decode every node. Node changes that
+  actions recorded are applied to the previous build's node digests. Inference results of unchanged
+  node types are reused. Unchanged nodes and pages are only touched, because the lazy stores answer
+  from their digest indexes. Stale nodes are found through the store's indexes.
 
-Writing the pages took more than half of the query workers' time in cold builds of the API site
-below; how the build keeps it cheap: [Decision: writing the pages](decisions-writing-pages.md).
+**Reproduce:**
+
+```bash
+cd examples/benchmark
+node generate.mjs 100000
+FAST_HASH=1 node measure.mjs -- node ../../packages/goatly/bin/goatly.js build # DATASTORE=sqlite: the SQLite store
+```
+
+For the store operations, build the site once with its SitePage nodes in the store:
+
+```bash
+node generate.mjs 2000
+GOATLY_LAZY_SITE_PAGE_NODES=false FAST_HASH=1 pnpm build
+node datastores.mjs # --posts N
+```
 
 ## Data from an API
 
 The same 20,000 posts, sourced from a JSON REST API instead of Markdown files:
-[`examples/benchmark-api`](../examples/benchmark-api). A local mock API (`api-server.mjs`) serves the
-posts like a headless CMS: 100 per request, with the body as HTML and an `excerpt` and `readingTime`.
-`sourceNodes` fetches them (8 requests at a time) and creates `Post` nodes with an explicit schema
-(`@dontInfer`). Templates, layout and pages are the same as in the Markdown site, and every page
-renders the same HTML. The site sources in one of two ways:
+[`examples/benchmark-api`](../examples/benchmark-api). A local mock API (`api-server.mjs`) serves
+the posts like a headless CMS: 100 per request, with the body as HTML and an `excerpt` and
+`readingTime`. `sourceNodes` fetches them (8 requests at a time) and creates `Post` nodes with an
+explicit schema (`@dontInfer`). Templates, layout, and pages are the same as in the Markdown site,
+and every page renders the same HTML.
 
-- **full sync** (`API_SYNC=full`, the default): every build fetches all posts, like the `sourceNodes` in
-  Gatsby's "sourcing from an API" docs. Nodes with an unchanged `contentDigest` are only touched.
+The site sources in one of two ways:
+
+- **full sync** (`API_SYNC=full`, the default): every build fetches all posts, like the
+  `sourceNodes` in Gatsby's "sourcing from an API" docs. Nodes with an unchanged `contentDigest` are
+  only touched.
 - **delta sync** (`API_SYNC=delta`): warm builds fetch only the posts changed since the last sync,
-  plus the list of ids to delete removed posts, like the delta syncs of CMS source plugins. The other
-  nodes are kept with `enableStatefulSourceNodes`.
+  plus the list of ids to delete removed posts, like the delta syncs of CMS source plugins. The
+  other nodes are kept with `enableStatefulSourceNodes`.
 
 Both sites measured one after the other with the default logfile store, median of 3 runs, on the
 machine of goatly's numbers above (the Markdown columns are the same runs):
@@ -205,26 +245,39 @@ machine of goatly's numbers above (the Markdown columns are the same runs):
   pages). Editing the template re-renders all pages from their page-data, with no queries.
 - Peak memory of cold builds is 35% lower on Node and 45% lower on Bun: half the nodes, and no
   Markdown processing in the query workers.
-- Measurement setup: the API server runs in its own process, outside the measured process tree, on
-  localhost. `.cache` and `public` of both sites were on a tmpfs. (On the machine's disk, cold
-  builds got slower with every run, the API site's on Node 11.3 s → 15.1 s → 19.0 s; on another VM,
-  creating the same 42,000 files got slower with every round, 2.6 s → 14.8 s over 7 rounds. It hits
-  the API site hardest because writing files is most of its build.)
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta`
-  (add `--runtime bun` for Bun, `--datastore sqlite` for the SQLite store; without `--sites` it
-  benchmarks the two API sites only). It generates the posts for both sites, starts the API, runs the four builds per site through
-  `measure.mjs`, undoes its edits, and prints these tables.
+
+**Setup:** the API server runs in its own process, outside the measured process tree, on localhost.
+`.cache` and `public` of both sites were on a tmpfs. (On the machine's disk, cold builds got slower
+with every run, the API site's on Node 11.3 s → 15.1 s → 19.0 s. On another VM, creating the same
+42,000 files got slower with every round, 2.6 s → 14.8 s over 7 rounds. This hits the API site
+hardest, because writing files is most of its build.)
+
+**Reproduce:**
+
+```bash
+cd examples/benchmark-api
+node bench.mjs --posts 20000 --runs 3 --sites markdown,api,api-delta
+```
+
+It generates the posts for both sites, starts the API, runs the four builds per site through
+`measure.mjs`, undoes its edits, and prints these tables. Add `--runtime bun` for Bun, or
+`--datastore sqlite` for the SQLite store. Without `--sites` it benchmarks the two API sites only.
 
 ### Bigger pages: the large profile
 
-CMS entries are often much bigger than these posts, and they reference each other. With
-`--profile large`, every post has 20 extra sections (about 33 KB of HTML instead of 2 KB), an
-author, 1–2 categories, up to 6 related posts, 8 images and SEO fields. The 200 authors and 30
-categories are API collections of their own, and posts reference them by node id with `@link`, like
-CMS source plugins create them. Post pages render the byline, images and related posts (title,
-excerpt, date and author of each), list pages show each post's author, and there are author and
-category pages (posts filtered by a linked field). One run of each profile on Node with the default
-logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.cache` and `public` on a tmpfs):
+CMS entries are often much bigger than these posts, and they reference each other. With `--profile
+large`:
+
+- Every post has 20 extra sections (about 33 KB of HTML instead of 2 KB), an author, 1–2 categories,
+  up to 6 related posts, 8 images, and SEO fields.
+- The 200 authors and 30 categories are API collections of their own. Posts reference them by node
+  id with `@link`, as CMS source plugins create them.
+- Post pages render the byline, images, and related posts (title, excerpt, date, and author of
+  each). List pages show each post's author. There are author and category pages (posts filtered by
+  a linked field).
+
+One run of each profile on Node with the default logfile store, 20,000 posts, on the machine of the
+11.7 s cold build above (`.cache` and `public` on a tmpfs):
 
 |                                      | Small, full | Small, delta | Large, full | Large, delta |
 | ------------------------------------ | ----------: | -----------: | ----------: | -----------: |
@@ -251,37 +304,46 @@ logfile store, 20,000 posts, on the machine of the 11.7 s cold build above (`.ca
   which filter or sort all posts). Only the edited post's page-data changes, so one page's HTML is
   written. Editing one author re-runs 1,006 (its 100 posts, the posts that show it in their related
   posts, and the list and category pages with one of its posts).
-- **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for the
-  1,021 of the small profile. The changes this profile led to took the query step of a post edit
-  from 8.0 s to about 1.1 s and halved the peak memory of warm builds:
-  [Decisions: incremental queries on referenced content](decisions-incremental-queries.md).
+- **Incremental queries** ran on the main thread at 130–150/s at first, against 1,400–1,900/s for
+  the 1,021 of the small profile. The changes this profile led to took the query step of a post edit
+  from 8.0 s to about 1.1 s and halved the peak memory of warm builds: [Decisions: incremental
+  queries on referenced content](decisions-incremental-queries.md).
+- **Editing the template** renders all 21,252 pages again from their page-data: 1.5 GB read and
+  written.
 
-- Editing the template re-renders all 21,252 pages from their page-data: 1.5 GB read and written.
-- Reproduce: `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
-  `--profile small`). `--sections <n>` changes the size of the bodies, `--latency <ms>` delays every
-  API response (a remote CMS instead of localhost), and `--sites markdown,api,api-delta` adds the
-  Markdown site with the same bodies (the references, images and author/category pages are API-only,
-  so that site has fewer pages and no author scenario). `bench.mjs` also reports the output sizes,
-  sourcing time and the number of page queries per scenario.
+**Reproduce:** `cd examples/benchmark-api && node bench.mjs --posts 20000 --profile large` (and
+`--profile small`). It also reports the output sizes, the sourcing time, and the number of page
+queries per scenario.
+
+| Option                           | What it does                                                                                                                                                   |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--sections <n>`                 | Changes the size of the bodies.                                                                                                                                |
+| `--latency <ms>`                 | Delays every API response, like a remote CMS.                                                                                                                  |
+| `--sites markdown,api,api-delta` | Adds the Markdown site with the same bodies. The references, images, and author and category pages are API-only, so it has fewer pages and no author scenario. |
 
 ## Data from a GraphQL API
 
 A site sourced the way a source plugin built with
 [gatsby-graphql-source-toolkit](https://github.com/gatsbyjs/gatsby-graphql-toolkit) does it:
-[`examples/benchmark-graphql`](../examples/benchmark-graphql). A local GraphQL API
-(`remote/server.mjs`) plays a headless CMS with nine node types: articles, products, reviews,
-landing pages built from blocks, and the authors, categories, tags, brands and assets they
-reference. `gatsby-node.mjs` reads the API's schema, pages through a list query per type (10
-requests at a time) and creates the nodes; the Gatsby types are built from the API's schema, not
-inferred, and a reference is stored as `{ remoteTypeName, remoteId }` and resolved when a query
-reads it – by a resolver that calls `nodeModel.getNodeById` or `getNodesByIds`, not by `@link`.
-The pages: articles (60%), products with their reviews (30%), landing pages (5%), and author,
-category, tag, brand and paginated list pages.
+[`examples/benchmark-graphql`](../examples/benchmark-graphql).
 
-This is the site the changes in [The cost of garbage collection](architecture-memory.md#the-cost-of-garbage-collection)
-were measured on. Cold builds on Node 22.23 with 3 query workers on a 4-core / 16 GB machine,
-`.cache` and `public` on a tmpfs, the API in its own process; before and after in turn, the median
-of 3 builds each:
+- **The API:** a local GraphQL server (`remote/server.mjs`) plays a headless CMS with nine node
+  types: articles, products, reviews, landing pages built from blocks, and the authors, categories,
+  tags, brands, and assets they reference.
+- **Sourcing:** `gatsby-node.mjs` reads the API's schema, pages through a list query per type (10
+  requests at a time), and creates the nodes. The Gatsby types are built from the API's schema, not
+  inferred.
+- **References** are stored as `{ remoteTypeName, remoteId }` and resolved when a query reads them,
+  by a resolver that calls `nodeModel.getNodeById` or `getNodesByIds`, not by `@link`.
+- **The pages:** articles (60%), products with their reviews (30%), landing pages (5%), and author,
+  category, tag, brand, and paginated list pages.
+
+### Before and after the garbage collection changes
+
+This is the site the changes in [The cost of garbage
+collection](architecture-memory.md#the-cost-of-garbage-collection) were measured on. Cold builds on
+Node 22.23 with 3 query workers on a 4-core / 16 GB machine, `.cache` and `public` on a tmpfs, the
+API in its own process; before and after in turn, the median of 3 builds each:
 
 | Cold build, Node                        | 30,000 pages, before |            after | 98,862 pages, before |             after |
 | --------------------------------------- | -------------------: | ---------------: | -------------------: | ----------------: |
@@ -303,16 +365,16 @@ On Bun 1.4.4, where the settings of V8's heaps don't apply (the 30,000 pages: me
 | CPU time, all threads         |               49.7 s | 44.3 s (−11%) |              154.7 s | 132.5 s (−14%) |
 | Peak RSS                      |             1,498 MB |      1,463 MB |             2,487 MB |       2,403 MB |
 
-The REST site with the large profile above (21,252 pages), the same way: the step took 9.6 s
-instead of 11.7 s on Node (−18%, CPU time −16%) and 9.4 s instead of 10.1 s on Bun (−7%). Its
-queries resolve references with `@link`, which never tracked inline objects; what it gains on Node
-are the larger young generation and the heap growth, for more memory while there is plenty: 1.5 GB
-of peak RSS instead of 1.2 GB with 13 GB free.
+The REST site with the large profile above (21,252 pages), the same way: the step took 9.6 s instead
+of 11.7 s on Node (−18%, CPU time −16%) and 9.4 s instead of 10.1 s on Bun (−7%). Its queries
+resolve references with `@link`, which never tracked inline objects; what it gains on Node are the
+larger young generation and the heap growth, for more memory while there is plenty: 1.5 GB of peak
+RSS instead of 1.2 GB with 13 GB free.
 
-With fewer CPUs than the machine has, or other processes on them (the whole build of the 30,000
-pages; median of 2 or 3 builds each, Bun under load: one build each). With 2 CPUs a build this
-large now starts two workers instead of building in the main thread alone (see
-[Node](architecture-memory.md#node)):
+**With fewer CPUs** than the machine has, or other processes on them (the whole build of the 30,000
+pages; median of 2 or 3 builds each, Bun under load: one build each). With 2 CPUs a build this large
+now starts two workers instead of building in the main thread alone (see [Builds on 2
+CPUs](architecture-memory.md#builds-on-2-cpus)):
 
 | 30,000 pages, whole build                    | Node, before |         after | Bun, before |         after |
 | -------------------------------------------- | -----------: | ------------: | ----------: | ------------: |
@@ -322,8 +384,8 @@ large now starts two workers instead of building in the main thread alone (see
 | 2 CPUs, the REST site (21,252 pages)         |       31.7 s | 23.3 s (−27%) |             |               |
 | 2 CPUs, 1,496 pages (main thread, as before) |       2.52 s |        2.47 s |             |               |
 
-With little memory: the build in a memory cgroup with a limit, `.cache` and `public` on disk (their
-page cache counts, too). Every build finished, and the kernel killed none (`oom_kill` of the
+**With little memory:** the build in a memory cgroup with a limit, `.cache` and `public` on disk
+(their page cache counts, too). Every build finished, and the kernel killed none (`oom_kill` of the
 cgroup stayed 0); the adaptive pool ran 1–3 workers. One build each, where not said otherwise:
 
 | Whole build                                                           | Node, before |          after | Bun, before |         after |
@@ -335,43 +397,49 @@ cgroup stayed 0); the adaptive pool ran 1–3 workers. One build each, where not
 | 30,000 pages, 1 GB (median of 3)                                      |       44.3 s |   41.5 s (−6%) |             |               |
 | 30,000 pages, 2 GB and 2 CPUs (median of 2)                           |       37.1 s |   34.3 s (−7%) |             |               |
 
-Under a limit the workers get V8's default young generation and heap growth – what is left is
-what a build no longer allocates. The 1,496 pages of the smallest profile build as fast as before
-(2.3 s on Node and Bun, with 3 workers).
+Under a limit the workers get V8's default young generation and heap growth – what is left is what a
+build no longer allocates. The 1,496 pages of the smallest profile build as fast as before (2.3 s on
+Node and Bun, with 3 workers).
 
-- Reproduce: `cd examples/benchmark-graphql && PAGES=100000 node remote/server.mjs &` and
-  `pnpm build` (`GRAPHQL_URL` names another API, `API_LATENCY_MS` delays its answers).
+**Reproduce:** `cd examples/benchmark-graphql && PAGES=100000 node remote/server.mjs &` and `pnpm
+build`. `GRAPHQL_URL` names another API, and `API_LATENCY_MS` delays its answers.
 
 ### Heavy pages: the large profile
 
-`PROFILE=large` (for the API and for the build) turns the site into a content-heavy one. The
-entries are bigger: long-form articles (41 KB of JSON each instead of 10 KB) with a gallery, 8
-related articles and up to 6 tags, products with 40 specs and 4–12 variants, longer reviews. And
-there are pages whose queries read far more than their own entry: every article page lists the 6
-newest articles that share one of its tags (a filter on a list of references and a sort, per
-page), `/search/` holds an index of every article and product, `/archive/<year>/<month>/` the
-articles of a month, and `/feeds/<category>/` the newest 100 articles of a category with their
-full text. `PAGES=20000` makes 19,933 pages and 1.7 GB of output: 45 KB of HTML and 44 KB of
-page-data per article page, 3.7 MB of each per feed, a search index of 6.2 MB. The default
-profile is as it was.
+`PROFILE=large` (for the API and for the build) turns the site into a content-heavy one.
+`PAGES=20000` makes 19,933 pages and 1.7 GB of output.
 
-The pages that read the most are built last (what lists entries follows the entries, as in most
-sites), so the build's memory doubles within its last seconds: with 3 query workers and no limit
+**The entries are bigger:** long-form articles (41 KB of JSON each instead of 10 KB) with a gallery,
+8 related articles, and up to 6 tags; products with 40 specs and 4–12 variants; and longer reviews.
+
+**Some pages read far more than their own entry:**
+
+| Page                       | What it reads                                                                                             | Output                               |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Every article page         | The 6 newest articles that share one of its tags (a filter on a list of references and a sort, per page). | 45 KB of HTML and 44 KB of page-data |
+| `/search/`                 | An index of every article and product.                                                                    | An index of 6.2 MB                   |
+| `/archive/<year>/<month>/` | The articles of a month.                                                                                  |                                      |
+| `/feeds/<category>/`       | The newest 100 articles of a category, with their full text.                                              | 3.7 MB of HTML and of page-data      |
+
+The pages that read the most are built last, because what lists entries follows the entries, as in
+most sites. So the build's memory doubles within its last seconds: with 3 query workers and no limit
 it holds 2.0 GB until then, and 4.4 GB seven seconds later. In a container, that is what the
-[adaptive pool](architecture-memory.md#node) has to answer in time.
+[adaptive pool](architecture-memory.md#the-adaptive-pool) has to answer in time.
 
-- Reproduce: `cd examples/benchmark-graphql && PROFILE=large PAGES=20000 node remote/server.mjs &`
-  and `PROFILE=large pnpm build`.
+**Reproduce:** `cd examples/benchmark-graphql && PROFILE=large PAGES=20000 node remote/server.mjs &`
+and `PROFILE=large pnpm build`.
 
 ### Little memory: the adaptive pool
 
-What the [adaptive pool](architecture-memory.md#node) makes of the memory of a container, before
-and after the rewrite of its governor (the rules by which it sets the workers' budgets and starts,
-retires and stops workers). Cold builds in a memory cgroup on a 4-core / 16 GB VM, Node 22.23, at
-most 3 query workers, `.cache` and `public` on a disk (their page cache counts, too) that is
-rate limited: the same build varies by several seconds, so the ranges of 2–5 builds are given
-where there are that many, else one build. No build was killed and no worker ran out of memory in
-any of them (the cgroup's `oom_kill` stayed 0).
+What the [adaptive pool](architecture-memory.md#the-adaptive-pool) makes of the memory of a
+container, before and after the rewrite of its governor (the rules by which it sets the workers'
+budgets and starts, retires, and stops workers).
+
+**Setup:** cold builds in a memory cgroup on a 4-core / 16 GB VM, Node 22.23, at most 3 query
+workers. `.cache` and `public` are on a disk that is rate limited, and their page cache counts, too.
+The same build varies by several seconds, so the ranges of 2–5 builds are given where there are that
+many, else one build. No build was killed, and no worker ran out of memory in any of them (the
+cgroup's `oom_kill` stayed 0).
 
 | Whole build                                                            |               Before |                After |
 | ---------------------------------------------------------------------- | -------------------: | -------------------: |
@@ -392,39 +460,42 @@ any of them (the cgroup's `oom_kill` stayed 0).
   what a worker was measured to take beside its heap: the first build of the 30,000 pages in 1 GB
   starts one worker and adds two after 1.5 s, with budgets of 128 MB each.
 - **The workers a build starts with** are those whose seats fit when they start – after the main
-  thread collected the garbage of sourcing (the large profile: 1.1 GB in use before, 0.2 GB
-  after), so in 3 GB all three start at once.
+  thread collected the garbage of sourcing (the large profile: 1.1 GB in use before, 0.2 GB after),
+  so in 3 GB all three start at once.
 - **A first build doesn't know what a worker needs** and plans with 512 MB, so it starts fewer
   workers than fit; a later build starts with what the last one learned (`.cache/worker-need.json`:
   170–190 MB for the 30,000 pages, about 120 MB for the Markdown site, 380–470 MB for the large
-  profile in 2–3 GB, whose last pages need the most – less when every worker had to drop its
-  caches: 48 MB in one build of the 30,000 pages in 1 GB).
+  profile in 2–3 GB, whose last pages need the most – less when every worker had to drop its caches:
+  48 MB in one build of the 30,000 pages in 1 GB).
 - **While another process takes memory**, budgets go down first: with 1.5 GB of 4 GB taken, the
   three workers of the large profile kept building, with budgets of 192 MB instead of 832 MB (they
   dropped their caches three times).
-- **The heavy pages at the end** of the large profile take memory faster than budgets answer
-  (the build's own memory grows by 100–300 MB per second, mostly beside the workers' heaps): there
-  the pool stops workers at once, and their pages are built again – one or two of three in 2–3 GB.
-  In two of five builds in 2 GB it stopped all three (less than 90 MB were free), and the main
-  thread built the last 63 and 73 pages.
+- **The heavy pages at the end** of the large profile take memory faster than budgets answer (the
+  build's own memory grows by 100–300 MB per second, mostly beside the workers' heaps): there the
+  pool stops workers at once, and their pages are built again – one or two of three in 2–3 GB. In
+  two of five builds in 2 GB it stopped all three (less than 90 MB were free), and the main thread
+  built the last 63 and 73 pages.
 - Without a limit the pool starts 3 workers and changes nothing, before as after.
 - A warm build that only renders (a template changed) doesn't use the adaptive pool: its render
   workers are planned once, when rendering starts. That plan changed after the governor's rewrite
   (the builds before it here are builds with the new governor): what the main thread still held
-  counted as memory in use, and now, when more workers would fit without it, the main thread
-  first drops its caches and collects its garbage. The large profile renders with 2 workers in
-  2 GB where the main thread rendered alone (the whole build 28–31 s instead of 37–40 s), and
-  with 3 instead of 2 in 3 GB. The 30,000 pages: the main thread alone in 1 GB (no worker fits
-  beside it) and 2 workers in 2 GB, before as after – 3 in 2.25 GB, where it was 2 or 3 before.
+  counted as memory in use, and now, when more workers would fit without it, the main thread first
+  drops its caches and collects its garbage. The large profile renders with 2 workers in 2 GB where
+  the main thread rendered alone (the whole build 28–31 s instead of 37–40 s), and with 3 instead of
+  2 in 3 GB. The 30,000 pages: the main thread alone in 1 GB (no worker fits beside it) and 2
+  workers in 2 GB, before as after – 3 in 2.25 GB, where it was 2 or 3 before.
 
 ## Page queries
 
 The page queries alone, without bundling and rendering: every page of the API site's large profile
-(posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages,
-and tag, author and category pages that filter all posts), run the way a query worker runs them,
-with the default logfile store. Median of the runs of the code before the compiled query execution
-(cccf823) and of the current code, interleaved (5, 3 and 2 invocations of 3 runs each), on a 4-core /
-15 GB Linux VM that ran this benchmark slower than the builds above (compare within each table):
+(posts by id with `@link`ed authors, categories and 6 related posts, `@dateformat`, list pages, and
+tag, author and category pages that filter all posts), run the way a query worker runs them, with
+the default logfile store.
+
+"Before" is the code before the [compiled query
+execution](architecture-build-pipeline.md#compiled-query-execution) (cccf823), "after" the code of
+this measurement: medians of interleaved runs (5, 3, and 2 invocations of 3 runs each) on a 4-core /
+15 GB Linux VM that ran this benchmark slower than the builds above.
 
 | Pages   | Node 22.23 before |  after | speed-up | Bun 1.4.4 before |  after | speed-up |
 | ------- | ----------------: | -----: | -------: | ---------------: | -----: | -------: |
@@ -439,18 +510,26 @@ with the default logfile store. Median of the runs of the code before the compil
 | 200,000 pages                         | 472 / 1,974 | 310 / 1,567 | 372 / 1,065 | 375 / 973 |
 
 The results and the recorded dependencies of all queries are the same (the benchmark compares a
-digest of them). In a build, the query workers render the pages of each batch right after
-querying it, so the "run page queries" step also contains rendering; its line shows the workers'
-query time (`workers busy … in total`). Reproduce: `node examples/benchmark-api/query-bench.mjs
---pages 50000` (and `bun …`; `--dist <dir>` measures another build of goatly).
+digest of them). In a build, the query workers render the pages of each batch right after querying
+it, so the "run page queries" step also contains rendering; its line shows the workers' query time
+(`workers busy … in total`).
+
+**Reproduce:** `node examples/benchmark-api/query-bench.mjs --pages 50000` (and `bun …`; `--dist
+<dir>` measures another build of goatly).
 
 ## Install size
 
-The chart in the [README](../README.md) shows the run of 13 December 2026 with goatly 0.4.0: 47
-packages, 54 MB, and no vulnerabilities, against 1,342 packages, 443 MB, and 69 vulnerabilities for
-Gatsby 5.16.1. The run with all the details: a fresh `npm install` into an empty project (`npm init -y`)
-on 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64), of Gatsby 5.16.1 and of goatly 0.3.1,
-both from npm. Both installs include `react@18` and `react-dom@18`:
+A fresh `npm install` into an empty project (`npm init -y`), with `react@18` and `react-dom@18`. The
+chart in the [README](../README.md) shows the newest run, of 13 December 2026:
+
+|                    | Gatsby 5.16.1 | goatly 0.4.0 |
+| ------------------ | ------------: | -----------: |
+| Packages installed |         1,342 |           47 |
+| Size               |        443 MB |        54 MB |
+| Vulnerabilities    |            69 |            0 |
+
+The run with all the details is of 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64) and
+goatly 0.3.1:
 
 |                                            |                                                       Gatsby 5.16.1 |       goatly 0.3.1 |
 | ------------------------------------------ | ------------------------------------------------------------------: | -----------------: |
@@ -460,30 +539,25 @@ both from npm. Both installs include `react@18` and `react-dom@18`:
 | Disk usage of `node_modules` (`du`)        |                                                              663 MB |              59 MB |
 | `npm audit`                                | 64 vulnerabilities (30 high, 28 moderate, 6 low) from 26 advisories |                  0 |
 
-- An earlier measurement, on 29 November 2026 with goatly 0.1.1 (packed from this repository,
-  with the `@goatly/wasm` package goatly depended on then): 51 packages and 53 MB, against 1,345
-  packages, 443 MB and 46 vulnerabilities from 24 advisories for the same Gatsby 5.16.1. Gatsby's
-  numbers changed without a new release: its dependency ranges resolve to newer versions, and
-  advisories are published over time.
-- Native binaries are installed for the platform only, so the sizes differ a little on macOS and
-  Windows. The largest parts: Gatsby's 31 `@parcel` packages (189 MB, 158 MB of them
-  `@parcel/transformer-js`), TypeScript's native binary (28 MB), sharp (18 MB), `gatsby` itself
-  (14 MB) and Babel (13 MB); goatly's Rolldown binary (22 MB), lightningcss (10 MB) and react-dom
-  (4.5 MB).
-- Gatsby's vulnerable packages include lodash, path-to-regexp, serialize-javascript, sharp,
-  webpack-dev-middleware and the GraphQL Code Generator and graphql-tools packages. Advisories are
-  published over time, so `npm audit` reports change without a new install.
-- Reproduce:
+- **The largest parts of Gatsby:** 31 `@parcel` packages (189 MB, 158 MB of them
+  `@parcel/transformer-js`), TypeScript's native binary (28 MB), sharp (18 MB), `gatsby` itself (14
+  MB), and Babel (13 MB).
+- **The largest parts of goatly:** the Rolldown binary (22 MB), lightningcss (10 MB), and react-dom
+  (4.5 MB). Native binaries are installed for the platform only, so the sizes differ a little on
+  macOS and Windows.
+- **Gatsby's vulnerable packages** include lodash, path-to-regexp, serialize-javascript, sharp,
+  webpack-dev-middleware, and the GraphQL Code Generator and graphql-tools packages.
+- **Gatsby's numbers change without a new release,** because its dependency ranges resolve to newer
+  versions, and advisories are published over time. On 29 November 2026 the same Gatsby 5.16.1 had
+  1,345 packages, 443 MB, and 46 vulnerabilities from 24 advisories. (goatly 0.1.1, packed from this
+  repository with the `@goatly/wasm` package it depended on then, had 51 packages and 53 MB.)
 
-  ```bash
-  npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
-  ```
+**Reproduce**, each in an empty folder:
 
-  and
+```bash
+npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
+npm init -y && npm install goatly@0.3.1 react@18 react-dom@18 && npm audit
+```
 
-  ```bash
-  npm init -y && npm install goatly@0.3.1 react@18 react-dom@18 && npm audit
-  ```
-
-  The package count is npm's `added … packages`, the sizes are `du -sb --apparent-size node_modules`
-  and `du -sB1 node_modules`.
+The package count is npm's `added … packages`. The sizes are `du -sb --apparent-size node_modules`
+and `du -sB1 node_modules`.

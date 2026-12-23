@@ -88,7 +88,7 @@ While it is in your plugins, other plugins and their dependencies that require o
 `gatsby-source-filesystem` or `gatsby-source-filesystem/create-file-node` in Node get this package's
 modules, also when they have their own copy of gatsby-source-filesystem, as gatsby-source-contentful
 (`createRemoteFileNode`) and gatsby-plugin-image (`createFileNode`) do: `goatly.replaces` in its
-`package.json`, see [Compatibility shims](../../docs/compatibility.md#compatibility-shims). Another module of gatsby-source-filesystem fails with an error
+`package.json`, see [Compatibility shims](../../docs/compatibility-shims.md#goatlyreplaces). Another module of gatsby-source-filesystem fails with an error
 that names it. goatly warns when a module loads gatsby-source-filesystem's own code anyway (by its
 path, say): its File nodes would get MD5 digests, not this package's.
 

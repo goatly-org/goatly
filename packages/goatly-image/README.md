@@ -189,7 +189,7 @@ lists them as plugins without APIs next to this one.
 
 **Plugins that call gatsby-plugin-sharp or gatsby-plugin-image in Node** work unchanged: while
 `@goatly/image` is in gatsby-config, goatly loads this package's modules for their `require` and
-`import` (its package.json's `goatly.replaces`, see [Compatibility shims](../../docs/compatibility.md#compatibility-shims)), also when the real packages are
+`import` (its package.json's `goatly.replaces`, see [Compatibility shims](../../docs/compatibility-shims.md#goatlyreplaces)), also when the real packages are
 installed (e.g. as gatsby-remark-images' peer dependency):
 
 | They require                         | They get                                                                                                                                                                                                    |

@@ -1,13 +1,33 @@
 # Decision: one query engine, in JS
 
-Every GraphQL query – page and static queries, the `graphql` of `createPages`, GraphiQL,
-`nodeModel` – runs in the JS engine: graphql-js plus the compiled plans of `query/execute.ts` and
-`schema/query-engine.ts`. The releases tagged 0.1.1 and 0.1.2 also had a Rust/WebAssembly side for
-page queries (`@goatly/wasm`, #122). It was removed (#169) instead of being extended to every query
-(#165, closed). This page records why, with the measurements of the three options.
+Every GraphQL query runs in one engine, written in JS: page and static queries, the `graphql` of
+`createPages`, GraphiQL, and `nodeModel`. The engine is graphql-js plus the compiled plans of
+`query/execute.ts` and `schema/query-engine.ts`.
 
-Cold build of the [API site](benchmarks.md#bigger-pages-the-large-profile) with 21,252 pages, by
-option (seconds, lower is better):
+The releases tagged 0.1.1 and 0.1.2 also had a Rust/WebAssembly side for page queries
+(`@goatly/wasm`, #122). It was removed (#169) instead of being extended to every query (#165,
+closed).
+
+**Why, in short:**
+
+- Every query in Rust was slower than the hybrid and little faster than JS, because resolvers are JS
+  functions.
+- The hybrid was the fastest, but few sites reach its Rust side, and it needs two engines that have
+  to agree.
+- The price: cold builds of an API site whose page queries all ran in Rust are 12–24% slower than
+  with the hybrid.
+
+This page has the measurements of the three options:
+
+- [The options](#the-options)
+- [Why not every query in Rust](#why-not-every-query-in-rust)
+- [Why not keep the hybrid](#why-not-keep-the-hybrid)
+- [What it costs](#what-it-costs)
+- [Measurements](#measurements)
+- [Where the JS engine has headroom](#where-the-js-engine-has-headroom)
+
+Cold build of the [API site](benchmarks.md#bigger-pages-the-large-profile) with 21,252 pages
+(seconds, lower is better):
 
 ```mermaid
 xychart-beta
@@ -32,16 +52,16 @@ xychart-beta
 ## Why not every query in Rust
 
 - **It was slower than the hybrid and little faster than JS.** Cold builds of the API site took
-  6–12% longer than the hybrid's, with 25–46% more peak memory. Against the JS engine they were
-  5–9% faster with 10–19% less peak memory, and a post edit at 20,000 posts took 2.7 s instead of
-  3.6 s. On the Markdown site the two tied (10.8 s and 11.0 s), and with 3 GB to plan with they
-  tied (24.2 s and 24.4 s, 1–2 workers each). Warm builds took about 100 MB more (487 MB against
-  386 MB), and the query loop alone was slower than the JS engine's (7.4 s against 6.1 s for 50,001
-  pages, with 540 MB against 409 MB of peak RSS).
+  6–12% longer than the hybrid's, with 25–46% more peak memory. Against the JS engine they were 5–9%
+  faster with 10–19% less peak memory, and a post edit at 20,000 posts took 2.7 s instead of 3.6 s.
+  On the Markdown site the two tied (10.8 s and 11.0 s), and with 3 GB to plan with they tied (24.2
+  s and 24.4 s, 1–2 workers each). Warm builds took about 100 MB more (487 MB against 386 MB), and
+  the query loop alone was slower than the JS engine's (7.4 s against 6.1 s for 50,001 pages, with
+  540 MB against 409 MB of peak RSS).
 - **Resolvers are JS.** Gatsby plugins add fields as JS functions that take graphql-js' arguments,
-  context and info, so a Rust engine calls into JS for each of them, per field. In the cold build
-  of the 21,252-page site the workers spent 12.6 s on queries, against 13.8 s in JS and 4.2 s in
-  the hybrid.
+  context and info, so a Rust engine calls into JS for each of them, per field. In the cold build of
+  the 21,252-page site the workers spent 12.6 s on queries, against 13.8 s in JS and 4.2 s in the
+  hybrid.
 - **JS' semantics, written again.** Results have to match what Gatsby sites expect, so the engine
   carried a port of V8's TimSort, JS' equality and coercion, the number formatting of
   `JSON.stringify`, graphql-js' completion and error rules, and a decoder of msgpackr's records.
@@ -51,8 +71,8 @@ xychart-beta
   another one is loading waits with `Atomics.wait`). It builds with the `atomics` target feature,
   which rustc reports as not stably supported, and one shared memory holds at most 4 GiB and eight
   workers.
-- **Nothing to fall back on.** The JS engine is gone in that design: without the module, or after
-  a trap, no query runs.
+- **Nothing to fall back on.** The JS engine is gone in that design: without the module, or after a
+  trap, no query runs.
 
 ## Why not keep the hybrid
 
@@ -85,18 +105,21 @@ xychart-beta
 
 ## What it costs
 
-Against the hybrid, cold builds of an API site whose page queries all lowered are 12–24% slower
-with 54–62% more peak memory, and with 3 GB to plan with the pool runs 1–2 workers instead of 3
-(24.4 s instead of 18.4 s). A site whose page queries already ran in JS builds as it did.
+Against the hybrid, cold builds of an API site whose page queries all lowered are 12–24% slower with
+54–62% more peak memory, and with 3 GB to plan with the pool runs 1–2 workers instead of 3 (24.4 s
+instead of 18.4 s). A site whose page queries already ran in JS builds as it did.
 
 ## Measurements
 
-One 4-core / 15 GB Linux VM on 3 December 2026, Node 22.23, the logfile store, `.cache` and `public`
-on a tmpfs. The three builds ran interleaved, in an order rotated per round. Cells are wall time /
-peak PSS of the process tree, medians of the rounds. The VM is noisy: compare within a table.
+**Setup.** One 4-core / 15 GB Linux VM on 3 December 2026, Node 22.23, the logfile store, `.cache`
+and `public` on a tmpfs. The three builds ran interleaved, in an order rotated per round. Cells are
+wall time / peak PSS of the process tree, medians of the rounds. The VM is noisy: compare within a
+table.
 
-[API site, large profile](benchmarks.md#bigger-pages-the-large-profile), 5,000 posts (5,502 pages),
-3 rounds:
+### API site
+
+The [large profile](benchmarks.md#bigger-pages-the-large-profile) with 5,000 posts (5,502 pages), 3
+rounds:
 
 |                                 |         Hybrid |       All Rust |           All JS |
 | ------------------------------- | -------------: | -------------: | ---------------: |
@@ -119,7 +142,9 @@ The same site with 20,000 posts (21,252 pages), 2 rounds:
 
 (The 3 GB row is one run. `GOATLY_TEST_MEMORY` sets what the pool plans with; it enforces no limit.)
 
-[Markdown site](benchmarks.md#the-markdown-site) with `gatsby-transformer-remark`, 3,000 posts
+### Markdown site
+
+The [Markdown site](benchmarks.md#the-markdown-site) with `gatsby-transformer-remark`, 3,000 posts
 (3,172 pages), 2 rounds:
 
 |                               |          Hybrid |        All Rust |          All JS |
@@ -129,8 +154,10 @@ The same site with 20,000 posts (21,252 pages), 2 rounds:
 | One post edited (171 queries) |  2.4 s / 447 MB |  2.6 s / 443 MB |  2.5 s / 427 MB |
 | Post template edited          |  2.3 s / 392 MB |  2.4 s / 419 MB |  2.3 s / 400 MB |
 
-[Page queries alone](benchmarks.md#page-queries) (`query-bench.mjs`, which ran the JS engine in the
-hybrid too), medians of 3 runs, 3 rounds at 10,001 pages and 2 at 50,001:
+### Page queries alone
+
+[Without bundling and rendering](benchmarks.md#page-queries) (`query-bench.mjs`, which ran the JS
+engine in the hybrid too), medians of 3 runs, 3 rounds at 10,001 pages and 2 at 50,001:
 
 |                                | Hybrid | All Rust | All JS |
 | ------------------------------ | -----: | -------: | -----: |
@@ -139,14 +166,16 @@ hybrid too), medians of 3 runs, 3 rounds at 10,001 pages and 2 at 50,001:
 | 50,001 pages: V8 heap retained | 157 MB |    34 MB | 157 MB |
 | 50,001 pages: peak RSS         | 417 MB |   540 MB | 409 MB |
 
+### Checks and limits
+
 - All three builds passed their test suites (1,716, 1,690 and 1,689 tests).
 - The Markdown benchmark site (1,000 posts, 2,153 files) and the example blog were byte-identical
   across the three builds, built from the same path, and the digests of `query-bench.mjs` (all
   results and recorded dependencies) matched at 10,001 and 50,001 pages.
 - Not measured: Bun, macOS, Windows, the SQLite store, sites above 21,252 pages.
-- Reproduce, in `examples/benchmark-api`:
-  `node bench.mjs --posts 5000 --profile large --sites api-delta` (and `--posts 20000`),
-  `node bench.mjs --posts 3000 --sites markdown` and `node query-bench.mjs --pages 50000`.
+- Reproduce, in `examples/benchmark-api`: `node bench.mjs --posts 5000 --profile large --sites
+  api-delta` (and `--posts 20000`), `node bench.mjs --posts 3000 --sites markdown` and `node
+  query-bench.mjs --pages 50000`.
 
 ## Where the JS engine has headroom
 
