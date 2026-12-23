@@ -172,6 +172,9 @@ describe("e2e: the view transitions example", () => {
         // navigate(-1) with an option: it is the back navigation's
         await page.click("#next")
         await expect.poll(transitions).toHaveLength(3)
+        // (once Pepper is on screen: back to Heidi before that would stay on the page on screen,
+        // which runs no transition)
+        await expect.poll(() => page.textContent("h1")).toBe("Pepper")
         await navigate(-1, { types: ["close"] })
         await expect.poll(async () => (await transitions())[3]?.types).toEqual(["back", "close"])
         expect(errors).toEqual([])
