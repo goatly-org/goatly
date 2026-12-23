@@ -240,7 +240,7 @@ export function InstallSection() {
       <p className="footnote">
         A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {MEASURED.on}:
         goatly {MEASURED.goatly} and Gatsby {MEASURED.gatsby}.{" "}
-        <Link to="/benchmarks/" className={link}>
+        <Link to="/docs/benchmarks/#install-size" className={link}>
           How it was measured
         </Link>
       </p>
