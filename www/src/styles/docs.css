@@ -696,7 +696,8 @@
   & + & {
     margin-top: 0.5rem;
   }
-  &:has(.bar-note) {
+  /* the same columns in all rows, so that all bars start at one line and share a scale */
+  .bars:has(.bar-note) & {
     @variant sm {
       grid-template-columns: 6.5rem minmax(0, 1fr) 6rem;
     }
