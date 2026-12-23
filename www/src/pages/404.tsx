@@ -6,9 +6,15 @@ export default function NotFoundPage() {
     <main className="mx-auto max-w-5xl px-6 py-24">
       <h1 className="signage section-title mb-6 text-balance">This page wandered off.</h1>
       <p className="mb-12 text-slate dark:text-horn">
+        Go to the{" "}
         <Link to="/" className={link}>
-          Back to the homepage
+          homepage
+        </Link>{" "}
+        or the{" "}
+        <Link to="/docs/" className={link}>
+          docs
         </Link>
+        .
       </p>
     </main>
   )

@@ -134,6 +134,9 @@
     "www": {
       // a goatly site: the gatsby plugin enables itself on the "gatsby" dependency only
       "gatsby": true,
+      // the site's local gatsby-remark plugin, in its plugins directory
+      "entry": ["plugins/*/index.ts"],
+      "ignoreUnresolved": ["gatsby-remark-goatly-docs"],
       // renderer: redact() resolves React to TanStack Redact
       "ignoreDependencies": ["react"],
     },
