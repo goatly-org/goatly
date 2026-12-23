@@ -1,6 +1,12 @@
 import fs from "node:fs"
 import path from "node:path"
-import { transformWithOxc, type Plugin, type Rolldown, type ViteDevServer } from "vite"
+import {
+  transformWithOxc,
+  type DepOptimizationMetadata,
+  type Plugin,
+  type Rolldown,
+  type ViteDevServer,
+} from "vite"
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
@@ -217,19 +223,40 @@ async function cjsExportsOf(
 const SCRIPT_FILE_RE = /\.[cm]?[jt]sx?$/
 /** queries that make Vite serve any file as a module with a default export (a URL, a string) */
 const ASSET_QUERY_RE = /[?&](?:url|raw|inline|no-inline)(?:&|$)/
-/** per source file: whether it is an ES module (not a CommonJS module the dev server converts) */
+/** per script file: whether it is an ES module (not a CommonJS module the dev server converts) */
 const esModuleSourceCache = new Map<string, { mtimeMs: number; esModule: boolean }>()
 
 /**
- * Whether the dev server serves what `spec` (required by `importer`) resolves to as an ES module of
- * its own (see `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a
- * production build. That is a file that is no script (an image or another asset, CSS, what a plugin
- * compiles to a module) or one with a query such as `?raw`, a module that a Vite plugin provides
- * under an id that starts with `\0` (a virtual module, by Rollup's convention), and an ES module
- * among the source files (the site's and its plugins').
- * Not JSON and CommonJS modules, whose `require()` returns the value itself, nor dependencies: Vite
- * pre-bundles them for the browser and Node loads them for server rendering, and the interop of
- * `require()` covers both forms.
+ * Whether a script file is an ES module by its extension or content: not a CommonJS module, which
+ * the transform below converts. `false` when it can't be read right now (e.g. while it is being
+ * replaced).
+ */
+function isEsModuleFile(file: string): boolean {
+  if (/\.m[jt]s$/.test(file)) return true
+  if (/\.c[jt]s$/.test(file)) return false
+  try {
+    const { mtimeMs } = fs.statSync(file)
+    let cached = esModuleSourceCache.get(file)
+    if (cached?.mtimeMs !== mtimeMs) {
+      cached = { mtimeMs, esModule: !isCommonJsSource(fs.readFileSync(file, "utf8")) }
+      if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
+      esModuleSourceCache.set(file, cached)
+    }
+    return cached.esModule
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether what `spec` (required by `importer`) resolves to is an ES module (see
+ * `ResolvesToEsModule`): `require()` then returns an object with its exports, as in a production
+ * build. That is a file that is no script (an image or another asset, CSS, what a plugin compiles
+ * to a module) or one with a query such as `?raw`, a module that a Vite plugin provides under an id
+ * that starts with `\0` (a virtual module, by Rollup's convention), and an ES module among the
+ * source files (the site's and its plugins'). For a dependency, `"dependency"` when it is an ES
+ * module in the browser (see `dependencyIsEsModule`).
+ * Not JSON and CommonJS modules, whose `require()` returns the value itself.
  *
  * `onSourceFile` gets the source files whose content decides, with the answer (it changes when
  * they are rewritten in the other form: see the plugin's `requirersOf`).
@@ -240,7 +267,7 @@ async function resolvesToEsModule(
   importer: string,
   isSource: (file: string) => boolean,
   onSourceFile?: (file: string, esModule: boolean) => void,
-): Promise<boolean> {
+): Promise<boolean | "dependency"> {
   const resolved = await plugin.resolve(spec, importer, { skipSelf: true })
   if (!resolved || resolved.external) return false
   // (a plugin's virtual module: never one of the CommonJS modules that the transform below
@@ -250,42 +277,56 @@ async function resolvesToEsModule(
   if (ASSET_QUERY_RE.test(resolved.id)) return true
   if (file.endsWith(".json")) return false
   if (!SCRIPT_FILE_RE.test(file)) return true
-  if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file)) return false
-  if (/\.m[jt]s$/.test(file)) return true
-  if (/\.c[jt]s$/.test(file)) return false
-  let esModule = false
-  try {
-    const { mtimeMs } = fs.statSync(file)
-    let cached = esModuleSourceCache.get(file)
-    if (cached?.mtimeMs !== mtimeMs) {
-      cached = { mtimeMs, esModule: !isCommonJsSource(fs.readFileSync(file, "utf8")) }
-      if (esModuleSourceCache.size >= 10_000) esModuleSourceCache.clear()
-      esModuleSourceCache.set(file, cached)
-    }
-    esModule = cached.esModule
-  } catch {
-    // (it can't be read right now, e.g. while it is being replaced)
-  }
-  onSourceFile?.(file, esModule)
+  if (file.includes("/.vite/") || file.includes("/.cache/vite/") || !isSource(file))
+    return dependencyIsEsModule(plugin, file) ? "dependency" : false
+  const esModule = isEsModuleFile(file)
+  // (an .mjs or .cjs file is what its extension says, whatever it is rewritten to)
+  if (!/\.[mc][jt]s$/.test(file)) onSourceFile?.(file, esModule)
   return esModule
+}
+
+/**
+ * Whether the dev server serves a dependency to the browser as an ES module: pre-bundled, unless
+ * Vite's optimizer gives it its CommonJS interop (`needsInterop`), and served as it is (what the
+ * files of plugin packages import, which Vite doesn't pre-bundle) by its content. In server
+ * rendering Node loads dependencies, and the module runner's interop applies to them
+ * (develop/ssr-runner.ts): there, `false`.
+ */
+function dependencyIsEsModule(plugin: Rolldown.PluginContext, file: string): boolean {
+  const environment = (plugin as any).environment
+  if (environment?.config?.consumer !== "client") return false
+  const metadata: DepOptimizationMetadata | undefined = environment.depsOptimizer?.metadata
+  const optimized = metadata?.depInfoList.find((dep) => dep.file === file)
+  if (optimized) {
+    if (optimized.needsInterop !== undefined) return !optimized.needsInterop
+    // (discovered, and not bundled yet: by its entry, as the optimizer will decide it)
+    return optimized.src !== undefined && isEsModuleFile(optimized.src)
+  }
+  if (file.includes("/.vite/") || file.includes("/.cache/vite/")) return false
+  return isEsModuleFile(file)
+}
+
+/**
+ * The ids the transforms get. Modules of the site's other page extensions (`resolvableExtensions`,
+ * e.g. `.mdx`) get the same transforms as JavaScript (their `graphql` tags, for one), as webpack's
+ * JavaScript loader runs after gatsby-plugin-mdx's loader in Gatsby: the plugin that adds the
+ * extension compiles them to JavaScript first, in its `load` hook (e.g. @goatly/mdx).
+ * (not the JavaScript ones, nor .json and .wasm, which are resolvable but not page files)
+ */
+function transformedIdRe() {
+  const otherExtensions = (store.getState().program.extensions ?? [])
+    .filter((ext) => /^\.[\w-]+$/.test(ext) && !/^\.((m|c)?[jt]sx?|json|wasm)$/.test(ext))
+    .map((ext) => `|${ext.slice(1)}`)
+    .join("")
+  return new RegExp(`\\.(?:(m|c)?[jt]sx?${otherExtensions})(\\?.*)?$`)
 }
 
 export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
   const program = () => store.getState().program
-  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
   const pluginDirs = nodeModulesPluginDirs()
   const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
   const apiFilePattern = /\/gatsby-(browser|ssr)\.(js|jsx|cjs|mjs)$/
-  // Modules of the site's other page extensions (`resolvableExtensions`, e.g. `.mdx`) get the same
-  // transforms as JavaScript (their `graphql` tags, for one), as webpack's JavaScript loader runs
-  // after gatsby-plugin-mdx's loader in Gatsby: the plugin that adds the extension compiles them to
-  // JavaScript first, in its `load` hook (e.g. @goatly/mdx).
-  // (not the JavaScript ones, nor .json and .wasm, which are resolvable but not page files)
-  const otherExtensions = (program().extensions ?? [])
-    .filter((ext) => /^\.[\w-]+$/.test(ext) && !/^\.((m|c)?[jt]sx?|json|wasm)$/.test(ext))
-    .map((ext) => `|${ext.slice(1)}`)
-    .join("")
-  const transformedIdRe = new RegExp(`\\.(?:(m|c)?[jt]sx?${otherExtensions})(\\?.*)?$`)
+  const idFilter = transformedIdRe()
 
   let isServe = false
   // Vite's `define` (with the definitions of onCreateWebpackConfig), for `require(DEFINED)`
@@ -442,7 +483,7 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
       return null
     },
     transform: {
-      filter: { id: transformedIdRe },
+      filter: { id: idFilter },
       async handler(code, id) {
         if (id.startsWith("\0")) return null
         const file = id.split("?")[0]!
@@ -520,65 +561,117 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
             }
           }
         }
-        if (code.includes("graphql")) {
-          const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
-          if (r) {
-            // (only modules something imports get here: not the templates no page uses)
-            if (r.exportsPageQuery && isUserFile(file)) warnIfPageQueryIsIgnored(file)
-            code = r.code
-            result = { code: r.code, map: r.map }
-          }
-        }
-        if (
-          isUserFile(file) &&
-          !/\/src\/html\.[jt]sx?$/.test(file) &&
-          (code.includes("<html") || code.includes("<body"))
-        ) {
-          const r = transformHtmlBodyJsx(code, id, headTagsModule)
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
-        if (
-          ctx.reactCompiler &&
-          isUserFile(file) &&
-          !file.includes("/.vite/") &&
-          !file.includes("/.cache/vite/") &&
-          !ctx.precompiledDirs?.some((re) => re.test(file))
-        ) {
-          const isServer = (this as any).environment?.config?.consumer === "server"
-          let r: ReturnType<ReactCompilerTransform>
-          try {
-            r = ctx.reactCompiler(code, file, isServer)
-          } catch (e) {
-            this.error(e as Error)
-          }
-          if (r) {
-            code = r.code
-            result = r
-          }
-        }
-        // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
-        if (/\.(m|c)?js$/.test(file) && isUserFile(file) && JSX_RE.test(code)) {
-          const isClient = (this as any).environment?.config?.consumer !== "server"
-          const out = await transformWithOxc(code, file, {
-            lang: "jsx",
-            sourcemap: true,
-            jsx: {
-              runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
-              importSource: ctx.jsxImportSource,
-              development: isServe,
-              refresh: isServe && isClient ? {} : undefined,
-            },
-          } as any)
-          result = { code: out.code, map: out.map }
-        }
         return result
       },
     },
   }
+}
+
+/**
+ * The per-file transforms that run after the goatly plugin's, in this order: `graphql` tags,
+ * `<html>`/`<body>` JSX, React Compiler, and the JSX of the site's `.js` files. Each is a plugin of
+ * its own, so that Vite chains their source maps (in one hook, the map of the last step was the
+ * module's map, off by the lines that the steps before it added).
+ */
+export function goatlyTransformPlugins(ctx: GoatlyPluginContext): Plugin[] {
+  const headTagsModule = slash(path.join(runtimeDir, "head-tags.js"))
+  const pluginDirs = nodeModulesPluginDirs()
+  const isUserFile = (file: string) => isSourceFile(file, pluginDirs)
+  const ids = transformedIdRe()
+  const filter = (code?: string | RegExp) => ({
+    id: { include: ids, exclude: /^\0/ },
+    ...(code ? { code } : {}),
+  })
+  const plugins: Plugin[] = [
+    {
+      name: "goatly:graphql-tags",
+      enforce: "pre",
+      transform: {
+        filter: filter("graphql"),
+        handler(code, id) {
+          const r = transformGraphQLTags(code, id, { virtualPrefix: VIRTUAL.staticQueryPrefix })
+          if (!r) return null
+          // (only modules something imports get here: not the templates no page uses)
+          const file = id.split("?")[0]!
+          if (r.exportsPageQuery && isUserFile(file)) warnIfPageQueryIsIgnored(file)
+          return { code: r.code, map: r.map }
+        },
+      },
+    },
+    {
+      name: "goatly:html-body-jsx",
+      enforce: "pre",
+      transform: {
+        filter: filter(/<(?:html|body)/),
+        handler(code, id) {
+          const file = id.split("?")[0]!
+          if (!isUserFile(file) || /\/src\/html\.[jt]sx?$/.test(file)) return null
+          return transformHtmlBodyJsx(code, id, headTagsModule)
+        },
+      },
+    },
+  ]
+  // React Compiler sees the JSX (compiled below for .js files, by Vite's oxc otherwise)
+  const reactCompiler = ctx.reactCompiler
+  if (reactCompiler)
+    plugins.push({
+      name: "goatly:react-compiler",
+      enforce: "pre",
+      transform: {
+        filter: filter(),
+        handler(code, id) {
+          const file = id.split("?")[0]!
+          if (
+            !isUserFile(file) ||
+            file.includes("/.vite/") ||
+            file.includes("/.cache/vite/") ||
+            ctx.precompiledDirs?.some((re) => re.test(file))
+          )
+            return null
+          const environment = (this as any).environment
+          const config = environment?.config
+          const isServer = config?.consumer === "server"
+          // (as Vite's own transforms decide; only results without a source map are shared, see
+          // createReactCompilerTransform)
+          const sourcemap = environment?.mode === "dev" || config?.build?.sourcemap !== false
+          try {
+            return reactCompiler(code, file, isServer, sourcemap)
+          } catch (e) {
+            this.error(e as Error)
+          }
+        },
+      },
+    })
+  let isServe = false
+  plugins.push({
+    name: "goatly:jsx-in-js",
+    enforce: "pre",
+    configResolved(config) {
+      isServe = config.command === "serve"
+    },
+    transform: {
+      filter: { id: /\.(m|c)?js(\?.*)?$/ },
+      // Gatsby sites commonly use JSX in .js files – compile it here (Vite only parses JSX in .jsx/.tsx)
+      async handler(code, id) {
+        if (id.startsWith("\0")) return null
+        const file = id.split("?")[0]!
+        if (!isUserFile(file) || !JSX_RE.test(code)) return null
+        const isClient = (this as any).environment?.config?.consumer !== "server"
+        const out = await transformWithOxc(code, file, {
+          lang: "jsx",
+          sourcemap: true,
+          jsx: {
+            runtime: ctx.jsxRuntime === "classic" ? "classic" : "automatic",
+            importSource: ctx.jsxImportSource,
+            development: isServe,
+            refresh: isServe && isClient ? {} : undefined,
+          },
+        } as any)
+        return { code: out.code, map: out.map }
+      },
+    },
+  })
+  return plugins
 }
 
 /** Re-sends a static query module to the browser after its data changed (develop). */

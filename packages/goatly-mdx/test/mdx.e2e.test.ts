@@ -2,7 +2,13 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test/e2e-helpers"
+import {
+  chromium,
+  newPage,
+  stopProcess,
+  waitForOutput,
+  freePort,
+} from "../../goatly/test/e2e-helpers"
 
 /**
  * @goatly/mdx, installed as gatsby-plugin-mdx (`"gatsby-plugin-mdx": "npm:@goatly/mdx"`): the
@@ -17,8 +23,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "../../goatly/test
 
 const site = path.resolve(import.meta.dirname, "fixtures/mdx-blog")
 const bin = path.resolve(import.meta.dirname, "../../goatly/bin/goatly.js")
-const SERVE_PORT = 9467
-const DEVELOP_PORT = 9468
+const SERVE_PORT = await freePort()
+const DEVELOP_PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 /** the page's `<main>` (or for the about page, its body), on one line */
@@ -86,10 +92,10 @@ describe("e2e: @goatly/mdx", () => {
       )
     })
 
-    it("compiles .md files as Markdown: < and { are text", () => {
-      const html = main("posts/plain-markdown/index.html")
+    it("compiles .md files as MDX by default, as gatsby-plugin-mdx 5 does", () => {
+      const html = main("posts/markdown-with-jsx/index.html")
       expect(html).toContain(
-        "<p>A Markdown file: a &lt; b, and {braces} are text here, not JSX.</p>",
+        `<aside class="callout">A component from MDXProvider, in a .md file.</aside>`,
       )
       expect(html).toContain(`<h2 class="post-heading">Its only heading</h2>`)
     })
@@ -99,7 +105,7 @@ describe("e2e: @goatly/mdx", () => {
       expect(html).toContain(`<a href="/posts/hello-world/">Hello World</a>`)
       expect(html).toContain(`<p class="excerpt">The first post, with bold text and a st…</p>`)
       expect(html).toContain(`<p class="excerpt">Some words from the second post: LOUD!.</p>`)
-      expect(html).toContain(`<p class="excerpt">A Markdown file: a &lt; b, and {braces} are…</p>`)
+      expect(html).toContain(`<p class="excerpt">A Markdown file, compiled as MDX by…</p>`)
       const data = JSON.parse(read("page-data/posts/second-post/page-data.json"))
       expect(data.result.data.mdx.frontmatter).toEqual({ title: "Second Post", date: "2026-02-03" })
     })

@@ -1,9 +1,8 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * Lazy images in develop, as gatsby-plugin-sharp makes them: its resolvers create jobs that don't
@@ -14,8 +13,7 @@ import { pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers
  * found. A local plugin does what gatsby-plugin-sharp does, with an input of 256 MB (sparse).
  */
 
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9441
+const PORT = await freePort()
 const IMAGE = "/static/lazy/image.txt"
 
 const files: Record<string, string> = {
@@ -83,27 +81,15 @@ describe("e2e: develop serves a lazy image requested right after its page's data
   let child: ChildProcess | undefined
   let output = ""
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-develop-lazy-jobs-"))
-    fs.symlinkSync(
-      fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-      path.join(dir, "node_modules"),
-      "dir",
-    )
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-      fs.writeFileSync(path.join(dir, file), content)
-    }
+    dir = createSite("develop-lazy-jobs", { files })
     // (hashed when the job is created: big enough to take a while, without taking disk space)
     fs.writeFileSync(path.join(dir, "big.bin"), "")
     fs.truncateSync(path.join(dir, "big.bin"), 256 * 1024 * 1024)
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: pipeStdio,
+    child = await startDevelop(dir, {
+      port: PORT,
       env: { ...process.env, GOATLY_SILENT: "" },
+      onOutput: (text) => (output += text),
     })
-    child.stdout?.on("data", (data) => (output += data))
-    child.stderr?.on("data", (data) => (output += data))
-    await waitForOutput(child, `:${PORT}/___graphql`, "dev server")
   })
   afterAll(async () => {
     await stopProcess(child)

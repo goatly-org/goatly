@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import { bin, chromium, freePort, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * gatsby-plugin-offline from npm, unchanged, with gatsby-plugin-manifest: the service worker it
@@ -11,14 +11,15 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
  */
 
 const site = path.resolve(import.meta.dirname, "fixtures/offline")
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9531
+const PORT = await freePort()
 
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 
 function build(args: string[] = []) {
-  fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
-  fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
+  // (with retries: on Windows, the serve that ran before may not have released its files yet)
+  const retry = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }
+  fs.rmSync(path.join(site, ".cache"), retry)
+  fs.rmSync(path.join(site, "public"), retry)
   return execFileSync(process.execPath, [bin, "build", ...args], {
     cwd: site,
     encoding: "utf8",
@@ -34,12 +35,13 @@ const entry = () =>
 const precached = () => [...read("sw.js").matchAll(/"url": "([^"]+)"/g)].map((m) => m[1])
 
 describe("e2e: gatsby-plugin-offline", () => {
-  describe("build", () => {
-    let output = ""
-    beforeAll(() => {
-      output = build()
-    })
+  // (read by "build" and served by "serve"; "build --prefix-paths", last, replaces it)
+  let output = ""
+  beforeAll(() => {
+    output = build()
+  })
 
+  describe("build", () => {
     it("names the client entry app-*.js at the root of public/, and removes webpack.stats.json", () => {
       expect(
         fs.readdirSync(path.join(site, "public")).filter((f) => /^app-[\w-]+\.js$/.test(f)),
@@ -69,23 +71,9 @@ describe("e2e: gatsby-plugin-offline", () => {
     })
   })
 
-  describe("build --prefix-paths", () => {
-    beforeAll(() => {
-      build(["--prefix-paths"])
-    })
-
-    it("looks for the client entry under the path prefix", () => {
-      const app = entry()
-      expect(precached()).toContain(app)
-      const sw = read("sw.js")
-      expect(sw).toContain(`caches.match(\`/site/${app}\`)`)
-    })
-  })
-
   describe.skipIf(!chromium)("serve", () => {
     let server: ChildProcess | undefined
     beforeAll(async () => {
-      build()
       server = spawn(process.execPath, [bin, "serve", "-p", String(PORT)], {
         cwd: site,
         stdio: "pipe",
@@ -174,6 +162,19 @@ describe("e2e: gatsby-plugin-offline", () => {
       } finally {
         await browser.close()
       }
+    })
+  })
+
+  describe("build --prefix-paths", () => {
+    beforeAll(() => {
+      build(["--prefix-paths"])
+    })
+
+    it("looks for the client entry under the path prefix", () => {
+      const app = entry()
+      expect(precached()).toContain(app)
+      const sw = read("sw.js")
+      expect(sw).toContain(`caches.match(\`/site/${app}\`)`)
     })
   })
 })

@@ -1,5 +1,11 @@
 # @goatly/image
 
+## 0.5.0
+
+### Patch Changes
+
+- [#249](https://github.com/goatly-org/goatly/pull/249) [`d0ad60c`](https://github.com/goatly-org/goatly/commit/d0ad60c73f7831bdef4ab81c49e91b55414b5d46) Thanks [@Pyrax](https://github.com/Pyrax)! - `scripts/build-native.mjs --arch x64|arm64` cross-compiles the addon for the other architecture on macOS and Windows.
+
 ## 0.4.0
 
 ### Patch Changes

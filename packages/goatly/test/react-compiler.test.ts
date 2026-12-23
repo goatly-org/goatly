@@ -12,12 +12,13 @@ import {
   resolveReactCompiler,
   resolveReactCompilerOptions,
   validateReactCompilerConfig,
+  type SharedReactCompilations,
 } from "../src/node/vite/react-compiler"
-import { goatlyVitePlugin } from "../src/node/vite/plugin"
+import { goatlyTransformPlugins, goatlyVitePlugin } from "../src/node/vite/plugin"
 import { normalizeConfig } from "../src/node/config"
 import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
-import { freshState } from "./helpers"
+import { freshState, runTransforms } from "./helpers"
 
 const COMPONENT = `import { useState } from "react"
 export function Counter({ label }: { label: string }) {
@@ -277,25 +278,146 @@ describe("transform", () => {
   })
 })
 
+describe("transform of the two builds of a bundle", () => {
+  const file = "/site/src/counter.tsx"
+  const OTHER = COMPONENT.replace("Counter", "Other")
+  /** the transforms of two builds that share what they compiled, without source maps */
+  async function builds(config: Parameters<typeof resolved>[0] = true, other = config) {
+    const shared: SharedReactCompilations = new Map()
+    const [first, second] = await Promise.all(
+      [config, other].map((c) => createReactCompilerTransform(resolved(c), "/site", shared)),
+    )
+    const compile =
+      (t: typeof first) =>
+      (code: string, name = file, isServer = false) =>
+        t!(code, name, isServer, false)
+    return { shared, first: compile(first), second: compile(second) }
+  }
+
+  it("the second build takes what the first one compiled", async () => {
+    const { shared, first, second } = await builds()
+    const compiled = first(COMPONENT)!
+    expect(compiled.code).toContain("compiler-runtime")
+    expect(compiled.map).toBeUndefined()
+    // (the code that a build with source maps gets)
+    const alone = await createReactCompilerTransform(resolved(), "/site")
+    expect(compiled.code).toBe(alone(COMPONENT, file, false)!.code)
+    expect(shared.size).toBe(1)
+    expect(second(COMPONENT, file, true)).toEqual(compiled)
+    // taken: nothing is held once both builds have the file
+    expect(shared.size).toBe(0)
+    // whichever build gets to a file first compiles it
+    expect(second(OTHER)).toEqual(first(OTHER))
+    expect(shared.size).toBe(0)
+  })
+
+  it("gives the second build the held result instead of compiling again", async () => {
+    const { shared, first, second } = await builds()
+    first(COMPONENT)
+    for (const key of shared.keys()) shared.set(key, Buffer.from("held"))
+    expect(second(COMPONENT)).toEqual({ code: "held" })
+  })
+
+  it("also holds that React Compiler leaves a file alone", async () => {
+    const { shared, first, second } = await builds()
+    expect(first("export const a: number = 1\n", "/site/src/a.ts")).toBeNull()
+    expect([...shared.values()]).toEqual([null])
+    expect(second("export const a: number = 1\n", "/site/src/a.ts")).toBeNull()
+    expect(shared.size).toBe(0)
+  })
+
+  it("keeps code that is not ASCII as it is", async () => {
+    const { first, second } = await builds()
+    const code = COMPONENT.replace("{items}", "{items}<li>Ziege – 🐐 山羊</li>")
+    const compiled = first(code)!
+    expect(compiled.code).toContain("Ziege – 🐐 山羊")
+    expect(second(code)).toEqual(compiled)
+  })
+
+  it("compiles itself when the code, the file or the options differ", async () => {
+    const { shared, first, second } = await builds(true, { compilationMode: "annotation" })
+    first(COMPONENT)
+    // other options: this component has no "use memo"
+    expect(second(COMPONENT)).toBeNull()
+    expect(shared.size).toBe(2)
+    const same = await builds()
+    same.first(COMPONENT)
+    expect(same.second(OTHER)!.code).toContain("function Other")
+    expect(same.second(COMPONENT, "/site/src/other.tsx")!.code).toContain("function Counter")
+    expect(same.shared.size).toBe(3)
+  })
+
+  it("takes nothing for a file that is not one of the build's sources", async () => {
+    const { shared, first, second } = await builds(
+      { sources: () => true },
+      { sources: () => false },
+    )
+    expect(first(COMPONENT)).not.toBeNull()
+    expect(second(COMPONENT)).toBeNull()
+    expect(shared.size).toBe(1)
+  })
+
+  it("compiles a file once in lint mode too, and holds nothing of a file that fails", async () => {
+    const warn = vi.spyOn(reporter, "warn")
+    const lint = await builds({ outputMode: "lint" })
+    expect(lint.first(BAD_REF, "/site/src/bad.jsx")).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(1)
+    // (compiled again, it would report its diagnostics again)
+    resetReactCompilerState()
+    expect(lint.second(BAD_REF, "/site/src/bad.jsx", true)).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(1)
+    const failing = await builds({ panicThreshold: "all_errors" })
+    expect(() => failing.first(BAD_REF, "/site/src/bad.jsx")).toThrow(/React Compiler failed/)
+    expect(failing.shared.size).toBe(0)
+    expect(() => failing.second(BAD_REF, "/site/src/bad.jsx")).toThrow(/React Compiler failed/)
+  })
+
+  it("shares nothing with a source map, nor with outputMode ssr", async () => {
+    const shared: SharedReactCompilations = new Map()
+    const t = await createReactCompilerTransform(resolved(), "/site", shared)
+    expect(t(COMPONENT, file, false)!.map).toBeTruthy()
+    expect(t(COMPONENT, file, true, true)!.map).toBeTruthy()
+    const ssr = await createReactCompilerTransform(resolved({ outputMode: "ssr" }), "/site", shared)
+    expect(ssr(COMPONENT, file, false, false)!.code).toContain("compiler-runtime")
+    expect(ssr(COMPONENT, file, true, false)!.code).not.toContain("compiler-runtime")
+    expect(shared.size).toBe(0)
+  })
+})
+
 describe("goatly Vite plugin", () => {
-  async function run(id: string, code: string, consumer = "client") {
+  async function run(
+    id: string,
+    code: string,
+    {
+      build,
+      command = "build",
+    }: { build?: { sourcemap: boolean }; command?: "build" | "develop" } = {},
+  ) {
     setSite("/site")
     const reactCompiler = await createReactCompilerTransform(resolved(), "/site")
-    const plugin: any = goatlyVitePlugin({
-      command: "build",
+    const ctx = {
+      command,
       buildHash: "x",
       devSSR: true,
       getStaticQueryResult: () => null,
       reactCompiler,
       precompiledDirs: [/^\/repo\/goatly\/dist\//],
-    })
+    }
+    const plugins: any[] = [goatlyVitePlugin(ctx), ...goatlyTransformPlugins(ctx)]
+    for (const plugin of plugins)
+      plugin.configResolved?.({ command: command === "build" ? "build" : "serve" })
     const context = {
-      environment: { config: { consumer } },
+      environment: {
+        mode: command === "build" ? "build" : "dev",
+        config: { consumer: "client", build },
+      },
+      // (the dev server resolves a module's imports)
+      resolve: async () => null,
       error(e: Error) {
         throw e
       },
     }
-    return plugin.transform.handler.call(context, code, id)
+    return runTransforms(plugins, context, code, id)
   }
 
   it("compiles the site's sources before their JSX (also in .js files)", async () => {
@@ -305,6 +427,18 @@ describe("goatly Vite plugin", () => {
     expect(out.code).toMatch(/jsx\(/) // .js: JSX compiled after React Compiler
     const tsx = await run("/site/src/components/counter.tsx", COMPONENT)
     expect(tsx.code).toContain("compiler-runtime")
+  })
+
+  it("compiles without a source map only for a build that writes none", async () => {
+    const id = "/site/src/components/counter.tsx"
+    const none = await run(id, COMPONENT, { build: { sourcemap: false } })
+    expect(none.code).toContain("compiler-runtime")
+    expect(none.map).toBeUndefined()
+    expect((await run(id, COMPONENT, { build: { sourcemap: true } })).map).toBeTruthy()
+    expect((await run(id, COMPONENT)).map).toBeTruthy()
+    // the dev server always has source maps
+    const develop = { command: "develop", build: { sourcemap: false } } as const
+    expect((await run(id, COMPONENT, develop)).map).toBeTruthy()
   })
 
   it("skips dependencies, pre-bundled deps and pre-compiled runtimes", async () => {

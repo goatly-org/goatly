@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -6,6 +7,7 @@ import {
   isNamedType,
   isSpecifiedScalarType,
   parse,
+  printSchema,
   type GraphQLSchema,
 } from "../gql"
 import {
@@ -63,6 +65,20 @@ let currentContext: Record<string, unknown> | null = null
 export function getSchema(): GraphQLSchema {
   if (!currentSchema) throw new Error("The GraphQL schema has not been built yet")
   return currentSchema
+}
+
+const fingerprints = new WeakMap<GraphQLSchema, string>()
+/**
+ * A hash of the schema's types as SDL (what validating a query depends on): the same for a schema
+ * built again from the same types, as develop does on every data change.
+ */
+export function schemaFingerprint(schema: GraphQLSchema): string {
+  let fingerprint = fingerprints.get(schema)
+  if (fingerprint === undefined) {
+    fingerprint = crypto.createHash("sha1").update(printSchema(schema)).digest("hex")
+    fingerprints.set(schema, fingerprint)
+  }
+  return fingerprint
 }
 
 /**
@@ -250,6 +266,58 @@ function mergeIntoExisting(
   }
 }
 
+/** the fields of Gatsby 5's built-in File and Directory types */
+const fileFields = `
+    sourceInstanceName: String!
+    absolutePath: String!
+    relativePath: String!
+    extension: String!
+    size: Int!
+    prettySize: String!
+    modifiedTime: Date! @dateformat
+    accessTime: Date! @dateformat
+    changeTime: Date! @dateformat
+    birthTime: Date! @dateformat
+    root: String!
+    dir: String!
+    base: String!
+    ext: String!
+    name: String!
+    relativeDirectory: String!
+    dev: Int!
+    mode: Int!
+    nlink: Int!
+    uid: Int!
+    gid: Int!
+    rdev: Int!
+    ino: Float!
+    atimeMs: Float!
+    mtimeMs: Float!
+    ctimeMs: Float!
+    atime: Date! @dateformat
+    mtime: Date! @dateformat
+    ctime: Date! @dateformat
+    birthtime: Date @deprecated(reason: "Use \`birthTime\` instead")
+    birthtimeMs: Float @deprecated(reason: "Use \`birthTime\` instead")`
+
+/**
+ * Gatsby's built-in File and Directory node types: they exist without File nodes too (e.g. for a
+ * plugin's createResolvers on `File`, like gatsby-transformer-sharp's, on a site without
+ * gatsby-source-filesystem). Plugins' and the site's createTypes merge into them.
+ */
+function addBuiltInNodeTypes(sc: SchemaComposer<any>) {
+  const doc = parse(`type File implements Node @infer {${fileFields}
+  }
+  type Directory implements Node @dontInfer {${fileFields}
+  }`)
+  for (const node of doc.definitions) {
+    const tc = sc.typeMapper.makeSchemaDef(node as any)
+    if (!tc) continue
+    tc.setExtension("builtIn", true)
+    mergeInto(sc, tc, undefined, undefined)
+  }
+}
+
 function addUserTypes(sc: SchemaComposer<any>) {
   const { types } = store.getState().schemaCustomization
   for (const { typeOrTypeDef, plugin } of types) {
@@ -431,6 +499,7 @@ function addTypeToRootQuery(sc: SchemaComposer<any>, tc: AnyTC) {
 
 async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
   const intermediateSchema = sc.buildSchema()
+  const changed = new Set<AnyTC>()
   const createResolvers = (
     resolvers: Record<string, Record<string, any>>,
     { ignoreNonexistentTypes = false } = {},
@@ -446,6 +515,7 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
       }
       const tc: any = sc.getAnyTC(typeName)
       if (!(tc instanceof ObjectTypeComposer || tc instanceof InterfaceTypeComposer)) continue
+      changed.add(tc)
       for (const [fieldName, fieldConfig] of Object.entries(fields)) {
         if (tc.hasField(fieldName)) {
           const original = tc.getFieldConfig(fieldName)
@@ -490,6 +560,11 @@ async function addCustomResolveFunctions(sc: SchemaComposer<any>) {
     createResolvers,
     traceId: "initial-createResolvers",
   })
+  // The intermediate schema resolved the fields of its GraphQL types, and the final schema reuses
+  // these types: graphql-compose gives a type its changed fields only in getType(), which the
+  // final build calls for the root and node types, but not for a type that only a field leads to
+  // (an SDL type like `type Img { src: String }`).
+  for (const tc of changed) tc.getType()
 }
 
 function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
@@ -509,6 +584,8 @@ function printTypeDefinitions(sc: SchemaComposer<any>, directory: string) {
     if (include && !include.includes(name)) return
     if (exclude.includes(name)) return
     if (!tc.hasInterface("Node")) return
+    // (like Gatsby: not its built-in types)
+    if (tc.getExtension("builtIn")) return
     sdl.push(
       tc
         .toSDL({ omitDescriptions: true })
@@ -564,6 +641,7 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     ...state.schemaCustomization.fieldExtensions,
   }
   registerFieldExtensionDirectives(sc, extensions)
+  addBuiltInNodeTypes(sc)
   addUserTypes(sc)
 
   // node types: everything in the datastore + declared node types
@@ -605,6 +683,8 @@ export async function buildSchema(): Promise<GraphQLSchema> {
     }
     addNodeInterfaceFields(tc)
   }
+  // (the memo holds the path of every File node: free it, it is only used by the loop above)
+  resetInferenceMemo()
 
   lastInferenceMetadata = metadata
   inferenceBaseline = { ds, epoch: getStoreEpoch(), metadata }

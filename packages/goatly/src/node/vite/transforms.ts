@@ -114,13 +114,24 @@ const REQUIRE_INTEROP = `function __goatly_interop(ns) { if (ns && ns.default !=
 const REQUIRE_ES_MODULE = `function __goatly_es_module(ns) { const m = Object.defineProperty({}, "__esModule", { value: true }); for (const k of Object.getOwnPropertyNames(ns)) if (k !== "__esModule") Object.defineProperty(m, k, { get: () => ns[k], enumerable: true }); return m }`
 
 /**
+ * What `require(x)` of a dependency's ES module returns: with exports other than `default`, the
+ * object above, so that Babel's `_interopRequireDefault(require("outdent")).default` is the default
+ * export, as with webpack. With only a default export, that export itself, as before: a package
+ * whose `require` entry is CommonJS (`@babel/runtime/helpers/interopRequireDefault`, called as it is)
+ * can be served from its ES module entry.
+ */
+const REQUIRE_ES_DEPENDENCY = `function __goatly_es_dependency(ns) { return Object.keys(ns).some((k) => k !== "default") ? __goatly_es_module(ns) : __goatly_interop(ns) }`
+
+/**
  * Whether the dev server serves what `spec` resolves to as an ES module of its own: one of the
  * site's or its plugins', what Vite makes of a file that is no JavaScript (an image, `?raw`,
- * `?url`), or a module that a Vite plugin provides under a `\0` id. Not a CommonJS module it
- * converts, nor a dependency, whose form differs between the browser (pre-bundled) and server
+ * `?url`), or a module that a Vite plugin provides under a `\0` id. `"dependency"`: an ES module of
+ * a dependency, in the browser. Not a CommonJS module it converts, nor a dependency in server
  * rendering (loaded by Node): those keep the interop above.
  */
-export type ResolvesToEsModule = (spec: string) => boolean | Promise<boolean>
+export type ResolvesToEsModule = (
+  spec: string,
+) => boolean | "dependency" | Promise<boolean | "dependency">
 
 /** the helper call that turns the namespace of each call's module into what `require` returns */
 async function requireHelpers(
@@ -131,13 +142,21 @@ async function requireHelpers(
   for (const { spec } of calls) {
     if (helperOf.has(spec)) continue
     const esModule = resolvesToEsModule ? await resolvesToEsModule(spec) : false
-    helperOf.set(spec, esModule ? "__goatly_es_module" : "__goatly_interop")
+    helperOf.set(
+      spec,
+      esModule === "dependency"
+        ? "__goatly_es_dependency"
+        : esModule
+          ? "__goatly_es_module"
+          : "__goatly_interop",
+    )
   }
-  const esModules = [...helperOf.values()].includes("__goatly_es_module")
-  return {
-    helperOf,
-    declarations: esModules ? `${REQUIRE_INTEROP}\n${REQUIRE_ES_MODULE}` : REQUIRE_INTEROP,
-  }
+  const helpers = new Set(helperOf.values())
+  const declarations = [REQUIRE_INTEROP]
+  if (helpers.has("__goatly_es_module") || helpers.has("__goatly_es_dependency"))
+    declarations.push(REQUIRE_ES_MODULE)
+  if (helpers.has("__goatly_es_dependency")) declarations.push(REQUIRE_ES_DEPENDENCY)
+  return { helperOf, declarations: declarations.join("\n") }
 }
 
 /**

@@ -1,50 +1,78 @@
 # Incremental builds in Docker
 
-goatly lays out `.cache` for caches that travel between builds as container image layers or
-are synced file by file: an incremental build writes what changed into new files and rewrites only
-small manifests. Files of earlier builds are only read, and deleted when they are merged or
-compacted. overlayfs copies a file into the new layer when it is opened for writing, even if nothing
-is written to it, so a few large files that every build touches would put the whole `.cache` into
-every layer.
+An incremental build needs the `.cache` and `public` of the build before. This page compares the
+ways to carry them from one Docker build to the next.
 
-## How `.cache` travels
+- [Which way to choose](#which-way-to-choose)
+- [Cache mounts](#cache-mounts)
+- [File-level sync](#file-level-sync)
+- [Stacked images](#stacked-images)
+- [What doesn't work](#what-doesnt-work)
+- [Measurements](#measurements)
 
-How `.cache` gets to the next build decides what is transferred:
+## Which way to choose
 
-| How `.cache` travels                                                                                                               | What is transferred                                         |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| BuildKit cache mounts (`.cache` and `public`) on a builder that keeps them                                                         | nothing: the files stay on the builder                      |
-| File-level sync: rsync, rclone, `aws s3 sync`, restic, borg                                                                        | about what the build changed                                |
-| Each build stacked on the previous image (`FROM <previous image>`, then `RUN gatsby build`)                                        | each build's layer holds about what it changed              |
-| `COPY --from=<previous image> /app/.cache`, a cache mount exported as an archive, `actions/cache`, `--cache-to type=registry\|gha` | all of `.cache`: a copy, an archive or a layer of all of it |
+| How `.cache` travels                                                                                                               | What is transferred                                |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| [Cache mounts](#cache-mounts) (`.cache` and `public`), on a builder that keeps them                                                | Nothing. The files stay on the builder.            |
+| [File-level sync](#file-level-sync): rsync, rclone, `aws s3 sync`, restic, borg                                                    | About what the build changed                       |
+| [Stacked images](#stacked-images): `FROM <previous image>`, then `RUN gatsby build`                                                | About what the build changed, in a layer per build |
+| `COPY --from=<previous image> /app/.cache`, a cache mount exported as an archive, `actions/cache`, `--cache-to type=registry\|gha` | All of `.cache`, as a copy, an archive, or a layer |
+
+goatly lays out `.cache` for this. An incremental build writes what changed into new files and
+rewrites only small manifests. Files of earlier builds are only read, and deleted when they are
+merged or compacted. This matters because overlayfs copies a file into the new layer when it is
+opened for writing, even if nothing is written to it: a few large files that every build touches
+would put the whole `.cache` into every layer. The files are described in [The `.cache`
+layout](architecture-cache-layout.md).
+
+Use the default logfile store when `.cache` travels as layers or is synced. The [SQLite
+datastore](../packages/goatly-datastore-sqlite) keeps its nodes in one database file that changes on
+every build (591 MB per layer with 100k posts).
 
 ## Cache mounts
 
-With cache mounts, mount `.cache` and `public` (`RUN --mount=type=cache,target=/app/.cache
---mount=type=cache,target=/app/public …`, copying `public` out of the mount in the same `RUN`). Like
-Gatsby, goatly discards a `.cache` without `public` (it deletes the nodes and plugin caches):
-plugins skip work on cache hits whose results are files in `public`, e.g. remark sub-plugins writing
-images and linked files there, so with a mount for `.cache` alone every build is a cold one. A cache
-mount's directory always exists, so goatly treats an empty `public` like a missing one:
-adding or pruning the `public` mount discards the `.cache` (one cold build).
+Mount both `.cache` and `public`, and copy `public` out of the mount in the same `RUN`:
 
-## Registry caches and stacked images
+```dockerfile
+RUN --mount=type=cache,target=/app/.cache \
+    --mount=type=cache,target=/app/public \
+    npx gatsby build && cp -r public /app/dist
+```
 
-BuildKit's registry and GitHub Actions caches (`--cache-to type=registry|gha`) reuse a layer only when
-its inputs did not change, and the sources of a site do, so the layer of `gatsby build` is built
-again each time, without the cache: they don't carry `.cache` to the next build.
+With a mount for `.cache` alone, every build is a cold one. Like Gatsby, goatly discards a `.cache`
+without `public`, because plugins skip work on cache hits whose results are files in `public`, e.g.
+images that remark sub-plugins write there.
 
-Stacked images keep every file a build replaced in the layers below it: the image grows by each
-build's layer and Docker allows about 125 layers. Squash it from time to time, e.g. every 50
-builds or when the image gets twice as large as `.cache` and `public` (`du -sb .cache public`): build
-from the base image again and copy `.cache` and `public` of the last image in one `COPY --from`.
+A cache mount's directory always exists, so goatly treats an empty `public` like a missing one.
+Adding or pruning the `public` mount therefore discards the `.cache`, for one cold build.
+
+## File-level sync
+
+Restore `.cache` and `public` before the build, and sync them back after it. Tools that compare
+files, such as rsync, `aws s3 sync`, or restic, then transfer about the amounts under
+[Measurements](#measurements).
+
+## Stacked images
+
+Each build starts from the image of the build before. Its layer holds about what the build changed,
+but the files it replaced stay in the layers below: the image grows by each build's layer, and
+Docker allows about 125 layers.
+
+Squash the image from time to time, e.g. every 50 builds, or when it gets twice as large as `.cache`
+and `public` (`du -sb .cache public`): build from the base image again, and copy `.cache` and
+`public` of the last image in one `COPY --from`.
+
+## What doesn't work
+
+BuildKit's registry and GitHub Actions caches (`--cache-to type=registry|gha`) reuse a layer only
+when its inputs did not change. The sources of a site do change, so the layer of `gatsby build` is
+built again each time, without the cache. These caches don't carry `.cache` to the next build.
 
 ## Measurements
 
-What incremental builds of the benchmark site change in `.cache`, measured as image layers (each
-build runs in an overlayfs mount stacked on the earlier builds, with
-[`cache-diff.mjs`](../examples/benchmark/cache-diff.mjs) `--overlay`). A body edit appends to a post, a
-title edit also changes the list and tag pages that show it:
+What incremental builds of the benchmark site change in `.cache`, measured as image layers. A body
+edit appends to a post. A title edit also changes the list and tag pages that show it.
 
 | Per build, `.cache` layer                      | 3,000 posts | 20,000 posts | 100,000 posts |
 | ---------------------------------------------- | ----------: | -----------: | ------------: |
@@ -54,19 +82,17 @@ title edit also changes the list and tag pages that show it:
 | Stack after a cold build and 11 / 7 / 5 builds |       49 MB |       320 MB |       1.57 GB |
 | `.cache` after the last build                  |     47.9 MB |       318 MB |       1.57 GB |
 
-(Measured before plugin cache values were compressed: the plugin cache was 1.06 GB of the 1.57 GB
-at 100k posts, compression takes it to about half.)
+A file-level sync transfers the same. These numbers are from before plugin cache values were
+compressed: the plugin cache was 1.06 GB of the 1.57 GB at 100k posts, and compression takes it to
+about half.
 
-A file-level sync transfers the same. `node cache-diff.mjs [--posts N] [--edits N] [--edit
-post,title,tag,date] [--overlay]` in `examples/benchmark` measures them (`--overlay`: Linux, as
-root). With a `.cache` of one data file for the nodes and one SQLite database for the plugin cache,
-every layer held the whole `.cache` (57 MB at 3,000 posts, 348 MB at 20,000), at about the same
-build times. At 100k and 400k posts, cold builds took 4–12% longer than with those single files
-(sourcing reads remark's cache entries from several files) and builds with nothing changed 12–19%
-longer (75 s → 84 s at 400k), with the same peak memory and a 13% smaller `.cache`.
+**Compared with single files.** With one data file for the nodes and one SQLite database for the
+plugin cache, every layer held the whole `.cache` (57 MB at 3,000 posts, 348 MB at 20,000), at about
+the same build times. At 100k and 400k posts, cold builds took 4–12% longer than with those single
+files, because sourcing reads remark's cache entries from several files. Builds with nothing changed
+took 12–19% longer (75 s → 84 s at 400k). The peak memory was the same, and `.cache` was 13%
+smaller.
 
-How `.cache` is laid out, file by file: [Architecture: the `.cache` layout](architecture-cache-layout.md).
-
-The [SQLite datastore](../packages/goatly-datastore-sqlite) keeps its nodes in one database file
-that changes on every build (591 MB per layer with 100k posts): use the default logfile store when
-`.cache` travels as layers or is synced.
+**Reproduce:** each build runs in an overlayfs mount stacked on the earlier builds. In
+[`examples/benchmark`](../examples/benchmark), run `node cache-diff.mjs [--posts N] [--edits N]
+[--edit post,title,tag,date] [--overlay]` (`--overlay` needs Linux and root).

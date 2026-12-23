@@ -1,22 +1,20 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import { createSite, freePort, removeSite, startDevelop, stopProcess } from "./e2e-helpers"
 
 /**
  * Page files added or removed while `gatsby develop` runs. Develop then runs createPagesStatefully
  * again (gatsby-plugin-page-creator creates the pages of src/pages there), followed by its
  * createPages refresh, which deletes the pages createPages didn't create again – the stateful ones
- * must not be among them, nor /404.html, which prod-404-500 mirrors from the 404 page only once.
+ * must not be among them, nor /404.html, which prod-404-500 mirrors from the 404 page when it is
+ * created.
  * The same for the 404 page of the section /de (`notFoundPages`) and its mirror /de/404.html, which
  * unknown URLs under /de get – or the site's 404 page while the section has none.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
-const PORT = 9361
+const PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "page-files-site", private: true, type: "module" }),
@@ -57,20 +55,6 @@ export const createPages = ({ actions }) => {
   "src/pages/about.tsx": "export default function About() { return <h1>about</h1> }\n",
 }
 
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-page-files-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 describe("e2e: develop with page files added and removed", () => {
   let dir: string
   let child: ChildProcess | undefined
@@ -93,12 +77,8 @@ describe("e2e: develop with page files added and removed", () => {
   }
 
   beforeAll(async () => {
-    dir = createSite()
-    child = spawn(process.execPath, [bin, "develop", "-p", String(PORT)], {
-      cwd: dir,
-      stdio: "pipe",
-    })
-    await waitForOutput(child, "/___graphql", "dev server")
+    dir = createSite("page-files", { files })
+    child = await startDevelop(dir, { port: PORT })
   })
   afterAll(async () => {
     await stopProcess(child)

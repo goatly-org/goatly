@@ -1,41 +1,74 @@
 # goatly docs
 
-Guides that go deeper than the package READMEs.
+The [README](../README.md) introduces goatly. These pages are the reference. The packages have their own pages
+in [their READMEs](../README.md#packages).
 
-- [DevTools: the Datastore panel and the offline CLI](devtools.md): look at the node datastore while
-  `gatsby develop` runs, or at a `.cache` saved by another build (e.g. staging).
+New here? Read [Installation](installation.md) and [Gatsby compatibility](compatibility.md).
 
-Guides:
+## Get started
 
-- [Benchmarks](benchmarks.md): the Markdown site at 20k and 100k+ posts, the same posts from an API,
-  bigger pages that reference each other, and the page queries alone.
-- [Choosing a node datastore](datastores.md): the logfile and SQLite stores compared, by build
-  times, memory, store operations and Docker builds.
-- [Incremental builds in Docker](docker.md): what each way of carrying `.cache` to the next build
-  transfers, cache mounts, and measurements.
+| Page                                             | What it covers                                                               |
+| ------------------------------------------------ | ---------------------------------------------------------------------------- |
+| [Installation](installation.md)                  | Requirements, and the setup with npm, pnpm, Yarn, and Bun.                   |
+| [Command line and environment variables](cli.md) | The `gatsby` commands, and the `GOATLY_*` and `GATSBY_*` variables.          |
+| [Configuration](configuration.md)                | goatly's options in `gatsby-config`, Vite, CSS, import paths, and renderers. |
 
-Architecture:
+## Gatsby compatibility
 
-- [The build pipeline](architecture-build-pipeline.md): the lifecycle of bootstrap, build and
-  develop, how page queries, bundles and HTML overlap, incremental builds and why builds are fast.
-- [Memory and the worker pool](architecture-memory.md): heap limits, the adaptive pool of query
-  workers, bounded caches, out-of-memory retries, Bun, and the settings.
-- [The logfile datastore](architecture-logfile-datastore.md): how the default store encodes, reads,
-  indexes, persists and compacts nodes.
-- [The `.cache` layout](architecture-cache-layout.md): how the node datastore, the plugin cache and
-  the build state are laid out so incremental builds write only what changed.
+| Page                                          | What it covers                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [Gatsby compatibility](compatibility.md)      | The status of every API and option, the tested plugins, and what is not supported.         |
+| [Differences from Gatsby](differences.md)     | Both side by side, collection route URLs, the plugin cache, jobs, and `Head`.              |
+| [Compatibility shims](compatibility-shims.md) | How webpack, Babel, and Gatsby's internal modules are translated. For plugin authors, too. |
 
-Decisions:
+## Features
 
-- [Writing the pages](decisions-writing-pages.md): synchronous writes, files overwritten in place,
-  and the alternatives that were measured.
-- [Incremental queries on referenced content](decisions-incremental-queries.md): the query engine
-  changes the large benchmark profile led to.
-- [One query engine, in JS](decisions-query-engine.md): why the Rust/WebAssembly side of the page
-  queries was removed instead of extended to every query, with the measurements of the three
-  options.
+| Page                                     | What it covers                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| [Links](links.md)                        | When `<Link>` prefetches pages, and how to customize one link or all of them.   |
+| [Typed GraphQL](typed-graphql.md)        | TypeScript infers the results of queries from the site's schema.                |
+| [Multiple 404 pages](not-found-pages.md) | One for each section of the site, e.g. for each language.                       |
+| [View transitions](view-transitions.md)  | Animate client-side navigations with the browser's View Transition API.         |
+| [React Compiler](react-compiler.md)      | Without Babel (experimental).                                                   |
+| [Logging](logging.md)                    | Send the output to the console, JSON, or a logger such as pino.                 |
+| [DevTools](devtools.md)                  | Look at the node datastore while `gatsby develop` runs, or at a saved `.cache`. |
 
-Experiments:
+## Guides
 
-- [Datastore engines](experiments-datastores.md): LMDB (removed), RocksDB, Turso, libSQL, LevelDB,
-  fjall, libmdbx and DuckDB, measured and not packaged.
+| Page                                       | What it covers                                                                   |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| [Choosing a node datastore](datastores.md) | The logfile and SQLite stores compared, how to configure them, and node values.  |
+| [Incremental builds in Docker](docker.md)  | Ways to carry `.cache` to the next build, and what each one transfers.           |
+| [Benchmarks](benchmarks.md)                | Build times, memory, and install size, with the setup and how to reproduce them. |
+
+## Examples
+
+| Example                                                                                                                                                             | What it shows                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [`examples/blog`](../examples/blog)                                                                                                                                 | A TypeScript and ESM site with Gatsby plugins from npm.                                                            |
+| [`examples/gallery`](../examples/gallery)                                                                                                                           | `gatsby-plugin-image` with `GatsbyImage` and `StaticImage`, `gatsby-plugin-sharp`, and `gatsby-transformer-sharp`. |
+| [`examples/gallery-libvips`](../examples/gallery-libvips)                                                                                                           | The gallery with `@goatly/image`.                                                                                  |
+| [`examples/view-transitions`](../examples/view-transitions)                                                                                                         | [View transitions](view-transitions.md) between pages.                                                             |
+| [`examples/benchmark`](../examples/benchmark), [`examples/benchmark-api`](../examples/benchmark-api), [`examples/benchmark-graphql`](../examples/benchmark-graphql) | The sites of the benchmarks.                                                                                       |
+
+## Architecture
+
+How goatly works inside. You don't need these pages to use it.
+
+| Page                                                       | What it covers                                                                           |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [The build pipeline](architecture-build-pipeline.md)       | The steps of bootstrap, build, and develop, incremental builds, and why builds are fast. |
+| [Memory and the worker pool](architecture-memory.md)       | How builds stay within the machine's memory, and the settings for it.                    |
+| [The logfile datastore](architecture-logfile-datastore.md) | How the default store writes, reads, indexes, and compacts nodes.                        |
+| [The `.cache` layout](architecture-cache-layout.md)        | How `.cache` is laid out, so that incremental builds write only what changed.            |
+
+## Decisions and experiments
+
+What was measured, and why goatly is built the way it is.
+
+| Page                                                                          | What it covers                                                                         |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Writing the pages](decisions-writing-pages.md)                               | Synchronous writes, files overwritten in place, and slow disks.                        |
+| [Incremental queries on referenced content](decisions-incremental-queries.md) | How an edit stays fast on a site whose content references other content.               |
+| [One query engine, in JS](decisions-query-engine.md)                          | Why the Rust/WebAssembly side of the page queries was removed.                         |
+| [Datastore engines](experiments-datastores.md)                                | LMDB (removed), RocksDB, Turso, libSQL, LevelDB, fjall, libmdbx, and DuckDB, measured. |

@@ -44,20 +44,20 @@ npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # Type
 ```
 
 `--legacy-peer-deps`: official Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.4.0) does not satisfy, so with plugins in the site npm stops with
+goatly's version (0.5.0) does not satisfy, so with plugins in the site npm stops with
 `ERESOLVE` (with react-dom too). goatly and many plugins also declare `react` and `react-dom`
 as peers; with the flag npm installs no peers, so no `react` either. Put `legacy-peer-deps=true` into
 the site's `.npmrc` to make it the default. `--force` works too, but adds `react`/`react-dom`
 (unused: every `react` import is Redact). So does `"overrides": { "gatsby": "$gatsby" }` in
 `package.json` instead of the flag, which keeps npm's peer dependency checks. pnpm only warns about
 unmet peers; pnpm 11 and later also need `allowBuilds` for `msgpackr-extract` and `lmdb` (see
-[goatly's setup](../../README.md#drop-in-recommended)).
+[goatly's setup](../../docs/installation.md#install-goatly-as-gatsby)).
 
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "@goatly/redact": "^0.4.0",
+    "gatsby": "npm:goatly@^0.5.0",
+    "@goatly/redact": "^0.5.0",
     "@tanstack/redact": "0.3.1"
   }
 }
@@ -411,7 +411,7 @@ and Redact is several times faster than React at every size.
 ### Builds (21,022 pages)
 
 20,000 posts (21,022 pages with the list and tag pages), as in goatly's
-[main benchmark](../goatly/README.md#performance). Median wall time with the range of the runs, and peak memory
+[main benchmark](../../docs/benchmarks.md#the-markdown-site). Median wall time with the range of the runs, and peak memory
 (PSS) of the whole process tree. Each version's first cold build and its warm builds ran back to back;
 the second cold builds and the 4th and 5th one-post builds on Bun alternated between the versions.
 

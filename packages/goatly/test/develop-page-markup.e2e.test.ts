@@ -1,9 +1,18 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, pipeStdio, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  chromium,
+  createSite,
+  freePort,
+  newPage,
+  react18Fixture,
+  removeSite,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * develop serves what React rendered of the page (the body's and the Head export's markup) as a
@@ -12,9 +21,6 @@ import { chromium, newPage, pipeStdio, removeSite, stopProcess, waitForOutput } 
  * move inline module scripts into modules of their own (a Head export's would run twice), rewrite
  * style attributes and replace `%NAME%` with env variables (also in the inline page data).
  */
-
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const fixture = path.resolve(import.meta.dirname, "fixtures/react18")
 
 const SRCSET = "/icon.svg 1x,\n/icon.svg 2x"
 const BACKGROUND = "image-set(url(/icon.svg) 1x,url(/icon.svg) 2x)"
@@ -84,24 +90,18 @@ const customHtml = `export default function HTML(props) {
 
 /** a copy of the fixture with the page, and an image outside the site (outside server.fs.allow) */
 function siteWith(html: "fixture" | "custom" | "default"): { dir: string; outsideDir: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-develop-markup-"))
+  const dir = createSite("develop-markup", {
+    copy: react18Fixture,
+    files: {
+      "gatsby-config.mjs": `export default ${JSON.stringify({
+        siteMetadata: { title: "React 18 fixture", description: DESCRIPTION },
+        trailingSlash: "always",
+      })}\n`,
+    },
+  })
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-develop-markup-outside-"))
-  for (const entry of ["src", "static", "gatsby-ssr.tsx", "gatsby-browser.tsx", "package.json"])
-    fs.cpSync(path.join(fixture, entry), path.join(dir, entry), { recursive: true })
-  fs.symlinkSync(
-    fs.realpathSync(path.join(fixture, "node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  fs.writeFileSync(
-    path.join(dir, "gatsby-config.mjs"),
-    `export default ${JSON.stringify({
-      siteMetadata: { title: "React 18 fixture", description: DESCRIPTION },
-      trailingSlash: "always",
-    })}\n`,
-  )
   // (over Vite's assetsInlineLimit: a URL, not a data: URL)
-  const svg = fs.readFileSync(path.join(fixture, "static/icon.svg"), "utf8")
+  const svg = fs.readFileSync(path.join(react18Fixture.dir, "static/icon.svg"), "utf8")
   fs.writeFileSync(path.join(outsideDir, "outside.svg"), `${svg}<!--${"x".repeat(8192)}-->\n`)
   const outside = path
     .relative(path.join(dir, "src/pages"), path.join(outsideDir, "outside.svg"))
@@ -113,21 +113,15 @@ function siteWith(html: "fixture" | "custom" | "default"): { dir: string; outsid
 }
 
 describe.each([
-  ["the default document", "default", 9431],
-  ["the fixture's html.tsx", "fixture", 9432],
-  ["a html.js that writes the markup twice", "custom", 9433],
+  ["the default document", "default", await freePort()],
+  ["the fixture's html.tsx", "fixture", await freePort()],
+  ["a html.js that writes the markup twice", "custom", await freePort()],
 ] as const)("e2e: develop serves the page's markup unchanged (%s)", (_name, html, port) => {
   let site = { dir: "", outsideDir: "" }
   let child: ChildProcess | undefined
   beforeAll(async () => {
     site = siteWith(html)
-    child = spawn(process.execPath, [bin, "develop", "-p", String(port)], {
-      cwd: site.dir,
-      stdio: pipeStdio,
-      env: { ...process.env, GOATLY_SILENT: "" },
-    })
-    // (on its own port: develop takes the next one when the port is in use)
-    await waitForOutput(child, `:${port}/___graphql`, "dev server")
+    child = await startDevelop(site.dir, { port, env: { ...process.env, GOATLY_SILENT: "" } })
   })
   afterAll(async () => {
     await stopProcess(child)

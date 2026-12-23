@@ -2,8 +2,8 @@
 
 [`gatsby-source-filesystem`](https://www.gatsbyjs.com/plugins/gatsby-source-filesystem/) for
 [goatly](../goatly): the same `File` and `Directory` nodes, options and helpers, without chokidar 3,
-xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 5,
-mime 4, picomatch and file-type 21: 14 packages (1.3 MB), against 107 (26 MB) for
+xstate, fs-extra, got, gatsby-core-utils and their dependencies. Its dependencies are chokidar 6,
+mime 4, picomatch and file-type 22: 14 packages (1.3 MB), against 107 (26 MB) for
 gatsby-source-filesystem.
 
 Sites keep their code and their queries: the nodes have the same ids, fields and values, so
@@ -66,8 +66,8 @@ goatly, instead of gatsby-source-filesystem:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "@goatly/source-filesystem": "^0.4.0"
+    "gatsby": "npm:goatly@^0.5.0",
+    "@goatly/source-filesystem": "^0.5.0"
   }
 }
 ```
@@ -78,8 +78,8 @@ Or under the old name, so that `resolve: "gatsby-source-filesystem"` and imports
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "gatsby-source-filesystem": "npm:@goatly/source-filesystem@^0.4.0"
+    "gatsby": "npm:goatly@^0.5.0",
+    "gatsby-source-filesystem": "npm:@goatly/source-filesystem@^0.5.0"
   }
 }
 ```
@@ -88,7 +88,7 @@ While it is in your plugins, other plugins and their dependencies that require o
 `gatsby-source-filesystem` or `gatsby-source-filesystem/create-file-node` in Node get this package's
 modules, also when they have their own copy of gatsby-source-filesystem, as gatsby-source-contentful
 (`createRemoteFileNode`) and gatsby-plugin-image (`createFileNode`) do: `goatly.replaces` in its
-`package.json`, see goatly's README. Another module of gatsby-source-filesystem fails with an error
+`package.json`, see [Compatibility shims](../../docs/compatibility-shims.md#goatlyreplaces). Another module of gatsby-source-filesystem fails with an error
 that names it. goatly warns when a module loads gatsby-source-filesystem's own code anyway (by its
 path, say): its File nodes would get MD5 digests, not this package's.
 
@@ -145,7 +145,7 @@ gatsby-source-filesystem's CommonJS modules gives, and the subpaths can end in `
   kept in one cache entry per sourced directory, by path, with the file's modification time, inode
   and size: a warm build reads no unchanged file and one cache entry per directory, and writes none
   if nothing changed. gatsby-source-filesystem reads a cache entry per file.
-- **In develop**, a chokidar 5 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
+- **In develop**, a chokidar 6 watcher keeps the nodes up to date: `add`, `change`, `unlink`,
   `addDir` and `unlinkDir` create, update and delete them as gatsby-source-filesystem does. It is
   ready before the directory is sourced, and what it sees meanwhile is handled after, in order, so
   that no change is missed. `goatly build` starts no watcher.
@@ -215,8 +215,8 @@ and `pnpm build` again for a warm build.
   - `fetch` decides some headers: on Node it sends its own `Host`, and neither runtime sends
     `Keep-Alive`, `Expect`, `Upgrade` or `Transfer-Encoding`. Node's refuses the ports that
     browsers block (such as 6000), and Bun's uses `HTTP_PROXY` and `HTTPS_PROXY`.
-  - The extension of a file without one comes from file-type 21, which knows more types than
-    gatsby-core-utils' file-type 16 (such as `.vtt`); goatly patches gatsby-core-utils to use 21 too.
+  - The extension of a file without one comes from file-type 22, which knows more types than
+    gatsby-core-utils' file-type 16 (such as `.vtt`); goatly patches gatsby-core-utils to use 22 too.
   - The ETags are kept in gatsby-source-filesystem's plugin cache (gatsby-core-utils keeps them in a
     database of its own): a site that switches plugins downloads its files once more.
   - A download that fails after its attempts rejects with an `Error` (gatsby-core-utils rejects

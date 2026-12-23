@@ -75,6 +75,9 @@ const reducers: { [T in ActionType]?: Reducer<T> } = {
 
   CREATE_PAGE(s, action) {
     const page = action.payload
+    const previous = s.pages.get(page.path)
+    // (a page created again with another template: it leaves the old one, like a deleted page)
+    if (previous && previous.componentPath !== page.componentPath) removeFromComponent(s, previous)
     s.pages.set(page.path, page)
     let component = s.components.get(page.componentPath)
     if (!component) {
@@ -93,11 +96,7 @@ const reducers: { [T in ActionType]?: Reducer<T> } = {
     const page = s.pages.get(action.payload.path)
     if (!page) return
     s.pages.delete(page.path)
-    const component = s.components.get(page.componentPath)
-    if (component) {
-      component.pages.delete(page.path)
-      if (component.pages.size === 0) s.components.delete(page.componentPath)
-    }
+    removeFromComponent(s, page)
   },
   CREATE_REDIRECT(s, action) {
     // like Gatsby: identical redirects (e.g. from re-running createPages in develop) are kept once
@@ -193,6 +192,14 @@ export function reduce(s: State, action: Action | PluginAction) {
   // (the action has the reducer's type: a known type's action is checked when it is dispatched)
   const reducer = reducers[action.type as ActionType] as Reducer<ActionType>
   reducer(s, action as Action)
+}
+
+/** takes a page off its template's pages, and the template off the components once it has none */
+function removeFromComponent(s: State, page: { path: string; componentPath: string }) {
+  const component = s.components.get(page.componentPath)
+  if (!component) return
+  component.pages.delete(page.path)
+  if (component.pages.size === 0) s.components.delete(page.componentPath)
 }
 
 function deepMerge(target: any, source: any): any {

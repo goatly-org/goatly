@@ -1,9 +1,16 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  createSite,
+  freePort,
+  newPage,
+  startDevelop,
+  stopProcess,
+} from "./e2e-helpers"
 
 /**
  * A plugin installed from npm that ships only TypeScript sources: gatsby-config.ts, gatsby-node.ts,
@@ -11,40 +18,30 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
  * compiled to JavaScript first; goatly loads them as they are, in build and in develop.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
 const fixture = path.join(import.meta.dirname, "fixtures/npm-ts-plugin")
-const DEVELOP_PORT = 8470
+const DEVELOP_PORT = await freePort()
 
 /** the fixture site in a temporary directory, with the plugin copied into node_modules like npm does */
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-npm-ts-plugin-"))
-  fs.cpSync(path.join(fixture, "site"), dir, { recursive: true })
-  fs.writeFileSync(
-    path.join(dir, "package.json"),
-    JSON.stringify({ name: "npm-ts-plugin-site", private: true, type: "module" }),
-  )
-  const modules = path.join(dir, "node_modules")
-  fs.mkdirSync(modules)
+function npmSite(): string {
+  const dir = createSite("npm-ts-plugin", {
+    copy: { dir: path.join(fixture, "site"), entries: ["gatsby-config.mjs", "src"] },
+    modules: "goatly",
+    files: {
+      "package.json": JSON.stringify({ name: "npm-ts-plugin-site", private: true, type: "module" }),
+    },
+  })
   fs.cpSync(
     path.join(fixture, "gatsby-plugin-ts-only"),
-    path.join(modules, "gatsby-plugin-ts-only"),
+    path.join(dir, "node_modules/gatsby-plugin-ts-only"),
     { recursive: true },
   )
-  fs.symlinkSync(pkgDir, path.join(modules, "gatsby"), "dir")
-  for (const name of ["react", "react-dom"])
-    fs.symlinkSync(
-      fs.realpathSync(path.join(pkgDir, "node_modules", name)),
-      path.join(modules, name),
-      "dir",
-    )
   return dir
 }
 
 describe("e2e: npm plugin with TypeScript sources only", () => {
   let site: string
   beforeAll(() => {
-    site = createSite()
+    site = npmSite()
   })
   afterAll(() => {
     // (Windows: files the stopped processes had open may be released a moment later)
@@ -84,11 +81,7 @@ describe("e2e: npm plugin with TypeScript sources only", () => {
     let child: ChildProcess
     const base = `http://localhost:${DEVELOP_PORT}`
     beforeAll(async () => {
-      child = spawn(process.execPath, [bin, "develop", "-p", String(DEVELOP_PORT)], {
-        cwd: site,
-        stdio: "pipe",
-      })
-      await waitForOutput(child, "/___graphql", "dev server")
+      child = await startDevelop(site, { port: DEVELOP_PORT })
     })
     afterAll(() => stopProcess(child))
 

@@ -4,7 +4,9 @@ import path from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { resolveModule } from "../src/node/utils/resolver"
 
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-resolver-")))
+// (native: the OS's real path, as the resolver gives for links, which on Windows expands 8.3 names
+// such as RUNNER~1 in TEMP)
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "goatly-resolver-")))
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
 function write(file: string, content: string) {

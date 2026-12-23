@@ -5,6 +5,7 @@
  */
 @import "@fontsource-variable/archivo/standard.css";
 @import "./sections.css";
+@import "./docs.css";
 
 /*
  * Until Archivo has loaded, its text is set in Arial Bold (or Liberation Sans or Arimo, which have

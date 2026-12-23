@@ -1,7 +1,8 @@
-import { withPrefix, type HeadFC } from "goatly"
+import type { HeadFC } from "goatly"
 import { Actions } from "../components/actions"
 import { GoatScene } from "../components/goat"
 import { container, Mark } from "../components/section"
+import { Seo } from "../components/seo"
 import { Terminal, type TerminalSession } from "../components/terminal"
 import { CtaSection } from "../sections/cta"
 import { EngineSection } from "../sections/engine"
@@ -77,17 +78,10 @@ export default function IndexPage() {
   )
 }
 
-export const Head: HeadFC = () => (
-  <>
-    <title>goatly: a longer life for Gatsby sites</title>
-    <meta
-      name="description"
-      content="Run your existing Gatsby site on Vite, oxc and React 19, and move to another framework when you are ready."
-    />
-    <meta name="theme-color" content="#1E2227" />
-    <link rel="icon" href={withPrefix("/favicon.ico")} sizes="48x48" />
-    <link rel="icon" href={withPrefix("/favicon.svg")} type="image/svg+xml" />
-    <link rel="apple-touch-icon" href={withPrefix("/apple-touch-icon.png")} />
-    <link rel="manifest" href={withPrefix("/site.webmanifest")} />
-  </>
+export const Head: HeadFC = ({ location }) => (
+  <Seo
+    title="goatly: a longer life for Gatsby sites"
+    description="Run your existing Gatsby site on Vite, oxc and React 19, and move to another framework when you are ready."
+    pathname={location.pathname}
+  />
 )

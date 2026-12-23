@@ -1,5 +1,6 @@
 import type { ResolvedConfig } from "vite"
 import type { BundleInput, BundlerInit, FromBundler, ToBundler, BuildStage } from "./bundle-process"
+import type { SharedReactCompilations } from "../vite/react-compiler"
 
 /**
  * The bundler's child process (see bundle-process.ts): loads the site when the main process sends
@@ -78,6 +79,8 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCode
     devSSR: false,
     getStaticQueryResult: (hash: string) => staticResults.get(hash),
   }
+  // the two builds compile each file with React Compiler once (see createReactCompilerTransform)
+  const reactCompilations: SharedReactCompilations = new Map()
   const configFor = (stage: BuildStage) =>
     createViteConfig({
       stage,
@@ -86,6 +89,7 @@ async function bundle(input: BundleInput): Promise<{ ssrOutDir?: string; cssCode
         webpackCompat: input.hooks[stage].webpackCompat,
         babelConfigured: !!input.babel,
       },
+      reactCompilations,
     })
   const [clientConfig, ssrConfig] = await Promise.all(BUILD_STAGES.map(configFor))
   // Vite's `build.cssCodeSplit` as the client build used it (also what a Vite plugin made of it):

@@ -18,7 +18,8 @@ describe("goatly Vite plugin (develop): the modules that require a source file",
   })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  function develop() {
+  /** `client`: the browser's environment and its dependency optimizer, else server rendering's */
+  function develop(client?: { depsOptimizer: unknown }) {
     const plugin: any = goatlyVitePlugin({
       command: "develop",
       buildHash: "x",
@@ -28,8 +29,9 @@ describe("goatly Vite plugin (develop): the modules that require a source file",
     plugin.configResolved({ command: "serve", define: {} })
     const invalidated: string[] = []
     const environment = {
-      name: "ssr",
-      config: { consumer: "server" },
+      name: client ? "client" : "ssr",
+      config: { consumer: client ? "client" : "server" },
+      depsOptimizer: client?.depsOptimizer,
       moduleGraph: {
         getModuleById: (id: string) => ({ id }),
         invalidateModule: (mod: { id: string }) => invalidated.push(path.basename(mod.id)),
@@ -149,5 +151,59 @@ describe("goatly Vite plugin (develop): the modules that require a source file",
     // (and for its next change too, before the module that requires it is transformed again)
     await hotUpdate("empty.js", read)
     expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it("gives require() of a dependency that the browser gets as an ES module webpack's interop", async () => {
+    const deps = `${dir}/.cache/vite/deps`
+    fs.mkdirSync(`${dir}/node_modules/esm`, { recursive: true })
+    fs.mkdirSync(`${dir}/node_modules/cjs`, { recursive: true })
+    const write = (name: string, code: string) => fs.writeFileSync(`${dir}/${name}`, code)
+    write("node_modules/esm/index.js", `export default function h() {}\nexport const named = 1\n`)
+    write("node_modules/cjs/index.js", commonJs)
+    const depsOptimizer = {
+      metadata: {
+        depInfoList: [
+          {
+            id: "esm",
+            file: `${deps}/esm.js`,
+            src: `${dir}/node_modules/esm/index.js`,
+            needsInterop: false,
+          },
+          {
+            id: "cjs",
+            file: `${deps}/cjs.js`,
+            src: `${dir}/node_modules/cjs/index.js`,
+            needsInterop: true,
+          },
+          // discovered while the server runs, and not bundled yet: by its entry
+          { id: "new", file: `${deps}/new.js`, src: `${dir}/node_modules/esm/index.js` },
+        ],
+      },
+    }
+    // a plugin's file (Babel's `_interopRequireDefault(require("outdent"))`): pre-bundled
+    // dependencies, and dependencies served as they are (imports of plugin packages' files)
+    write(
+      "wrap.js",
+      [
+        `exports.a = require("./.cache/vite/deps/esm.js?v=1")`,
+        `exports.b = require("./.cache/vite/deps/cjs.js?v=1")`,
+        `exports.c = require("./.cache/vite/deps/new.js?v=1")`,
+        `exports.d = require("./node_modules/esm/index.js")`,
+        `exports.e = require("./node_modules/cjs/index.js")`,
+      ].join("\n"),
+    )
+    const helpers = (code: string | undefined) =>
+      [...code!.matchAll(/= (__goatly_\w+)\(__goatly_req_\d+__ns\)/g)].map((m) => m[1])
+    const esm = "__goatly_es_dependency"
+    const cjs = "__goatly_interop"
+    expect(helpers(await develop({ depsOptimizer }).transform("wrap.js"))).toEqual([
+      esm,
+      cjs,
+      esm,
+      esm,
+      cjs,
+    ])
+    // server rendering: Node loads dependencies, and the module runner's interop applies
+    expect(helpers(await develop().transform("wrap.js"))).toEqual([cjs, cjs, cjs, cjs, cjs])
   })
 })

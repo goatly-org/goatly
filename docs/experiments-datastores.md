@@ -1,10 +1,21 @@
 # Experiments: datastore engines
 
-Besides the logfile and [SQLite](../packages/goatly-datastore-sqlite) stores, these engines
-were built or measured as node datastores and not kept. A store has to read synchronously (resolvers
-and `getNode()` are synchronous), be shared by the query workers of one process, and run on Node.js
-and Bun. The current stores are compared in
-[Large sites (100k+ pages)](benchmarks.md#large-sites-100k-pages).
+Besides the logfile and [SQLite](../packages/goatly-datastore-sqlite) stores, these engines were
+built or measured as node datastores, and not kept.
+
+A store has to:
+
+- read synchronously, because resolvers and `getNode()` are synchronous
+- be shared by the query workers of one process
+- run on Node.js and Bun
+
+The stores that goatly has are compared in [Choosing a node datastore](datastores.md#comparison).
+
+- [Outcomes](#outcomes)
+- [LMDB](#lmdb)
+- [The engines that were not packaged](#the-engines-that-were-not-packaged)
+
+## Outcomes
 
 | Engine               | Outcome                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------- |
@@ -16,17 +27,25 @@ and Bun. The current stores are compared in
 | libmdbx              | not packaged: no second open in one process (lmdbx: abandoned, doesn't load in Bun)      |
 | DuckDB               | not packaged: about 1 ms per point lookup                                                |
 
-**LMDB** ([lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses) was a third
-datastore package (`goatly-datastore-lmdb`) and was removed: it was not faster than the
-logfile store and needs a native module. In an earlier run of the [100k-post builds](benchmarks.md#large-sites-100k-pages) it was 1–8% slower than
-logfile on average (344 s cold, 35.9 s warm, 52.5 s with one post edited; within the spread between
-rounds) with 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process (its
-anonymous memory was within 5% of logfile's). Of the [store operations](benchmarks.md#large-sites-100k-pages) it was about as fast as
-logfile at writes, random reads and scans (within noise) and slower to start query workers (1.5 s),
-and its database took 701 MB on disk (logfile: 510 MB).
+## LMDB
 
-Engines that were measured and not packaged, in an earlier run with an earlier version of the same
-harness and the same nodes (older store code: compare within this table):
+[lmdb-js](https://github.com/kriszyp/lmdb-js), the store Gatsby uses, was a third datastore package
+(`goatly-datastore-lmdb`). It was removed, because it was not faster than the logfile store and
+needs a native module.
+
+- **Builds** ([100k posts](benchmarks.md#large-sites-100k-pages), an earlier run): 1–8% slower than
+  logfile on average, within the spread between rounds (344 s cold, 35.9 s warm, 52.5 s with one
+  post edited).
+- **Memory:** 0.7–0.8 GB more peak PSS, most of it database pages mapped into the process. Its
+  anonymous memory was within 5% of logfile's.
+- **Store operations:** about as fast as logfile at writes, random reads, and scans (within noise),
+  and slower to start query workers (1.5 s).
+- **Disk:** 701 MB (logfile: 510 MB).
+
+## The engines that were not packaged
+
+Measured in an earlier run with an earlier version of the same harness and the same nodes. The store
+code was older, so compare within this table:
 
 |                                  | RocksDB ([rocksdb-js](https://github.com/HarperFast/rocksdb-js)) | SQLite store on [Turso Database](https://github.com/tursodatabase/turso) | SQLite store on [libSQL](https://github.com/tursodatabase/libsql) |
 | -------------------------------- | ---------------------------------------------------------------: | -----------------------------------------------------------------------: | ----------------------------------------------------------------: |
@@ -37,19 +56,20 @@ harness and the same nodes (older store code: compare within this table):
 | 3 query workers loaded           |                                                            1.3 s |                                                                    2.0 s |                                                             2.0 s |
 | Memory added by 3 workers (RSS)  |                                                          0.46 GB |                                                                  0.84 GB |                                                            1.4 GB |
 
-- **RocksDB**: Harper's rocksdb-js is the only maintained RocksDB binding with synchronous reads
-  (the others are callback or Promise only, unmaintained, or crash on Node 22); it is slower than
-  LMDB at writes, random reads, scans and starting query workers, and about as fast to load.
-- **Turso Database** and **libSQL** as engines of the SQLite store: both write nodes more slowly
-  than the built-in `node:sqlite`, and Turso also reads random nodes more slowly (libSQL scans about
-  as fast and reads random nodes at most 14% more slowly; both load 14–27% faster and start query
-  workers slightly faster; ranges against the two `node:sqlite` variants of that run). Turso writes
-  16× slower in a plain insert test (106 µs instead of 6.6 µs per row), and its MVCC mode only helps
-  concurrent writers while making reads slower.
-- **LevelDB** (classic-level) and **fjall** read synchronously but only write asynchronously, and
-  iterate only asynchronously (classic-level) or not at all (fjall). **libmdbx**: the maintained
-  binding (mdbxmou) refuses a second open in the same process, so query workers can't share it
-  (lmdbx can, but it is abandoned since 2022 and doesn't load in Bun).
+- **RocksDB.** Harper's rocksdb-js is the only maintained RocksDB binding with synchronous reads.
+  (The others are callback or Promise only, unmaintained, or crash on Node 22.) It is slower than
+  LMDB at writes, random reads, scans, and starting query workers, and about as fast to load.
+- **Turso Database** and **libSQL**, as engines of the SQLite store, both write nodes more slowly
+  than the built-in `node:sqlite`.
+  - Turso writes 16× slower in a plain insert test (106 µs instead of 6.6 µs per row), and reads
+    random nodes more slowly. Its MVCC mode only helps concurrent writers, and makes reads slower.
+  - libSQL scans about as fast and reads random nodes at most 14% more slowly.
+  - Both load 14–27% faster and start query workers slightly faster. (Ranges against the two
+    `node:sqlite` variants of that run.)
+- **LevelDB** (classic-level) and **fjall** read synchronously but only write asynchronously. They
+  iterate only asynchronously (classic-level) or not at all (fjall).
+- **libmdbx.** The maintained binding (mdbxmou) refuses a second open in the same process, so query
+  workers can't share it. lmdbx can, but it is abandoned since 2022 and doesn't load in Bun.
 - **DuckDB** takes about 1 ms per point lookup (LMDB: a few µs) and 1.4 GB for the nodes. As an
   index next to a key-value store it would only speed up filtered sorts, which are part of the query
-  engine's 4–5% of build CPU time.
+  engine's 4–5% of a build's CPU time.

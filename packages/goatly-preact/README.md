@@ -44,8 +44,8 @@ npm install --save-dev @types/react @types/react-dom   # TypeScript only
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.4.0",
-    "@goatly/preact": "^0.4.0",
+    "gatsby": "npm:goatly@^0.5.0",
+    "@goatly/preact": "^0.5.0",
     "preact": "^11.3.0",
     "preact-render-to-string": "^6.8.4"
   },
@@ -55,7 +55,7 @@ npm install --save-dev @types/react @types/react-dom   # TypeScript only
 }
 ```
 
-`overrides` is for npm, as in [goatly's setup](../../README.md#drop-in-recommended) (official Gatsby
+`overrides` is for npm, as in [goatly's setup](../../docs/installation.md#install-goatly-as-gatsby) (official Gatsby
 plugins declare a peer dependency on `gatsby@^5`; pnpm 11 and later also need `allowBuilds`, see
 there). npm also installs `react` and `react-dom`, goatly's peer dependencies: they stay unused,
 every `react` import resolves to Preact. `--legacy-peer-deps` instead of `overrides` leaves them out.

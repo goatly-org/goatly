@@ -23,12 +23,9 @@ const probes: Record<string, string> = {
 }
 
 describe("declaration files of the exports", () => {
-  it("has them for every subpath, also in typesVersions (which moduleResolution node10 reads)", () => {
+  it("has them for every subpath", () => {
     for (const key of subpaths)
       expect(pkg.exports[key].types, key).toMatch(/^\.\/types\/[\w-]+\.d\.ts$/)
-    expect(pkg.typesVersions).toEqual({
-      "*": Object.fromEntries(subpaths.map((key) => [key.slice(2), [pkg.exports[key].types]])),
-    })
     expect(Object.keys(probes).sort()).toEqual([".", ...subpaths].sort())
   })
 
@@ -37,12 +34,7 @@ describe("declaration files of the exports", () => {
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  // node10: TypeScript 5 uses it for `module: commonjs` (Gatsby sites' tsconfig) without a
-  // moduleResolution; TypeScript 6 deprecates it, 7 removes it
-  it.each([
-    ["bundler", { module: "preserve", moduleResolution: "bundler" }],
-    ["node10", { module: "commonjs", moduleResolution: "node10", ignoreDeprecations: "6.0" }],
-  ])("resolves every subpath with moduleResolution %s (tsc)", (_, options) => {
+  it("resolves every subpath with moduleResolution bundler (tsc)", () => {
     // inside the package (in its ignored .cache), so that react, @types/node etc. resolve
     const root = path.join(pkgDir, ".cache/type-tests")
     fs.mkdirSync(root, { recursive: true })
@@ -59,7 +51,8 @@ describe("declaration files of the exports", () => {
         esModuleInterop: true,
         skipLibCheck: true,
         types: ["node"],
-        ...options,
+        module: "preserve",
+        moduleResolution: "bundler",
       },
       include: ["src"],
     }

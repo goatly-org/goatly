@@ -96,7 +96,7 @@ export const BOOTSTRAP_PHASES = [
 
 type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
-const GOATLY_VERSION = "0.4.0"
+const GOATLY_VERSION = "0.5.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
@@ -129,7 +129,7 @@ export let publicDirWasMissing = false
 const generationFile = (cacheDir: string) => path.join(cacheDir, "data", "nodes-generation")
 /** inference results of the persisted nodes (types are only scanned again when they changed) */
 const inferenceStateFile = (cacheDir: string) => path.join(cacheDir, "data", "inference-state.v8")
-const INFERENCE_STATE_VERSION = 1
+const INFERENCE_STATE_VERSION = 2
 
 function computeCacheKey(directory: string, pluginKeys: string[]): string {
   const { flattenedPlugins, config } = store.getState()

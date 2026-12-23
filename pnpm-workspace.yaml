@@ -32,12 +32,16 @@ minimumReleaseAge: 1440
 
 # file-type < 21.3.1 has a security advisory (Dependabot). gatsby-core-utils and
 # gatsby-source-filesystem still ask for ^16 and call its old API, so they are patched to use
-# file-type 21's `fileTypeFromFile` and `fileTypeFromBuffer` (ESM, which the CommonJS files `require` as
-# "file-type/node": Bun does not resolve the package root's `module-sync` condition).
+# file-type 22's `fileTypeFromFile` and `fileTypeFromBuffer` (ESM with no top-level await, which the
+# CommonJS files `require` from the package root in Node and Bun).
 #
 # sharp < 0.35.6 bundles a libvips (and libheif, librsvg) with security advisories (Dependabot).
 # gatsby-plugin-sharp, gatsby-sharp and gatsby-transformer-sharp still ask for ^0.32.6; sharp 0.33+
 # keeps the API they use and installs libvips from prebuilt optional packages, with no install script.
+#
+# glob < 14.0.6 has a security advisory (Dependabot, GHSA-c6wh-w8c3-cv3g). gatsby-plugin-offline
+# (test/fixtures/offline) and its workbox-build 4 still ask for ^7.2.3; they only call `glob.sync`,
+# which glob 15 keeps (CommonJS export `sync`).
 #
 # Peer dependency ranges (`:peer` overrides; pnpm 13 drops `peerDependencyRules`):
 #
@@ -53,8 +57,9 @@ minimumReleaseAge: 1440
 # (utility-plugins.e2e.test.ts).
 #
 overrides:
-  file-type: ^21.3.1
+  file-type: ^22.4.0
   sharp: ^0.35.6
+  glob: ^15.0.3
   "gatsby:peer": "*"
   "@vitejs/plugin-react>oxc-transform-react:peer": ">=0.158.0 <1"
   "react-helmet-async@1>react:peer": "^19.0.0"

@@ -11,6 +11,7 @@ import {
   stopProcess,
   waitForOutput,
   removeSite,
+  freePort,
 } from "./e2e-helpers"
 
 /**
@@ -20,8 +21,8 @@ import {
  * logs with React 19 (the React version of goatly).
  */
 
-const SERVE = 8845
-const DEVELOP = 8846
+const SERVE = await freePort()
+const DEVELOP = await freePort()
 
 /** logs into `window.__order`, like the fixture's wrapRootElement, index page and gatsby-browser */
 const PAGE = `import { Activity, Suspense, lazy, useEffect, useLayoutEffect, useState, type ReactNode } from "react"

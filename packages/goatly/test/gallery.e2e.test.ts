@@ -2,7 +2,15 @@ import fs from "node:fs"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  freePort,
+  newPage,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * examples/gallery: gatsby-plugin-image (GatsbyImage, StaticImage), gatsby-plugin-sharp and
@@ -10,9 +18,8 @@ import { chromium, newPage, stopProcess, waitForOutput } from "./e2e-helpers"
  */
 
 const site = path.resolve(import.meta.dirname, "../../../examples/gallery")
-const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9491
-const DEV_PORT = 9492
+const PORT = await freePort()
+const DEV_PORT = await freePort()
 const read = (p: string) => fs.readFileSync(path.join(site, "public", p), "utf8")
 const PAGES = ["index.html", "about/index.html", "photos/sea/index.html"]
 
@@ -146,13 +153,11 @@ describe("e2e: the gallery example (gatsby-plugin-image, gatsby-plugin-sharp, ga
     beforeAll(async () => {
       fs.rmSync(path.join(site, ".cache"), { recursive: true, force: true })
       fs.rmSync(path.join(site, "public"), { recursive: true, force: true })
-      child = spawn(process.execPath, [bin, "develop", "-p", String(DEV_PORT)], {
-        cwd: site,
-        stdio: "pipe",
-        // (gatsby-plugin-sharp processes images eagerly on CI otherwise)
+      // (gatsby-plugin-sharp processes images eagerly on CI otherwise)
+      child = await startDevelop(site, {
+        port: DEV_PORT,
         env: { ...process.env, GATSBY_ENABLE_LAZY_IMAGES_IN_CI: "1" },
       })
-      await waitForOutput(child, "/___graphql", "dev server")
     })
     afterAll(() => stopProcess(child))
 

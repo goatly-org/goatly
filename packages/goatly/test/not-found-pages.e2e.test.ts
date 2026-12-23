@@ -1,9 +1,18 @@
 import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e-helpers"
+import {
+  bin,
+  chromium,
+  createSite,
+  freePort,
+  newPage,
+  removeSite,
+  startDevelop,
+  stopProcess,
+  waitForOutput,
+} from "./e2e-helpers"
 
 /**
  * 404 pages of site sections (gatsby-config `notFoundPages`) with a pathPrefix and trailingSlash
@@ -12,10 +21,8 @@ import { chromium, newPage, stopProcess, waitForOutput, removeSite } from "./e2e
  * client-only route once it is a section's 404 page: unknown URLs get a 404, not a soft 200.
  */
 
-const pkgDir = path.resolve(import.meta.dirname, "..")
-const bin = path.join(pkgDir, "bin/goatly.js")
-const SERVE_PORT = 9371
-const DEVELOP_PORT = 9372
+const SERVE_PORT = await freePort()
+const DEVELOP_PORT = await freePort()
 
 const files: Record<string, string> = {
   "package.json": JSON.stringify({ name: "not-found-pages-site", private: true, type: "module" }),
@@ -84,20 +91,6 @@ export default function DeApp({ params }: PageProps) {
 `,
 }
 
-function createSite(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-not-found-pages-"))
-  fs.symlinkSync(
-    fs.realpathSync(path.join(import.meta.dirname, "fixtures/kitchen-sink/node_modules")),
-    path.join(dir, "node_modules"),
-    "dir",
-  )
-  for (const [file, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), content)
-  }
-  return dir
-}
-
 /** which page a response shows */
 function shown(body: string): string {
   if (body.includes("Seite nicht gefunden")) return "de"
@@ -131,7 +124,7 @@ describe("e2e: notFoundPages (pathPrefix, trailingSlash never, i18n catch-all 40
   const read = (p: string) => fs.readFileSync(path.join(dir, "public", p), "utf8")
 
   beforeAll(() => {
-    dir = createSite()
+    dir = createSite("not-found-pages", { files })
     execFileSync(process.execPath, [bin, "build", "--prefix-paths"], {
       cwd: dir,
       stdio: "pipe",
@@ -333,13 +326,10 @@ describe("e2e: notFoundPages (pathPrefix, trailingSlash never, i18n catch-all 40
     const base = `http://localhost:${DEVELOP_PORT}`
 
     beforeAll(async () => {
-      child = spawn(process.execPath, [bin, "develop", "-p", String(DEVELOP_PORT)], {
-        cwd: dir,
-        stdio: "pipe",
+      child = await startDevelop(dir, {
+        port: DEVELOP_PORT,
+        onOutput: (text) => (output += text),
       })
-      child.stdout!.on("data", (d) => (output += String(d)))
-      child.stderr!.on("data", (d) => (output += String(d)))
-      await waitForOutput(child, "/___graphql", "dev server")
     })
     // develop persists its state when it stops: wait for that before the site is removed
     afterAll(() => stopProcess(child))

@@ -526,16 +526,6 @@ export class LogFileDataStore implements DataStore {
     return this.readBuffer
   }
 
-  /** reads a whole record into the read buffer */
-  private readRecord(address: number): Header {
-    const offset = offsetOf(address)
-    const first = Math.min(READ_AHEAD, this.endAt(offset) - offset)
-    const header = readHeader(this.readAt(offset, Math.max(first, HEADER_BYTES)))
-    const size = recordSize(header)
-    if (size > first) this.readAt(offset, size)
-    return header
-  }
-
   /** reads a record's header and strings (not its data) */
   private readHead(address: number): Header {
     const offset = offsetOf(address)
