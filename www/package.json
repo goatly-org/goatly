@@ -13,7 +13,7 @@
     "@fontsource-variable/archivo": "^5.3.1",
     "@goatly/redact": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/redact": "0.3.1",
+    "@tanstack/redact": "0.5.0",
     "goatly": "workspace:*",
     "tailwindcss": "^4.3.5"
   },

@@ -10,7 +10,7 @@ import { patches as portalEvents } from "./redact-patches/portal-events"
 import { patches as useId } from "./redact-patches/use-id"
 
 /**
- * Fixes for gaps of TanStack Redact (0.3) compared to React, applied to Redact's published files
+ * Fixes for gaps of TanStack Redact (0.5) compared to React, applied to Redact's published files
  * wherever they are loaded: by Vite (browser bundle, SSR bundle, dev client), and by the renderer's
  * Node hooks on Node and Bun (dev SSR, Node code; see renderer.ts and vite.ts) – like Redact's own
  * Vite plugin rewrites its runtime for React 18.
