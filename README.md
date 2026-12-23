@@ -125,7 +125,7 @@ to do instead of an unsupported feature.
 | [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite)   | [![npm](https://img.shields.io/npm/v/@goatly/datastore-sqlite?label=&color=555)](https://www.npmjs.com/package/@goatly/datastore-sqlite)   | Keeps the nodes in the built-in SQLite                               |
 | [`@goatly/devtools`](packages/goatly-devtools)                   | [![npm](https://img.shields.io/npm/v/@goatly/devtools?label=&color=555)](https://www.npmjs.com/package/@goatly/devtools)                   | A Vite DevTools panel for the node datastore, and its command line   |
 
-## Quality and security
+## Quality
 
 - **Tests.** More than 2,000 unit and end-to-end tests. Every push to `develop` runs them on five
   versions of Node.js, with Chromium for the browser tests, and builds the example sites on Bun.
@@ -136,14 +136,12 @@ to do instead of an unsupported feature.
   a maintainer approves each release with two-factor authentication.
 - **Versions.** goatly is at 0.x: a minor version can have breaking changes. The
   [changelog](packages/goatly/CHANGELOG.md) marks them.
-- **Vulnerabilities.** Please report them in private, as the [security policy](SECURITY.md) describes.
 
 ## Contributing
 
 Bug reports, ideas, and pull requests are welcome. The most useful report is a Gatsby 5 site or plugin
 that doesn't work on goatly: [open an issue](https://github.com/goatly-org/goatly/issues/new/choose).
-[CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the tests, and the pull request rules, and
-everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the tests, and the pull request rules.
 
 ## License
 
