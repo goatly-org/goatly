@@ -1,0 +1,50 @@
+---
+title: Benchmarks
+description: Build times, memory, and install size of goatly, compared with Gatsby 5.
+---
+
+import { InstallSize, MarkdownBuilds, MarkdownMemory, RealSites } from "../components/benchmarks"
+
+export { default, Head } from "../components/mdx-page"
+
+Build times, memory, and install size of goatly and Gatsby 5.16.1. The setup, more measurements, and
+how to run them yourself are in [the docs](/docs/benchmarks/).
+
+## Open-source Gatsby sites
+
+Seven sites, built with Gatsby and with goatly 0.5.0 on Node.js, on the same machine with 4 cores and
+16 GB. goatly-monitor builds them again for every release.
+
+<RealSites title="Cold build" build="cold" />
+
+<RealSites title="Warm build, nothing changed" build="warm" />
+
+The [goatly-monitor dashboard](https://goatly-org.github.io/goatly-monitor/) also shows the changes
+that each site needed and the pages that differ from Gatsby's. `gatsby develop` passes on five of the
+seven sites, not yet on PostHog and TypeScript. The sites are independent projects, with no connection
+to goatly.
+
+## A Markdown site with 21,022 pages
+
+20,000 posts with gatsby-transformer-remark, plus list and tag pages. The median of 10 builds with
+goatly 0.4.0 on a machine with 4 cores and 15 GB.
+
+<MarkdownBuilds title="Build time in seconds" />
+
+<MarkdownMemory
+  title="Peak memory of the cold build in MB"
+  note="The memory of all processes together (PSS)."
+/>
+
+The same site with 100,000 posts, and with its posts from an API, is in
+[Large sites](/docs/benchmarks/#large-sites-100k-pages) and
+[Data from an API](/docs/benchmarks/#data-from-an-api).
+
+## Install size
+
+A fresh `npm install` with React 18, of Gatsby 5.16.1 and of goatly 0.4.0, on 13 December 2026.
+
+<InstallSize />
+
+Other sites and machines will give other numbers. The benchmark sites are in
+[examples/](https://github.com/goatly-org/goatly/tree/develop/examples).

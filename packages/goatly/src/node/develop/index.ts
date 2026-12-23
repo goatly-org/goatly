@@ -5,7 +5,7 @@ import sirv from "sirv"
 import { createServer as createViteServer, isCSSRequest, type ViteDevServer } from "vite"
 import { bootstrap, persistState } from "../bootstrap"
 import { finishCaches } from "../cache"
-import { apiRunnerNode, cascadeIdle, waitForCascade } from "../api-runner"
+import { apiRunnerNode, cascadeIdle, waitForAllCascades, waitForCascade } from "../api-runner"
 import { extractAndCompileQueries, forgetQueryFiles, type QueryProblem } from "../query/compile"
 import { QueryDependencies } from "../query/dependencies"
 import { graphqlEnvFile } from "../query/graphql-env"
@@ -836,7 +836,8 @@ export async function develop(options: DevelopOptions) {
     runningRefresh = new Promise((resolve) => (refreshEnded = resolve))
     let activity: ReturnType<typeof reporter.activityTimer> | undefined
     try {
-      await waitForCascade()
+      // (a source plugin's watcher creates its nodes with the trace id of the plugin's sourceNodes)
+      await waitForAllCascades()
       // oxlint-disable-next-line no-unmodified-loop-condition -- reassigned by the running reload while awaited
       while (reloading) await reloading.catch(() => {})
       activity = reporter.activityTimer("refreshing data")

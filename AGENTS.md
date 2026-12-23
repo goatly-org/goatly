@@ -48,6 +48,22 @@ package also needs a changeset (see "Versions and releases").
   `*.e2e.test.ts(x)` file (`pnpm test:e2e`); every other file is a unit test (`pnpm test:unit`,
   20 s timeouts). See "Development setup" in CONTRIBUTING.md.
 
+## Documentation
+
+- `README.md` and `packages/goatly/README.md` (shown on npm) introduce goatly: keep both short, and
+  change them together. The npm one links with full URLs.
+- The reference is in `docs/`: a new option, API or limit goes on its page there, and a new page into
+  the list in `docs/README.md`. Messages in the code name some pages by their title ("Multiple 404
+  pages", "Typed GraphQL"), so both READMEs keep links with these titles.
+- The website (`www/`) shows the files of `docs/` and the READMEs of the `@goatly` packages. Its
+  sidebar comes from the tables in `docs/README.md` and from the package table in `README.md`: the
+  build fails when a page is not in them.
+- The website's own pages with text are MDX files in `www/src/pages`. A new feature gets an entry in
+  `features.mdx`. The numbers of `benchmarks.mdx` are in `www/src/data/benchmarks.ts`, with their
+  source.
+- Every number in a README has its source in `docs/benchmarks.md` or in
+  [goatly-monitor](https://github.com/goatly-org/goatly-monitor).
+
 ## Versions and releases
 
 - Add a changeset to a pull request that changes a published package (`goatly`, `@goatly/*`): a

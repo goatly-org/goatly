@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react"
 import type { CSSProperties, ReactNode } from "react"
+import { Link } from "goatly"
 import { easeInOut, playInView } from "../components/in-view"
-import { GITHUB, link } from "../components/layout"
+import { link } from "../components/layout"
 import { container, nth, SectionHead } from "../components/section"
 
 // measured as in docs/benchmarks.md#install-size: a fresh npm install with React 18 and npm audit
@@ -239,9 +240,9 @@ export function InstallSection() {
       <p className="footnote">
         A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {MEASURED.on}:
         goatly {MEASURED.goatly} and Gatsby {MEASURED.gatsby}.{" "}
-        <a href={`${GITHUB}/blob/develop/docs/benchmarks.md#install-size`} className={link}>
+        <Link to="/docs/benchmarks/#install-size" className={link}>
           How it was measured
-        </a>
+        </Link>
       </p>
     </section>
   )

@@ -8,7 +8,7 @@
     "goatly-devtools",
     "vite-devtools"
   ],
-  "homepage": "https://github.com/goatly-org/goatly/tree/main/packages/goatly-devtools",
+  "homepage": "https://github.com/goatly-org/goatly/tree/develop/packages/goatly-devtools",
   "license": "MIT",
   "repository": {
     "type": "git",

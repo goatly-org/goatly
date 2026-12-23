@@ -44,6 +44,15 @@ export async function waitForCascade(traceId?: string) {
   }
 }
 
+/** waits for the cascading API runs of every trace id */
+export async function waitForAllCascades() {
+  for (;;) {
+    const running = [...pendingByTrace.values()].flatMap((set) => [...set])
+    if (running.length === 0) return
+    await Promise.allSettled(running)
+  }
+}
+
 function getPublicPath() {
   const { config, program } = store.getState()
   const pathPrefix = (program.prefixPaths && config.pathPrefix) || ""

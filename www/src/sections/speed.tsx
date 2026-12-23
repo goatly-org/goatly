@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react"
+import { Link } from "goatly"
 import { CountUp } from "../components/count-up"
-import { GITHUB, link } from "../components/layout"
+import { link } from "../components/layout"
 import { Race } from "../components/race"
 import { container, nth, SectionHead } from "../components/section"
 
@@ -57,9 +58,9 @@ export function SpeedSection() {
         <p className="footnote text-cream/60">
           Cold builds of one benchmark site: 20,000 Markdown posts (21,022 pages) on machines with 4
           cores and 15 GB, against Gatsby 5.16.1. Other sites will differ.{" "}
-          <a href={`${GITHUB}/blob/develop/docs/benchmarks.md`} className={link}>
+          <Link to="/benchmarks/" className={link}>
             Benchmarks
-          </a>
+          </Link>
         </p>
       </div>
     </section>
