@@ -81,7 +81,7 @@ every goatly release and compares the time and the output with Gatsby's. Cold bu
 | [freeCodeCamp](https://www.freecodecamp.org/learn) | 19,533 |  257 s |   30 s |   8.6× |
 | [Jenkins plugin site](https://plugins.jenkins.io)  | 10,930 |   97 s |   36 s |   2.7× |
 | [PostHog](https://posthog.com)                     |  3,866 |  638 s |  196 s |   3.3× |
-| [eBPF](https://ebpf.io)                            |  2,280 |  207 s |  106 s |   2.0× |
+| [eBPF](https://ebpf.io)                            |  2,280 |  207 s |  106 s |   1.9× |
 | [TypeScript](https://www.typescriptlang.org)       |    384 |  240 s |  132 s |   1.8× |
 | [Helsinki Design System](https://hds.hel.fi)       |    275 |   70 s |   10 s |   6.8× |
 | [CMS Design System](https://design.cms.gov)        |    133 |   73 s |   12 s |   6.0× |
@@ -104,13 +104,13 @@ to do instead of an unsupported feature.
 
 ## Documentation
 
-| Topic                 | Pages                                                                                                                                                                                                             |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Get started           | [Installation](docs/installation.md), [Command line and environment variables](docs/cli.md), [Configuration](docs/configuration.md)                                                                               |
-| Features              | [Links](docs/links.md), [Typed GraphQL](docs/typed-graphql.md), [Multiple 404 pages](docs/not-found-pages.md), [React Compiler](docs/react-compiler.md), [Logging](docs/logging.md), [DevTools](docs/devtools.md) |
-| Operations            | [Node datastores](docs/datastores.md), [Incremental builds in Docker](docs/docker.md)                                                                                                                             |
-| Compatibility         | [Gatsby compatibility](docs/compatibility.md), [Differences from Gatsby](docs/differences.md), [Compatibility shims](docs/compatibility-shims.md)                                                                 |
-| How it works, and why | [Architecture and decisions](docs/README.md#architecture), [Benchmarks](docs/benchmarks.md)                                                                                                                       |
+| Topic                 | Pages                                                                                                                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Get started           | [Installation](docs/installation.md), [Command line and environment variables](docs/cli.md), [Configuration](docs/configuration.md)                                                                                                                 |
+| Features              | [All features](docs/features.md), [Links](docs/links.md), [Typed GraphQL](docs/typed-graphql.md), [Multiple 404 pages](docs/not-found-pages.md), [React Compiler](docs/react-compiler.md), [Logging](docs/logging.md), [DevTools](docs/devtools.md) |
+| Operations            | [Node datastores](docs/datastores.md), [Incremental builds in Docker](docs/docker.md)                                                                                                                                                               |
+| Compatibility         | [Gatsby compatibility](docs/compatibility.md), [Differences from Gatsby](docs/differences.md), [Compatibility shims](docs/compatibility-shims.md)                                                                                                   |
+| How it works, and why | [Architecture and decisions](docs/README.md#architecture), [Benchmarks](docs/benchmarks.md)                                                                                                                                                         |
 
 ## Packages
 

@@ -25,6 +25,7 @@ New here? Read [Installation](installation.md) and [Gatsby compatibility](compat
 
 | Page                                     | What it covers                                                                  |
 | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| [Features](features.md)                  | What goatly has that Gatsby doesn't, with an example of each.                   |
 | [Links](links.md)                        | When `<Link>` prefetches pages, and how to customize one link or all of them.   |
 | [Typed GraphQL](typed-graphql.md)        | TypeScript infers the results of queries from the site's schema.                |
 | [Multiple 404 pages](not-found-pages.md) | One for each section of the site, e.g. for each language.                       |
