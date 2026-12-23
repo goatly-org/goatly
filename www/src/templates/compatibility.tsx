@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { graphql, type HeadFC, type PageProps } from "goatly"
 import { link, shell } from "../components/layout"
 import { PageHead } from "../components/page-head"
@@ -7,7 +7,7 @@ import { Toc, type Heading } from "../components/toc"
 import type { DocContext } from "./doc"
 
 interface CompatibilityData {
-  markdownRemark: { html: string; headings: Heading[] }
+  mdx: { headings: Heading[] }
 }
 
 /**
@@ -41,13 +41,13 @@ function filterRows(article: HTMLElement, search: string): number {
 export default function CompatibilityPage({
   data,
   pageContext,
-}: PageProps<CompatibilityData, DocContext>) {
-  const { html, headings } = data.markdownRemark
+  children,
+}: PageProps<CompatibilityData, DocContext> & { children: ReactNode }) {
   const article = useRef<HTMLElement>(null)
   const [search, setSearch] = useState("")
   const [count, setCount] = useState(0)
   useEffect(() => setCount(filterRows(article.current!, search)), [search])
-  const sections = headings.filter((heading) => heading.depth === 2 || heading.depth === 3)
+  const sections = data.mdx.headings.filter((heading) => heading.depth === 2 || heading.depth === 3)
   return (
     <div className={`${shell} pt-12 md:pt-16`}>
       <PageHead title="Gatsby compatibility" />
@@ -72,11 +72,9 @@ export default function CompatibilityPage({
               {search.trim() && (count === 1 ? "1 match" : `${count || "No"} matches`)}
             </p>
           </div>
-          <article
-            ref={article}
-            className="prose prose-wide"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <article ref={article} className="prose prose-wide">
+            {children}
+          </article>
           <p className="doc-source">
             <a href={pageContext.source.replace("/blob/", "/edit/")} className={link}>
               Edit this page on GitHub
@@ -98,8 +96,7 @@ export const Head: HeadFC<CompatibilityData, DocContext> = ({ pageContext, locat
 
 export const query = graphql`
   query Compatibility($id: String!) {
-    markdownRemark(id: { eq: $id }) {
-      html
+    mdx(id: { eq: $id }) {
       headings {
         id
         value

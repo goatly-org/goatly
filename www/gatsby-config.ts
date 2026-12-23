@@ -3,12 +3,15 @@ import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { redact } from "@goatly/redact"
 import type { GatsbyConfig } from "goatly"
+import remarkGfm from "remark-gfm"
+import { REPO } from "./src/markdown/paths"
+import { remarkContent, remarkRepoFiles } from "./src/markdown/remark"
 
 // the goatly release this site is built with: the header shows it
 const { version } = createRequire(import.meta.url)("goatly/package.json") as { version: string }
 
-const repo = path.join(import.meta.dirname, "..")
-const packages = path.join(repo, "packages")
+const src = path.join(import.meta.dirname, "src")
+const packages = path.join(REPO, "packages")
 
 /** of packages/, only the READMEs of the @goatly packages are pages */
 const isNoReadme = (file: string) => {
@@ -34,28 +37,27 @@ const config: GatsbyConfig = {
   plugins: [
     {
       resolve: "@goatly/source-filesystem",
-      options: { name: "docs", path: path.join(repo, "docs") },
+      options: { name: "docs", path: path.join(REPO, "docs") },
     },
     {
       resolve: "@goatly/source-filesystem",
       options: { name: "packages", path: packages, ignore: [isNoReadme] },
     },
     {
-      resolve: "gatsby-transformer-remark",
+      resolve: "@goatly/source-filesystem",
+      options: { name: "pages", path: path.join(src, "pages"), ignore: ["**/*.tsx"] },
+    },
+    {
+      // the MDX files in src/pages, and the Markdown files of docs/ and packages/, which GitHub shows too
+      resolve: "@goatly/mdx",
       options: {
-        plugins: [
-          "gatsby-remark-goatly-docs",
-          { resolve: "gatsby-remark-copy-linked-files", options: { ignoreFileExtensions: [] } },
-          {
-            resolve: "gatsby-remark-autolink-headers",
-            options: { icon: "#", isIconAfterHeader: true },
-          },
-          { resolve: "gatsby-remark-prismjs", options: { noInlineHighlight: true } },
-        ],
+        extensions: [".mdx", ".md"],
+        mdFormat: "md",
+        mdxOptions: { remarkPlugins: [remarkGfm, remarkRepoFiles, remarkContent] },
+        // the components they are rendered with
+        provider: path.join(src, "markdown", "components.tsx"),
       },
     },
-    // links in the Markdown pages load the next page without a reload
-    "gatsby-plugin-catch-links",
   ],
 }
 

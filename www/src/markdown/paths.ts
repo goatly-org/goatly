@@ -11,9 +11,7 @@ export function sitePath(file: string): string | undefined {
     case "docs":
     case "docs/README.md":
       return "/docs/"
-    // these two have pages of their own in the header
-    case "docs/features.md":
-      return "/features/"
+    // it has its own place in the header
     case "docs/compatibility.md":
       return "/compatibility/"
   }

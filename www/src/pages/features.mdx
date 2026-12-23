@@ -1,10 +1,21 @@
-# Features
+---
+title: Features
+description: What goatly has that Gatsby doesn't, with an example of each.
+---
+
+import { Feature, FeatureIndex } from "../components/features"
+
+export { default, Head } from "../components/mdx-page"
 
 What goatly has that Gatsby 5 doesn't. All of it is optional: a Gatsby site runs without any changes
 to its code. The APIs that goatly shares with Gatsby are in [Gatsby
-compatibility](compatibility.md).
+compatibility](/compatibility/).
+
+<FeatureIndex />
 
 ## Configuration
+
+<Feature>
 
 ### TypeScript and ES modules
 
@@ -25,7 +36,11 @@ export const createPages: GatsbyNode["createPages"] = ({ actions }) => {
 }
 ```
 
-More: [Differences from Gatsby](differences.md#build-and-runtime)
+More: [Differences from Gatsby](/docs/differences/#build-and-runtime)
+
+</Feature>
+
+<Feature>
 
 ### Vite config
 
@@ -41,7 +56,11 @@ export default {
 }
 ```
 
-More: [Configuration](configuration.md#vite)
+More: [Configuration](/docs/configuration/#vite)
+
+</Feature>
+
+<Feature>
 
 ### Bun
 
@@ -51,7 +70,11 @@ The whole build can run on Bun instead of Node.js, also with plugins from npm.
 bun --bun gatsby build
 ```
 
-More: [Installation](installation.md#bun)
+More: [Installation](/docs/installation/#bun)
+
+</Feature>
+
+<Feature>
 
 ### React Compiler
 
@@ -65,7 +88,11 @@ export default {
 }
 ```
 
-More: [React Compiler](react-compiler.md)
+More: [React Compiler](/docs/react-compiler/)
+
+</Feature>
+
+<Feature>
 
 ### Preact and Redact
 
@@ -81,9 +108,13 @@ export default {
 }
 ```
 
-More: [`@goatly/preact`](../packages/goatly-preact), [`@goatly/redact`](../packages/goatly-redact)
+More: [`@goatly/preact`](/docs/packages/preact/), [`@goatly/redact`](/docs/packages/redact/)
+
+</Feature>
 
 ## Links and pages
+
+<Feature>
 
 ### Link prefetching
 
@@ -92,16 +123,21 @@ site, or for a single link.
 
 ```tsx
 // gatsby-config.ts
-prefetch: ("intent", // "viewport" (default), "intent", or false
-  (
-    // a page
-    <Link to="/archive/" prefetch={false}>
-      Archive
-    </Link>
-  ))
+export default {
+  prefetch: "intent", // or "viewport" (default), or false
+}
+
+// a page
+<Link to="/archive/" prefetch={false}>
+  Archive
+</Link>
 ```
 
-More: [Links](links.md#prefetching)
+More: [Links](/docs/links/#prefetching)
+
+</Feature>
+
+<Feature>
 
 ### Custom links
 
@@ -121,7 +157,11 @@ function NavItem({ to, children }) {
 }
 ```
 
-More: [Customizing `Link`](links.md#customizing-link)
+More: [Customizing `Link`](/docs/links/#customizing-link)
+
+</Feature>
+
+<Feature>
 
 ### 404 pages for site sections
 
@@ -134,9 +174,13 @@ export default {
 }
 ```
 
-More: [Multiple 404 pages](not-found-pages.md)
+More: [Multiple 404 pages](/docs/not-found-pages/)
+
+</Feature>
 
 ## Data and content
+
+<Feature>
 
 ### Typed GraphQL
 
@@ -161,7 +205,11 @@ export const query = graphql(`
 `)
 ```
 
-More: [Typed GraphQL](typed-graphql.md)
+More: [Typed GraphQL](/docs/typed-graphql/)
+
+</Feature>
+
+<Feature>
 
 ### Node datastores
 
@@ -177,7 +225,11 @@ export default {
 }
 ```
 
-More: [Choosing a node datastore](datastores.md)
+More: [Choosing a node datastore](/docs/datastores/)
+
+</Feature>
+
+<Feature>
 
 ### MDX 3
 
@@ -197,7 +249,11 @@ export default {
 }
 ```
 
-More: [`@goatly/mdx`](../packages/goatly-mdx)
+More: [`@goatly/mdx`](/docs/packages/mdx/)
+
+</Feature>
+
+<Feature>
 
 ### Images without sharp
 
@@ -217,9 +273,13 @@ export default {
 }
 ```
 
-More: [`@goatly/image`](../packages/goatly-image)
+More: [`@goatly/image`](/docs/packages/image/)
+
+</Feature>
 
 ## Develop and build
+
+<Feature>
 
 ### Dev server
 
@@ -231,7 +291,11 @@ queries run, and the page updates without a reload.
 npx gatsby develop
 ```
 
-More: [Differences from Gatsby](differences.md#develop)
+More: [Differences from Gatsby](/docs/differences/#develop)
+
+</Feature>
+
+<Feature>
 
 ### DevTools
 
@@ -243,7 +307,11 @@ staging build.
 npx @goatly/devtools serve staging
 ```
 
-More: [DevTools](devtools.md)
+More: [DevTools](/docs/devtools/)
+
+</Feature>
+
+<Feature>
 
 ### Logging
 
@@ -259,7 +327,11 @@ export default {
 }
 ```
 
-More: [Logging](logging.md)
+More: [Logging](/docs/logging/)
+
+</Feature>
+
+<Feature>
 
 ### Memory
 
@@ -270,7 +342,11 @@ also follows the limits of a container. `--max-old-space-size` is usually not ne
 docker run --memory=1g --cpus=2 my-site npx gatsby build
 ```
 
-More: [Memory and the worker pool](architecture-memory.md)
+More: [Memory and the worker pool](/docs/architecture-memory/)
+
+</Feature>
+
+<Feature>
 
 ### Incremental builds in Docker
 
@@ -283,7 +359,11 @@ RUN --mount=type=cache,target=/app/.cache \
     npx gatsby build && cp -r public /app/dist
 ```
 
-More: [Incremental builds in Docker](docker.md)
+More: [Incremental builds in Docker](/docs/docker/)
+
+</Feature>
+
+<Feature>
 
 ### Bug reports
 
@@ -294,4 +374,6 @@ out variables that may hold API keys.
 npx gatsby info
 ```
 
-More: [Command line](cli.md#gatsby-info)
+More: [Command line](/docs/cli/#gatsby-info)
+
+</Feature>

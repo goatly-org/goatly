@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { Link, graphql, type HeadFC, type PageProps } from "goatly"
 import { DocsNav, useDocsGroups } from "../components/docs-nav"
 import { link, shell } from "../components/layout"
@@ -14,7 +15,7 @@ export interface DocContext {
 }
 
 interface DocData {
-  markdownRemark: { html: string; headings: Heading[] }
+  mdx: { headings: Heading[] }
 }
 
 /** the pages before and after this one in the sidebar */
@@ -41,9 +42,13 @@ function Neighbours({ pathname }: { pathname: string }) {
   )
 }
 
-export default function DocPage({ data, pageContext, path }: PageProps<DocData, DocContext>) {
-  const { html, headings } = data.markdownRemark
-  const sections = headings.filter((heading) => heading.depth === 2 || heading.depth === 3)
+export default function DocPage({
+  data,
+  pageContext,
+  path,
+  children,
+}: PageProps<DocData, DocContext> & { children: ReactNode }) {
+  const sections = data.mdx.headings.filter((heading) => heading.depth === 2 || heading.depth === 3)
   const group = useDocsGroups().find((group) => group.pages.some((page) => page.path === path))
   return (
     <div className={`${shell} doc-layout`}>
@@ -63,7 +68,7 @@ export default function DocPage({ data, pageContext, path }: PageProps<DocData, 
             <Toc headings={sections} />
           </details>
         )}
-        <article className="prose" dangerouslySetInnerHTML={{ __html: html }} />
+        <article className="prose">{children}</article>
         <p className="doc-source">
           <a href={pageContext.source.replace("/blob/", "/edit/")} className={link}>
             Edit this page on GitHub
@@ -88,8 +93,7 @@ export const Head: HeadFC<DocData, DocContext> = ({ pageContext, location }) => 
 
 export const query = graphql`
   query Doc($id: String!) {
-    markdownRemark(id: { eq: $id }) {
-      html
+    mdx(id: { eq: $id }) {
       headings {
         id
         value

@@ -134,9 +134,8 @@
     "www": {
       // a goatly site: the gatsby plugin enables itself on the "gatsby" dependency only
       "gatsby": true,
-      // the site's local gatsby-remark plugin, in its plugins directory
-      "entry": ["plugins/*/index.ts"],
-      "ignoreUnresolved": ["gatsby-remark-goatly-docs"],
+      // the MDX files in src/pages import these, and @goatly/mdx gets the last one by its path
+      "entry": ["src/components/{benchmarks,features,mdx-page}.tsx", "src/markdown/components.tsx"],
       // renderer: redact() resolves React to TanStack Redact
       "ignoreDependencies": ["react"],
     },

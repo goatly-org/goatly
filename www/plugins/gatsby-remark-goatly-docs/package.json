@@ -1,6 +1,0 @@
-{
-  "name": "gatsby-remark-goatly-docs",
-  "private": true,
-  "type": "module",
-  "exports": "./index.ts"
-}

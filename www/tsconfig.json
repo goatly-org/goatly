@@ -13,5 +13,5 @@
       "@reach/router": ["./node_modules/goatly/types/router.d.ts"]
     }
   },
-  "include": ["src", "plugins", "gatsby-*.ts", "gatsby-*.tsx"]
+  "include": ["src", "gatsby-*.ts", "gatsby-*.tsx"]
 }

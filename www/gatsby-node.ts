@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { GatsbyNode } from "goatly"
-import { githubUrl, REPO, sitePath } from "./plugins/gatsby-remark-goatly-docs/paths"
+import { githubUrl, REPO, sitePath } from "./src/markdown/paths"
 import type { DocContext } from "./src/templates/doc"
 
 const favicons = path.join(REPO, "assets", "brand", "favicon")
@@ -16,6 +16,10 @@ export const onPreBootstrap: GatsbyNode["onPreBootstrap"] = () => {
       fs.copyFileSync(path.join(favicons, entry.name), path.join(staticDir, entry.name))
     }
   }
+  // the images of the docs (src/markdown/remark.ts)
+  fs.cpSync(path.join(REPO, "docs", "images"), path.join(staticDir, "docs", "images"), {
+    recursive: true,
+  })
 }
 
 interface DocsGroup {
@@ -91,16 +95,14 @@ export const sourceNodes: GatsbyNode["sourceNodes"] = ({
 
 export const createPages: GatsbyNode["createPages"] = async ({ actions, graphql, reporter }) => {
   const { data, errors } = await graphql<{
-    allMarkdownRemark: { nodes: Array<{ id: string; parent: { absolutePath: string } }> }
+    allMdx: { nodes: Array<{ id: string; internal: { contentFilePath: string } }> }
   }>(`
     {
-      allMarkdownRemark {
+      allMdx {
         nodes {
           id
-          parent {
-            ... on File {
-              absolutePath
-            }
+          internal {
+            contentFilePath
           }
         }
       }
@@ -108,8 +110,8 @@ export const createPages: GatsbyNode["createPages"] = async ({ actions, graphql,
   `)
   if (errors) throw errors[0]
   const ids = new Map(
-    data!.allMarkdownRemark.nodes.map((node) => [
-      path.relative(REPO, node.parent.absolutePath).replaceAll("\\", "/"),
+    data!.allMdx.nodes.map((node) => [
+      path.relative(REPO, node.internal.contentFilePath).replaceAll("\\", "/"),
       node.id,
     ]),
   )
@@ -124,11 +126,11 @@ export const createPages: GatsbyNode["createPages"] = async ({ actions, graphql,
     }
     actions.createPage({
       path: page.path,
-      component: path.join(import.meta.dirname, "src", "templates", `${templateOf(page.path)}.tsx`),
+      component: `${templateOf(page.path)}?__contentFilePath=${path.join(REPO, page.file)}`,
       context,
     })
   }
-  const missing = [...ids.keys()].filter((file) => !listed.has(file))
+  const missing = [...ids.keys()].filter((file) => !file.startsWith("www/") && !listed.has(file))
   if (missing.length > 0) {
     reporter.panicOnBuild(
       `The docs don't list ${missing.join(", ")}: add it to a table in docs/README.md, or, for a package, in README.md.`,
@@ -136,8 +138,8 @@ export const createPages: GatsbyNode["createPages"] = async ({ actions, graphql,
   }
 }
 
+/** docs/compatibility.md has a template of its own, with a search */
 function templateOf(page: string) {
-  if (page === "/features/") return "features"
-  if (page === "/compatibility/") return "compatibility"
-  return "doc"
+  const template = page === "/compatibility/" ? "compatibility" : "doc"
+  return path.join(import.meta.dirname, "src", "templates", `${template}.tsx`)
 }
