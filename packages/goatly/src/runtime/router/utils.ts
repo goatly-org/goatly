@@ -14,7 +14,12 @@ const SPLAT_PENALTY = 1
 const ROOT_POINTS = 1
 
 function segmentize(uri: string): string[] {
-  return uri.replace(/(^\/+|\/+$)/g, "").split("/")
+  // (trimmed without a regular expression: /\/+$/ backtracks on long runs of slashes)
+  let start = 0
+  let end = uri.length
+  while (start < end && uri[start] === "/") start++
+  while (end > start && uri[end - 1] === "/") end--
+  return uri.slice(start, end).split("/")
 }
 
 const isRootSegment = (s: string) => s === ""
