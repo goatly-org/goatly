@@ -1,4 +1,9 @@
-# goatly
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/goatly-org/goatly/develop/assets/brand/logo/goatly-wordmark-dark.svg" />
+    <img src="https://raw.githubusercontent.com/goatly-org/goatly/develop/assets/brand/logo/goatly-wordmark-light.svg" alt="goatly" height="72" />
+  </picture>
+</h1>
 
 **Run your existing Gatsby site on Vite, oxc, and React 19.**
 
@@ -7,13 +12,13 @@ goatly is a static site generator that implements the APIs of Gatsby 5 on
 the name `gatsby`, and your pages, GraphQL queries, `gatsby-*` files, and npm plugins keep working
 with few or no changes.
 
-- **Compatible.** Gatsby 5's Node, SSR, and Browser APIs, GraphQL data layer, and file system routes,
+- **API compatibility:** Gatsby 5's Node, SSR, and Browser APIs, GraphQL data layer, and file system routes,
   with the same signatures. npm plugins such as `gatsby-transformer-remark` and `gatsby-plugin-image`
   run unmodified.
-- **Fast.** Cold builds of a site with 21,022 pages take 44.2 s on Node.js and 35.7 s on Bun, against
+- **Build times:** Cold builds of a site with 21,022 pages take 44.2 s on Node.js and 35.7 s on Bun, against
   125.2 s with Gatsby 5.16.1. With nothing changed: 4.3 s and 3.1 s, against 23.6 s.
-- **Small.** An install has 47 packages (54 MB) instead of 1,342 (443 MB).
-- **Modern.** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
+- **Install size:** An install has 47 packages (54 MB) instead of 1,342 (443 MB).
+- **Development:** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
   queries, hot updates without a reload, and Node.js or Bun.
 
 How it was measured: [Benchmarks](https://github.com/goatly-org/goatly/blob/develop/docs/benchmarks.md).

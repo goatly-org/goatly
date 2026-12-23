@@ -27,13 +27,13 @@ goatly is a static site generator that implements the APIs of Gatsby 5 on
 the name `gatsby`, and your pages, GraphQL queries, `gatsby-*` files, and npm plugins keep working
 with few or no changes.
 
-- **Compatible.** Gatsby 5's Node, SSR, and Browser APIs, GraphQL data layer, and file system routes,
+- **API compatibility:** Gatsby 5's Node, SSR, and Browser APIs, GraphQL data layer, and file system routes,
   with the same signatures. npm plugins such as `gatsby-transformer-remark` and `gatsby-plugin-image`
   run unmodified.
-- **Fast.** Cold builds are 2.8× faster than Gatsby's, and builds with nothing changed 5.4×
+- **Build times:** Cold builds are 2.8× faster than Gatsby's, and builds with nothing changed 5.4×
   ([measured](#performance) on 21,022 pages).
-- **Small.** An install has 47 packages instead of 1,342.
-- **Modern.** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
+- **Install size:** An install has 47 packages instead of 1,342.
+- **Development:** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
   queries, hot updates without a reload, and Node.js or Bun.
 
 ## Quick start
@@ -127,14 +127,14 @@ to do instead of an unsupported feature.
 
 ## Quality
 
-- **Tests.** More than 2,000 unit and end-to-end tests. Every push to `develop` runs them on five
+- **Tests:** More than 2,000 unit and end-to-end tests. Every push to `develop` runs them on five
   versions of Node.js, with Chromium for the browser tests, and builds the example sites on Bun.
   Windows and macOS runs are started by hand.
-- **Checks.** Every pull request runs type checks, a linter that allows no warnings, and CodeQL.
-- **Releases.** GitHub Actions builds every npm version and signs its
+- **Checks:** Every pull request runs type checks, a linter that allows no warnings, and CodeQL.
+- **Releases:** GitHub Actions builds every npm version and signs its
   [provenance](https://docs.npmjs.com/generating-provenance-statements). There is no npm token, and
   a maintainer approves each release with two-factor authentication.
-- **Versions.** goatly is at 0.x: a minor version can have breaking changes. The
+- **Versions:** goatly is at 0.x: a minor version can have breaking changes. The
   [changelog](packages/goatly/CHANGELOG.md) marks them.
 
 ## Contributing
