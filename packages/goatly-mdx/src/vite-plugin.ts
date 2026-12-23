@@ -1,5 +1,5 @@
 import fs from "node:fs"
-import type { Plugin } from "vite"
+import type { Plugin, ViteDevServer } from "vite"
 import { compileError, type MdxCompiler } from "./compile"
 import { fileOfId, splitContentFilePath } from "./content-path"
 
@@ -35,10 +35,14 @@ function wrapperModule(templateFile: string, contentFile: string) {
  * change, so the client and the SSR build share them.
  */
 export function mdxVitePlugin(compiler: MdxCompiler): Plugin {
+  let watcher: ViteDevServer["watcher"] | undefined
   return {
     name: "goatly-mdx",
     // before Vite's own loading of files
     enforce: "pre",
+    configureServer(server) {
+      watcher = server.watcher
+    },
     async load(id) {
       const split = splitContentFilePath(id)
       if (split) {
@@ -48,6 +52,8 @@ export function mdxVitePlugin(compiler: MdxCompiler): Plugin {
       if (id.startsWith("\0") || NOT_A_MODULE_QUERY_RE.test(id)) return null
       const file = fileOfId(id)
       if (!compiler.isMdxFile(file)) return null
+      // Vite watches the site's directory, but outside of it only the files that it loads itself
+      watcher?.add(file)
       const contents = await fs.promises.readFile(file, "utf8")
       try {
         const { code } = await compiler.compile(file, contents)
