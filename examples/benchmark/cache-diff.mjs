@@ -237,11 +237,11 @@ const storesOf = (gatsby) =>
 /** the bytes of `sub` in a layer as a .tar.gz (gzip's default level, like Docker's) */
 function gzippedLayer(upper, sub) {
   if (!fs.existsSync(path.join(upper, sub))) return 0
-  const result = spawnSync("sh", ["-c", 'tar -C "$0" -cf - "$1" | gzip | wc -c', upper, sub], {
-    encoding: "utf8",
-  })
-  if (result.status !== 0) throw new Error(`tar | gzip failed: ${result.stderr || result.error}`)
-  return Number(result.stdout)
+  const archive = `${upper}.tar.gz`
+  run("tar", ["-C", upper, "-czf", archive, sub])
+  const { size } = fs.statSync(archive)
+  fs.rmSync(archive)
+  return size
 }
 
 const emptyDiff = () => ({ created: 0, modified: 0, deleted: 0, files: 0 })
