@@ -27,7 +27,7 @@ import {
 import { computeMatchPaths, getPageComponents } from "../vite/plugin"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
-import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
+import { AssetResolver, bundledFiles, manifestFingerprint, readManifest } from "./assets"
 import { createDirectoryMaker, outputDirs } from "./output-dirs"
 import { ioThreads } from "./page-files"
 import { logicalCpus } from "../utils/cpus"
@@ -231,7 +231,7 @@ async function runBuild(
   if (options.reporter) reporter.setTransports(options.reporter)
   reporter.isBuild = true
   configureBuildHeap()
-  const { phases } = await bootstrap({
+  const { phases, adapter } = await bootstrap({
     directory: options.directory,
     command: "build",
     prefixPaths: options.prefixPaths,
@@ -305,6 +305,7 @@ async function runBuild(
     verbose: reporter.isVerbose,
     renderer: getRendererDescriptor() ?? null,
     cacheRun: getCacheRun(),
+    disabledPlugins: adapter?.disabledPlugins,
     pluginOptions: pluginOptionsData(),
   })
   const bundlePromise = (async () => {
@@ -831,6 +832,7 @@ async function runBuild(
               sitePageNodes: withSitePages,
               // (the current run: a second pass logs under the run its persist started)
               cacheRun: getCacheRun(),
+              disabledPlugins: adapter?.disabledPlugins,
             },
             {
               heap,
@@ -1263,6 +1265,10 @@ async function runBuild(
   if (!sitePageNodesWereRead()) sitePageNodesDependedOn(nextQueries.pages)
   await persistState(generation)
   finishCaches()
+  // (like Gatsby in this order: an adapter may move files in public/, and the next build needs them
+  // where this one wrote them)
+  await adapter?.storeCache()
+  await adapter?.adapt(bundledFiles(setup.manifest))
   const tEnd = performance.now()
   timings.total = tEnd - t0
   segments.until("finalize", tEnd)

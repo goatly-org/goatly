@@ -52,6 +52,13 @@ export function manifestFingerprint(manifest: Manifest): string {
   return `[${chunks.sort().join(",")}]`
 }
 
+/** the files of the bundles, relative to public/ (their names have a content hash) */
+export function bundledFiles(manifest: Manifest): Set<string> {
+  return new Set(
+    Object.values(manifest).flatMap((c) => [c.file, ...(c.css ?? []), ...(c.assets ?? [])]),
+  )
+}
+
 /** Vite's name for the stylesheet of a build without CSS code splitting, and its manifest key */
 const CSS_BUNDLE = "style.css"
 

@@ -1,3 +1,4 @@
+import type { Adapter, HeaderRule } from "./adapter/types"
 import type { DataStore } from "./datastore/types"
 import type { ReporterTransport } from "./reporter-transports"
 import type { RendererDescriptor } from "./renderer"
@@ -229,9 +230,9 @@ export interface NormalizedConfig extends Omit<GoatlyExtras, "notFoundPages"> {
   mapping: Record<string, string>
   proxy?: unknown
   developMiddleware?: (app: any) => void
-  headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>
+  headers: HeaderRule[]
   /** Gatsby's Partytown proxy URLs (accepted, not used: goatly has no Partytown) */
   partytownProxiedURLs?: string[]
-  adapter?: unknown
+  adapter?: Adapter
   [key: string]: unknown
 }

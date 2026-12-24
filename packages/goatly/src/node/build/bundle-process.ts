@@ -36,6 +36,8 @@ export interface BundlerInit {
   verbose?: boolean
   renderer: RendererDescriptor | null
   cacheRun?: number
+  /** the plugins the site's adapter disabled */
+  disabledPlugins?: string[]
   /**
    * the plain data of each plugin's options, by its place in the flattened plugins: applied before
    * and after the child's onPluginInit (see bootstrapBundler)

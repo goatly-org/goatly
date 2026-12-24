@@ -38,7 +38,7 @@ goatly needs Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1), or newer, or Bun. The s
 Bun is in [Installation](https://github.com/goatly-org/goatly/blob/develop/docs/installation.md).
 
 goatly generates static sites only. It has no server-side rendering (`getServerData`), Gatsby
-Functions, adapters, Image CDN, Slices, or component shadowing:
+Functions, Image CDN, Slices, or component shadowing:
 [what is not supported](https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md#not-supported).
 
 ## Documentation
