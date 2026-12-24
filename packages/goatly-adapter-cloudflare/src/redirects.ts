@@ -82,14 +82,8 @@ export function createRedirects(input: RedirectsInput): RedirectsResult {
       if (reason) skipped.set(reason, [...(skipped.get(reason) ?? []), route.path])
       else
         wanted.push({
-          from: route.path.startsWith("/")
-            ? toPattern(route.path)
-            : // https://host/path
-              route.path.replace(
-                /^(https:\/\/[^/]+)(.*)$/,
-                (_, host: string, p: string) => host + toPattern(p || "/"),
-              ),
-          to: encodeTarget(route.toPath).replace("*", ":splat"),
+          from: toSource(route.path),
+          to: encodeTarget(route.toPath).replaceAll("*", ":splat"),
           status: route.status,
           force: route.force === true,
           label: `redirect from ${route.path}`,
@@ -177,10 +171,17 @@ export function createRedirects(input: RedirectsInput): RedirectsResult {
   return result
 }
 
-const trim = (p: string) => p.replace(/^\/+|\/+$/g, "")
+const trim = (p: string) => p.split("/").filter(Boolean).join("/")
 
 const list = (items: string[]) =>
   items.slice(0, 5).join(", ") + (items.length > 5 ? `, and ${items.length - 5} more` : "")
+
+/** the path of a redirect, or its URL: `https://host/path` */
+function toSource(from: string): string {
+  if (from.startsWith("/")) return toPattern(from)
+  const slash = from.indexOf("/", "https://".length)
+  return slash === -1 ? `${from}/` : from.slice(0, slash) + toPattern(from.slice(slash))
+}
 
 /** the target of a rule, percent-encoded: spaces would end it */
 function encodeTarget(to: string): string {

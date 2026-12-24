@@ -35,12 +35,11 @@ export function urlsOf(filePath: string, prefix: string, dropSlash: boolean): st
  */
 export function toPattern(p: string): string {
   let index = 0
+  const wildcard = p.indexOf("*")
   return encodePath(
-    p
-      .replace(/\*.*$/, "*")
-      .replace(/:([^/]+)/g, (param, name: string) =>
-        /^[A-Za-z]\w*$/.test(name) ? param : `:param${index++}`,
-      ),
+    (wildcard === -1 ? p : p.slice(0, wildcard + 1)).replace(/:([^/]+)/g, (param, name: string) =>
+      /^[A-Za-z]\w*$/.test(name) ? param : `:param${index++}`,
+    ),
   )
 }
 
@@ -50,5 +49,5 @@ export const patternToRegExp = (pattern: string) =>
     `^${pattern
       .replace(/[-/\\^$+?.()|[\]{}]/g, "\\$&")
       .replace(/:[A-Za-z]\w*/g, "[^/]+")
-      .replace("*", ".*")}$`,
+      .replaceAll("*", ".*")}$`,
   )

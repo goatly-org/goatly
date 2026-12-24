@@ -185,15 +185,17 @@ describe("headers", () => {
 
 describe("redirects", () => {
   it("writes redirects, with and without the trailing slash", async () => {
-    const { host } = await adapt({
+    const { host, redirects } = await adapt({
       redirects: [
         { fromPath: "/old/", toPath: "/", isPermanent: true },
         { fromPath: "/ext", toPath: "https://example.com/a b", statusCode: 308 },
         { fromPath: "/posts/*", toPath: "/blog/*" },
         { fromPath: "/p/:post-id", toPath: "/blog/" },
         { fromPath: "/file.pdf", toPath: "/new.pdf" },
+        { fromPath: "https://old.example/a b/*", toPath: "https://new.example/*" },
       ],
     })
+    expect(redirects).toContain("https://old.example/a%20b/* https://new.example/:splat 302")
     expect(host.request("/old/")).toEqual({ status: 301, to: "/" })
     expect(host.request("/old")).toEqual({ status: 301, to: "/" })
     expect(host.request("/ext/")).toEqual({ status: 308, to: "https://example.com/a%20b" })
