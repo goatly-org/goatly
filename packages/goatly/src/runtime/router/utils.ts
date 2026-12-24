@@ -46,21 +46,37 @@ export function match(path: string, uri: string): MatchResult | null {
   return r
 }
 
+type Picked<T> = (MatchResult & { route: T }) | null
+
 export function pick<T extends { path: string; default?: boolean }>(
   routes: T[],
   uri: string,
-): (MatchResult & { route: T }) | null {
+): Picked<T> {
+  return createPicker(routes)(uri)
+}
+
+/** `pick` for many URIs: ranks the routes and splits their paths once */
+export function createPicker<T extends { path: string; default?: boolean }>(
+  routes: T[],
+): (uri: string) => Picked<T> {
+  const ranked = rankRoutes(routes).map((route) => ({ route, segments: segmentize(route.path) }))
+  return (uri) => pickRanked(ranked, uri)
+}
+
+function pickRanked<T extends { path: string; default?: boolean }>(
+  ranked: Array<{ route: T; segments: string[] }>,
+  uri: string,
+): Picked<T> {
   let matched: (MatchResult & { route: T }) | null = null
   let defaultRoute: T | undefined
   const [uriPathname] = uri.split("?")
   const uriSegments = segmentize(uriPathname!)
   const isRootUri = uriSegments[0] === ""
-  for (const route of rankRoutes(routes)) {
+  for (const { route, segments: routeSegments } of ranked) {
     if (route.default) {
       defaultRoute = route
       continue
     }
-    const routeSegments = segmentize(route.path)
     const params: Record<string, string> = {}
     const max = Math.max(uriSegments.length, routeSegments.length)
     let index = 0
