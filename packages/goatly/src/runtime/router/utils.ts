@@ -13,9 +13,16 @@ const DYNAMIC_POINTS = 2
 const SPLAT_PENALTY = 1
 const ROOT_POINTS = 1
 
-function segmentize(uri: string): string[] {
-  return uri.replace(/(^\/+|\/+$)/g, "").split("/")
+/** without slashes at the start and the end (no regular expression: `/\/+$/` is slow for many slashes) */
+export function trimSlashes(path: string): string {
+  let start = 0
+  let end = path.length
+  while (start < end && path[start] === "/") start++
+  while (end > start && path[end - 1] === "/") end--
+  return path.slice(start, end)
 }
+
+const segmentize = (uri: string): string[] => trimSlashes(uri).split("/")
 
 const isRootSegment = (s: string) => s === ""
 const isDynamic = (s: string) => paramRe.test(s)

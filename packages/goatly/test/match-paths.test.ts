@@ -203,6 +203,15 @@ describe("the lookup in the browser", () => {
         expect([url, trim(await pageOf(url))]).toEqual([url, trim(gatsbyPageOf(url))])
     })
 
+  it("is fast for a URL with very many slashes", async () => {
+    setPages([["/docs/", "/docs/*"], ["/docs/a/"]])
+    const { pageOf } = finder()
+    const start = performance.now()
+    expect(await pageOf(`/docs/${"/".repeat(200_000)}x`)).toBe("/docs/")
+    // (tens of seconds with a regular expression that backtracks)
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
   it("loads the index and one file for URLs next to each other, each once", async () => {
     setPages([["/docs/", "/docs/*"], ["/app/", "/app/*"], ["/docs/section-1/"], ...docs(20_000)])
     writeMatchPathPages(publicDir)

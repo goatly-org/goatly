@@ -1,4 +1,4 @@
-import { createPicker } from "./router/utils"
+import { createPicker, trimSlashes } from "./router/utils"
 
 /**
  * Which page a URL has on a site with client-only routes (`matchPath`). A route also matches the
@@ -20,7 +20,7 @@ export interface MatchPathTable {
 export type MatchPathIndex = Array<[first: string, name: string]>
 
 /** a pathname as the lists have it: without query and outer slashes (as route matching ignores them) */
-export const pageKey = (pathname: string) => pathname.split("?")[0]!.replace(/^\/+|\/+$/g, "")
+export const pageKey = (pathname: string) => trimSlashes(pathname.split("?")[0]!)
 
 /** what `find` says: `route` is the route's page, for a URL that may have a page of its own */
 export type FoundPage = { page: string | undefined } | { route: string }
