@@ -46,7 +46,7 @@ function literal(text: string): string {
 function toRegex(pattern: string, slash = "/?"): { source: string; params: string[] } {
   const params: string[] = []
   let source = ""
-  for (const segment of pattern.replace(/^\/+|\/+$/g, "").split("/")) {
+  for (const segment of pattern.split("/").filter(Boolean)) {
     if (segment.startsWith("*")) {
       params.push("splat")
       // (all slashes before the group: `/blog//evil.example` must not redirect to `//evil.example`)
@@ -55,7 +55,7 @@ function toRegex(pattern: string, slash = "/?"): { source: string; params: strin
     if (/^:./.test(segment)) {
       params.push(segment.slice(1))
       source += "/([^/]+)"
-    } else if (segment) source += `/${literal(segment)}`
+    } else source += `/${literal(segment)}`
   }
   return { source: source + (source ? slash : "/"), params }
 }
@@ -97,7 +97,7 @@ const cacheControl = (headers: Array<{ key: string; value: string }>) =>
   headers.find((h) => h.key.toLowerCase() === "cache-control")?.value
 
 /** The path without what a redirect from `/About` to `/about/` changes */
-const normalized = (path: string) => path.toLowerCase().replace(/\/+$/, "")
+const normalized = (path: string) => path.toLowerCase().split("/").filter(Boolean).join("/")
 
 /** goatly's routes as those of Vercel, with the path prefix of the site and what to warn about. */
 export function createRoutes(input: RoutesInput): {
@@ -145,7 +145,7 @@ export function createRoutes(input: RoutesInput): {
           check: true,
         })
       } else if (!route.filePath.endsWith(".html")) {
-        if (!/\.[^/]*$/.test(path)) withoutExtension.push(path)
+        if (!path.slice(path.lastIndexOf("/")).includes(".")) withoutExtension.push(path)
         if (
           cacheControl(route.headers) === IMMUTABLE &&
           !path.startsWith(`${prefix}/static/`) &&
@@ -195,7 +195,7 @@ export function createRoutes(input: RoutesInput): {
       status: 308,
     })
   else if (trailingSlash === "never")
-    slashes.push({ src: "^/([^/].*?)/+$", headers: { Location: "/$1" }, status: 308 })
+    slashes.push({ src: "^/([^/].*)/$", headers: { Location: "/$1" }, status: 308 })
 
   const notFound = input.notFoundPages.map(({ prefix: section, file }): VercelRoute => {
     const base = `${prefix}${section === "/" ? "" : section}`
