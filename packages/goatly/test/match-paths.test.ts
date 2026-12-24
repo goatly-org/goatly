@@ -107,6 +107,12 @@ describe("the table in the app's JavaScript", () => {
   })
 })
 
+it("does not take a page with a ? in its path for the page before it", () => {
+  // (a URL never has it in its pathname: such a page can't be opened, as in Gatsby)
+  setPages([["/docs/", "/docs/*"], ["/docs/what?/more/"]])
+  expect(matchPathTable().pages).toEqual(["docs/what?/more"])
+})
+
 describe("the list in files", () => {
   it("adding a page changes one file and the index", () => {
     setPages([["/docs/", "/docs/*"], ...docs(20_000)])
@@ -201,6 +207,48 @@ describe("the lookup in the browser", () => {
       for (const url of urls)
         expect([url, trim(await pageOf(url))]).toEqual([url, trim(gatsbyPageOf(url))])
     })
+
+  it("finds the same pages as Gatsby for random routes, pages and URLs", async () => {
+    let seed = 1
+    const random = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
+      return (seed >>> 8) % n
+    }
+    const segments = ["a", "b", "c", "A", "ü", "a b", "100%", "a%20b", "x?y", "404.html", "a-b"]
+    const randomPath = (from: string[]) =>
+      `/${Array.from({ length: random(4) }, () => from[random(from.length)]).join("/")}`
+    for (let round = 0; round < 500; round++) {
+      const site = new Map<string, string | undefined>()
+      for (let i = random(12) + 3; i > 0; i--) {
+        const matchPath = `${randomPath([...segments, ":id", ":x"])}${random(2) ? "/*" : ""}`
+        // (Gatsby ranks a route with segments after its splat, which match nothing, above pages)
+        site.set(randomPath(segments), random(3) ? undefined : matchPath.replace("//", "/"))
+      }
+      setPages([...site])
+      const table = matchPathTable()
+      // the list in parts of two pages
+      const parts: Record<string, string[]> = {}
+      const index: Array<[string, string]> = []
+      for (let i = 0; i < table.pages!.length; i += 2) {
+        parts[`part-${i}`] = table.pages!.slice(i, i + 2)
+        index.push([table.pages![i]!, `part-${i}`])
+      }
+      const inline = createPageFinder(table, async () => null)
+      const inFiles = createPageFinder({ ...table, pages: null }, async (name) =>
+        name === "index" ? index : parts[name],
+      )
+      for (const url of [
+        ...site.keys(),
+        ...Array.from({ length: 8 }, () => randomPath(segments)),
+      ]) {
+        const expected = trim(gatsbyPageOf(url))
+        let found = inFiles.find(url)
+        for (; found.needs; found = inFiles.find(url)) await inFiles.load(found.needs)
+        expect([url, trim(found.page), [...site]]).toEqual([url, expected, [...site]])
+        expect([url, trim(inline.find(url).page), [...site]]).toEqual([url, expected, [...site]])
+      }
+    }
+  })
 
   it("is fast for a URL with very many slashes", async () => {
     setPages([["/docs/", "/docs/*"], ["/docs/a/"]])

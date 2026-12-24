@@ -12,7 +12,7 @@ import { createPicker, trimSlashes } from "./router/utils"
 export interface MatchPathTable {
   /** the routes, best first. `covers`: there are static pages that it matches too */
   routes: Array<{ path: string; page: string; covers?: true }>
-  /** the keys (see pageKey) of the static pages that routes match; null: in files */
+  /** the paths, without outer slashes, of the static pages that routes match; null: in files */
   pages: string[] | null
 }
 
@@ -20,7 +20,7 @@ export interface MatchPathTable {
 export type MatchPathIndex = Array<[first: string, name: string]>
 
 /** a pathname as the lists have it: without query and outer slashes (as route matching ignores them) */
-export const pageKey = (pathname: string) => trimSlashes(pathname.split("?")[0]!)
+const pageKey = (pathname: string) => trimSlashes(pathname.split("?")[0]!)
 
 /** `needs`: the file to load first, as the URL may have a page of its own. `page` is the route's then */
 export interface FoundPage {

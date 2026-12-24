@@ -94,9 +94,9 @@ function lookUp(rawPathname: string) {
 export const findPath = (rawPathname: string): string => lookUp(rawPathname).path
 
 /** The page of a URL is known from the document, or it is a page's own path: it needs no lookup */
-export function setKnownPath(rawPathname: string, pagePath = normalizePagePath(rawPathname)) {
-  const { pathname, needs } = lookUp(rawPathname)
-  if (needs) pathCache.set(pathname, pagePath)
+export function setKnownPath(rawPathname: string, pagePath?: string) {
+  const { pathname, path, needs } = lookUp(rawPathname)
+  if (needs) pathCache.set(pathname, pagePath ?? path)
 }
 
 /**

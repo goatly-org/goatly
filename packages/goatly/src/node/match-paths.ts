@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
-import { createPicker, rankRoutes } from "../runtime/router/utils"
-import { pageKey, type MatchPathIndex, type MatchPathTable } from "../runtime/match-paths"
+import { createPicker, rankRoutes, trimSlashes } from "../runtime/router/utils"
+import type { MatchPathIndex, MatchPathTable } from "../runtime/match-paths"
 import { hashString } from "./build/incremental"
 import { writeFileIfChanged } from "./cache-layout"
 import { notFoundPagePaths } from "./not-found-pages"
@@ -77,7 +77,7 @@ function browserMatchPaths(): { table: MatchPathTable; pages: string[] } {
   const isPattern = (p: string) => /(^|\/)(:.|\*)/.test(p)
   const patterns = covered.filter((r) => isPattern(r.path))
   const pages = [
-    ...new Set(covered.filter((r) => !isPattern(r.path)).map((r) => pageKey(r.path))),
+    ...new Set(covered.filter((r) => !isPattern(r.path)).map((r) => trimSlashes(r.path))),
   ].sort()
   const inline = JSON.stringify(pages).length <= INLINE_LIMIT
   return {
