@@ -5,7 +5,8 @@ on:
     branches: [develop]
   pull_request:
   # run by hand (Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch> -f windows=true
-  # -f macos=true) to add the Windows and macOS legs, which push and pull_request runs skip
+  # -f macos=true) to add the Windows and macOS legs, which push and pull_request runs skip. The
+  # Version workflow starts it with both on the release branch (version.yml)
   workflow_dispatch:
     inputs:
       windows:
@@ -17,16 +18,18 @@ on:
         type: boolean
         default: true
 
-# read only, whatever the repository's default for the workflow token: no job writes anything, and
-# the Version workflow starts this workflow on the release branch by itself (version.yml)
+# read only, whatever the repository's default for the workflow token: the Version workflow starts
+# this workflow on the release branch by itself (version.yml). Only the release-status job can write
+# (a commit status), and it checks out and runs nothing from the repository.
 permissions:
   contents: read
 
 # a new push to a pull request cancels that pull request's run still in progress. Pushes to develop
 # and manual runs get a group of their own (the run id), so each commit there is tested in full
-# and none waits for or cancels another.
+# and none waits for or cancels another. Except on the release branch, which every push to develop
+# rewrites while its pull request is open: only its newest commit matters.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name == 'changeset-release/develop' && github.ref_name || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -547,3 +550,52 @@ jobs:
           packages/goatly-source-filesystem/test/build.e2e.test.ts
           packages/goatly-source-filesystem/test/develop.e2e.test.ts
           -t Bun $CHANGED
+
+  # The one check that the branch rules of develop require: it fails unless every job above
+  # succeeded or was skipped on purpose (like Windows on a pull request). On the release branch,
+  # Windows and macOS have to have run. A new job goes into `needs` (scripts/test/ci.test.ts).
+  ci-passed:
+    name: CI passed
+    needs:
+      [lint, knip, test, windows, macos, changes, image, image-prebuilt, image-prebuilt-musl, bun]
+    # also when a job failed or the run was cancelled: GitHub counts a skipped check as passed
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check the results of the jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'changeset-release/develop' }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null || {
+            echo "::error::A job failed or was cancelled"
+            exit 1
+          }
+          if [ "$RELEASE" = true ]; then
+            jq -e '.windows.result == "success" and .macos.result == "success"' <<< "$NEEDS" > /dev/null || {
+              echo "::error::A release needs the Windows and macOS jobs: run CI with both inputs"
+              exit 1
+            }
+          fi
+
+  # The release pull request gets its CI from a workflow_dispatch run (version.yml), whose checks
+  # GitHub does not count for the branch rules. A commit status of the same name does.
+  release-status:
+    name: Report to the release pull request
+    needs: ci-passed
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'changeset-release/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      # this job checks out and runs nothing
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.ci-passed.result == 'success' && 'success' || 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$STATE" -f context="CI passed" -f target_url="$RUN_URL" --silent

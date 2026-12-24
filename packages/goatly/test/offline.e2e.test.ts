@@ -98,6 +98,13 @@ describe("e2e: gatsby-plugin-offline", () => {
             () =>
               new Promise<Record<string, string[]>>((resolve) => {
                 const open = indexedDB.open("keyval-store")
+                // the service worker has not created it yet: leave that to it (a database created
+                // here has no "keyval" store, and the worker could not save anything in it)
+                open.onupgradeneeded = () => open.transaction!.abort()
+                open.addEventListener("error", (event) => {
+                  event.preventDefault()
+                  resolve({})
+                })
                 open.onsuccess = () => {
                   const out: Record<string, string[]> = {}
                   const cursor = open.result
