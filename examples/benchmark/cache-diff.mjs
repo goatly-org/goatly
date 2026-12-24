@@ -3,7 +3,7 @@
 // carries per build.
 //
 //   node cache-diff.mjs [--posts 3000] [--edits 10] [--edit post,title,tag,date] [--dir path]
-//                       [--keep] [--json out.json] [--overlay]
+//                       [--keep] [--json out.json] [--overlay] [--gzip] [--gatsby path]
 //
 // In a copy of this site (--dir, default a temporary directory; deleted unless --keep):
 // a cold build, a build with nothing changed, then --edits builds that each edit one post. --edit
@@ -17,11 +17,18 @@
 // mtime in ns): a path that appears is created, one whose ino, size or mtime changed is modified,
 // one that disappears is deleted. That is what a file-level sync (rsync, rclone, aws s3 sync)
 // transfers. An image layer can hold more: overlayfs copies a file up when it is opened for
-// writing, also when nothing is written (e.g. a SQLite database that is opened for writing). --overlay (Linux, root) measures the layers themselves: every build runs in an
+// writing, also when nothing is written (e.g. a SQLite database that is opened for writing).
+// --overlay (Linux, root) measures the layers themselves: every build runs in an
 // overlay mount of the site stacked on the earlier builds' upper directories, and a build's
-// changes are the files in its upper directory (whiteouts: deleted, no bytes). "Changed" is created + modified bytes, per
+// changes are the files in its upper directory (whiteouts: deleted, no bytes). --gzip (with --overlay) also
+// packs the .cache of every layer as a .tar.gz, like a registry stores and transfers it. "Changed" is created + modified bytes, per
 // directory, per store of .cache and per top-level directory of public (in --json); "stack" is the sum of every build's changed bytes, cold build
 // included (what a pile of layers holds); "live" is what is on disk after the last build.
+//
+// --gatsby builds the same site with Gatsby instead of goatly: a directory with a package.json
+// (without "type": "module", which Gatsby's SSR bundle in .cache can't have) and node_modules of
+// gatsby, gatsby-source-filesystem, gatsby-transformer-remark, react and react-dom (18). Use it with
+// FAST_HASH=1 (see gatsby-config.mjs).
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -40,6 +47,8 @@ function parseArgs(argv) {
     keep: false,
     json: undefined,
     overlay: false,
+    gzip: false,
+    gatsby: undefined,
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -55,18 +64,21 @@ function parseArgs(argv) {
     else if (arg === "--keep") opts.keep = true
     else if (arg === "--json") opts.json = path.resolve(value())
     else if (arg === "--overlay") opts.overlay = true
+    else if (arg === "--gzip") opts.gzip = true
+    else if (arg === "--gatsby") opts.gatsby = path.resolve(value())
     else usage(`unknown argument ${arg}`)
   }
   for (const k of opts.kinds) if (!EDIT_KINDS.includes(k)) usage(`unknown edit ${k}`)
   if (!(opts.posts >= 1) || !Number.isInteger(opts.posts))
     usage("--posts must be a positive integer")
   if (!(opts.edits >= 0) || !Number.isInteger(opts.edits)) usage("--edits must be an integer >= 0")
+  if (opts.gzip && !opts.overlay) usage("--gzip needs --overlay")
   return opts
 }
 
 function usage(problem) {
   console.error(
-    `${problem}\nusage: node cache-diff.mjs [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json] [--overlay]`,
+    `${problem}\nusage: node cache-diff.mjs [--posts n] [--edits n] [--edit ${EDIT_KINDS.join(",")}] [--dir path] [--keep] [--json out.json] [--overlay] [--gzip] [--gatsby path]`,
   )
   process.exit(2)
 }
@@ -75,13 +87,38 @@ function usage(problem) {
 
 const SITE_FILES = ["gatsby-config.mjs", "gatsby-node.mjs", "gatsby-browser.js", "package.json"]
 
+/** gatsby-config.mjs without what only goatly has (the datastore and renderer options) */
+const GATSBY_CONFIG = `export default {
+  siteMetadata: {
+    title: "Benchmark",
+    description: "Markdown benchmark site",
+    siteUrl: "https://example.com",
+  },
+  plugins: [
+    {
+      resolve: "gatsby-source-filesystem",
+      options: {
+        name: "posts",
+        path: import.meta.dirname + "/content",
+        ...(process.env.FAST_HASH === "1" && { fastHash: true }),
+      },
+    },
+    "gatsby-transformer-remark",
+  ],
+}
+`
+
 /** a copy of the site in `dir` (node_modules linked: the copy resolves the same packages) */
-function prepareSite(dir, posts) {
+function prepareSite(dir, posts, gatsby) {
   fs.rmSync(dir, { recursive: true, force: true })
   fs.mkdirSync(path.join(dir, "content"), { recursive: true })
   for (const f of SITE_FILES) fs.copyFileSync(path.join(here, f), path.join(dir, f))
   fs.cpSync(path.join(here, "src"), path.join(dir, "src"), { recursive: true })
-  fs.symlinkSync(path.join(here, "node_modules"), path.join(dir, "node_modules"), "dir")
+  if (gatsby) {
+    fs.writeFileSync(path.join(dir, "gatsby-config.mjs"), GATSBY_CONFIG)
+    fs.copyFileSync(path.join(gatsby, "package.json"), path.join(dir, "package.json"))
+  }
+  fs.symlinkSync(path.join(gatsby ?? here, "node_modules"), path.join(dir, "node_modules"), "dir")
   // (the same Markdown as generate.mjs)
   for (const post of generatePosts(posts)) {
     const md = `---\ntitle: "${post.title}"\ndate: "${post.date}"\ndescription: "${post.description}"\ntags: [${post.tags.map((t) => `"${t}"`).join(", ")}]\n---\n\n${post.markdown}\n`
@@ -127,11 +164,14 @@ function editPost(dir, n, kind, posts) {
   return `${kind} post-${index}`
 }
 
-const gatsbyBin = path.join(here, "node_modules", "gatsby", "bin", "goatly.js")
+const binOf = (gatsby) =>
+  gatsby
+    ? path.join(gatsby, "node_modules", "gatsby", "cli.js")
+    : path.join(here, "node_modules", "gatsby", "bin", "goatly.js")
 
-function build(dir) {
+function build(dir, bin) {
   const start = performance.now()
-  const result = spawnSync(process.execPath, [gatsbyBin, "build"], {
+  const result = spawnSync(process.execPath, [bin, "build"], {
     cwd: dir,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -179,13 +219,30 @@ function storeOf(rel) {
   if (rel.startsWith("data/query-state")) return "query-state"
   if (rel.startsWith("html-state")) return "html-state"
   if (rel.startsWith("page-ssr/")) return "page-ssr"
+  // (Gatsby's)
+  if (rel.startsWith("caches-lmdb/")) return "plugin-cache"
+  if (rel.startsWith("data/datastore/")) return "lmdb"
+  if (rel.startsWith("webpack/")) return "webpack"
   return "other"
 }
 /** public by its top-level directory (assets, page-data, posts, …) */
 const publicGroupOf = (rel) =>
   rel.includes("/") ? rel.slice(0, rel.indexOf("/")) : "(top-level files)"
 
-const STORES = ["plugin-cache", "logfile", "query-state", "html-state", "page-ssr", "other"]
+const storesOf = (gatsby) =>
+  gatsby
+    ? ["plugin-cache", "lmdb", "webpack", "other"]
+    : ["plugin-cache", "logfile", "query-state", "html-state", "page-ssr", "other"]
+
+/** the bytes of `sub` in a layer as a .tar.gz (gzip's default level, like Docker's) */
+function gzippedLayer(upper, sub) {
+  if (!fs.existsSync(path.join(upper, sub))) return 0
+  const archive = `${upper}.tar.gz`
+  run("tar", ["-C", upper, "-czf", archive, sub])
+  const { size } = fs.statSync(archive)
+  fs.rmSync(archive)
+  return size
+}
 
 const emptyDiff = () => ({ created: 0, modified: 0, deleted: 0, files: 0 })
 
@@ -320,7 +377,7 @@ function layerDiff(upper, sub, before, groupOf) {
 
 function runBuilds(opts) {
   const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "cache-diff-"))
-  prepareSite(dir, opts.posts)
+  prepareSite(dir, opts.posts, opts.gatsby)
   const layers = opts.overlay ? overlayLayers(dir) : undefined
   const cacheDir = path.join(dir, ".cache")
   const publicDir = path.join(dir, "public")
@@ -339,7 +396,7 @@ function runBuilds(opts) {
       // (the edit is part of the build's layer, like a COPY of the sources before the RUN)
       const upper = layers?.push()
       const label = step.n === undefined ? step.label : editPost(dir, step.n, step.kind, opts.posts)
-      const seconds = build(dir)
+      const seconds = build(dir, gatsbyBin)
       const next = { cache: snapshot(cacheDir), public: snapshot(publicDir) }
       const result = {
         label,
@@ -351,6 +408,8 @@ function runBuilds(opts) {
         public: upper
           ? layerDiff(upper, "public", snaps.public, publicGroupOf)
           : diff(snaps.public, next.public, publicGroupOf),
+        live: totals(next.cache).bytes,
+        ...(opts.gzip && { gzip: gzippedLayer(upper, ".cache") }),
       }
       builds.push(result)
       snaps = next
@@ -397,20 +456,33 @@ function table(rows) {
 
 function report(opts, results) {
   const out = []
+  const stores = storesOf(opts.gatsby)
   for (const r of results) {
     out.push(
       `\n${opts.posts} posts (${opts.overlay ? "image layers, overlayfs" : "changed files by stat: what a file sync transfers"})`,
     )
     out.push(
       table([
-        ["build", "s", ".cache changed", "files", "deleted", ...STORES, "public changed"],
+        [
+          "build",
+          "s",
+          ".cache changed",
+          "files",
+          "deleted",
+          ...stores,
+          ".cache",
+          ...(opts.gzip ? ["layer .tar.gz"] : []),
+          "public changed",
+        ],
         ...r.builds.map((b) => [
           b.label,
           b.seconds,
           fmt(changedBytes(b.cache)),
           b.cache.files,
           fmt(b.cache.deleted),
-          ...STORES.map((s) => (b.cache.groups[s] ? fmt(changedBytes(b.cache.groups[s])) : "-")),
+          ...stores.map((s) => (b.cache.groups[s] ? fmt(changedBytes(b.cache.groups[s])) : "-")),
+          fmt(b.live),
+          ...(opts.gzip ? [fmt(b.gzip)] : []),
           fmt(changedBytes(b.public)),
         ]),
       ]),
@@ -453,8 +525,11 @@ function report(opts, results) {
 }
 
 const opts = parseArgs(process.argv.slice(2))
+const gatsbyBin = binOf(opts.gatsby)
 if (!fs.existsSync(gatsbyBin)) {
-  console.error(`${gatsbyBin} is missing: run pnpm install and pnpm build in the repository first`)
+  console.error(
+    `${gatsbyBin} is missing: ${opts.gatsby ? "install Gatsby there" : "run pnpm install and pnpm build in the repository"} first`,
+  )
   process.exit(1)
 }
 const results = [runBuilds(opts)]
