@@ -178,6 +178,26 @@ More: [Multiple 404 pages](/docs/not-found-pages/)
 
 </Feature>
 
+<Feature>
+
+### Adapters
+
+An adapter sets up headers, redirects, and client-only routes on the host. goatly runs those of
+Gatsby, such as gatsby-adapter-netlify, and has its own for Vercel.
+
+```ts
+// gatsby-config.ts
+import vercel from "@goatly/adapter-vercel"
+
+export default {
+  adapter: vercel(),
+}
+```
+
+More: [Adapters](/docs/adapters/)
+
+</Feature>
+
 ## Data and content
 
 <Feature>

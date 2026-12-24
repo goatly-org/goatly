@@ -1,0 +1,52 @@
+{
+  "name": "@goatly/adapter-vercel",
+  "version": "0.0.0",
+  "description": "Adapter that sets up a goatly site on Vercel: headers, redirects, client-only routes and 404 pages",
+  "keywords": [
+    "gatsby-adapter",
+    "goatly",
+    "vercel"
+  ],
+  "homepage": "https://github.com/goatly-org/goatly/tree/develop/packages/goatly-adapter-vercel",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-adapter-vercel"
+  },
+  "files": [
+    "dist",
+    "types"
+  ],
+  "type": "module",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "devDependencies": {
+    "goatly": "workspace:*",
+    "tsdown": "^0.23.10"
+  },
+  "peerDependencies": {
+    "goatly": "*"
+  },
+  "peerDependenciesMeta": {
+    "goatly": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}

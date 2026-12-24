@@ -48,7 +48,7 @@ On this page:
 | Server-side rendering (SSR)      | Not supported | A page that exports `getServerData` fails the build.                            |
 | Slices                           | Not supported | A page that renders `<Slice>` fails the build.                                  |
 | Gatsby Functions                 | Not supported |                                                                                 |
-| Adapters                         | Supported     | For static files, e.g. `gatsby-adapter-netlify`. See [Adapters](adapters.md).   |
+| Adapters                         | Supported     | For static files, on Netlify and Vercel. See [Adapters](adapters.md).           |
 | React 18                         | Supported     |                                                                                 |
 | React 19                         | Supported     |                                                                                 |
 | Node.js                          | Supported     | 22 (≥ 22.22.3), 24 (≥ 24.11.1), or newer.                                       |

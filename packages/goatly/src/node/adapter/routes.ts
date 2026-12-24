@@ -14,7 +14,7 @@ import {
   MUST_REVALIDATE_HEADERS,
   PERMANENT_CACHING_HEADERS,
 } from "./headers"
-import type { HeaderRoute, Headers, Route } from "./types"
+import type { HeaderRoute, HeaderRule, Headers, Route } from "./types"
 
 /** Netlify's and Cloudflare's configuration in public/: read by the host, not served */
 const HOST_FILES = ["_headers", "_redirects"]
@@ -54,6 +54,8 @@ export interface RoutesInput {
   redirects: Redirect[]
   /** the bundles' files with a content hash in their name, relative to public/ */
   hashedFiles: Set<string>
+  /** paths of the site sections' 404 pages: a matchPath of theirs is no client-only route */
+  notFoundPages: Set<string>
 }
 
 /**
@@ -61,7 +63,11 @@ export interface RoutesInput {
  * file in public/, the most specific first, and the headers by path. A large site has hundreds of
  * thousands of routes (three per page): built once, when the adapter asks for them.
  */
-export function createRoutes(input: RoutesInput): { routes: Route[]; headerRoutes: HeaderRoute[] } {
+export function createRoutes(input: RoutesInput): {
+  routes: Route[]
+  headerRoutes: HeaderRoute[]
+  headerRules: HeaderRule[]
+} {
   const { config, publicDir } = input
   const prefix = input.prefixPaths ? config.pathPrefix : ""
   const withPrefix = (p: string) =>
@@ -81,7 +87,10 @@ export function createRoutes(input: RoutesInput): { routes: Route[]; headerRoute
   const skipped = new Set(HOST_FILES)
   for (const page of input.pages) {
     // (Gatsby's form of a named wildcard: /app/*rest → /app/*)
-    const routePath = page.matchPath ? page.matchPath.replace(/\*.+$/, "*") : page.path
+    const routePath =
+      page.matchPath && !input.notFoundPages.has(page.path)
+        ? page.matchPath.replace(/\*.+$/, "*")
+        : page.path
     const html = slash(generateHtmlPath("", page.path))
     const pageData = slash(generatePageDataPath("", page.path))
     skipped.add(html).add(pageData)
@@ -130,5 +139,5 @@ export function createRoutes(input: RoutesInput): { routes: Route[]; headerRoute
     (a, b) =>
       b.score - a.score || (a.route.path < b.route.path ? -1 : a.route.path > b.route.path ? 1 : 0),
   )
-  return { routes: ranked.map((r) => r.route), headerRoutes }
+  return { routes: ranked.map((r) => r.route), headerRoutes, headerRules: resolver.rules }
 }

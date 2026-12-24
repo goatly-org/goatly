@@ -64,6 +64,8 @@ Functions, Image CDN, Slices, or component shadowing:
   `gatsby-plugin-sharp` on libvips, without sharp
 - [`@goatly/source-filesystem`](https://www.npmjs.com/package/@goatly/source-filesystem):
   `gatsby-source-filesystem` with fewer dependencies
+- [`@goatly/adapter-vercel`](https://www.npmjs.com/package/@goatly/adapter-vercel): headers, redirects,
+  and client-only routes on Vercel
 - [`@goatly/preact`](https://www.npmjs.com/package/@goatly/preact) and
   [`@goatly/redact`](https://www.npmjs.com/package/@goatly/redact): other renderers, for smaller bundles
 - [`@goatly/datastore-sqlite`](https://www.npmjs.com/package/@goatly/datastore-sqlite) and

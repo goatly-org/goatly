@@ -232,7 +232,7 @@ export function reportIgnoredConfig(config: NormalizedConfig) {
 export function reportUnusedHeaders(config: NormalizedConfig) {
   if (config.headers.length)
     reporter.warn(
-      `The "headers" option in gatsby-config has no effect without an adapter for your host (the "adapter" option, e.g. gatsby-adapter-netlify). Add one, or set the headers in your host's configuration instead (e.g. a "_headers" file, netlify.toml or vercel.json).`,
+      `The "headers" option in gatsby-config has no effect without an adapter for your host (the "adapter" option, e.g. gatsby-adapter-netlify or @goatly/adapter-vercel). Add one, or set the headers in your host's configuration instead (e.g. a "_headers" file, netlify.toml or vercel.json).`,
     )
 }
 
