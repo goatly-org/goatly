@@ -22,37 +22,21 @@ export type MatchPathIndex = Array<[first: string, name: string]>
 /** a pathname as the lists have it: without query and outer slashes (as route matching ignores them) */
 export const pageKey = (pathname: string) => trimSlashes(pathname.split("?")[0]!)
 
-/** what `find` says: `route` is the route's page, for a URL that may have a page of its own */
-export type FoundPage = { page: string | undefined } | { route: string }
+/** `needs`: the file to load first, as the URL may have a page of its own. `page` is the route's then */
+export interface FoundPage {
+  page?: string
+  needs?: string
+}
 
-/** `load` loads a JSON file of page-data/match-paths/ by its name, null when that fails */
+/** `fetchFile` gets a JSON file of page-data/match-paths/ by its name, null when that fails */
 export function createPageFinder(
   { routes, pages }: MatchPathTable,
-  load: <T>(name: string) => Promise<T | null>,
+  fetchFile: (name: string) => Promise<any>,
 ) {
   const pick = createPicker(routes)
-  const inline = pages && new Set(pages)
-  let index: MatchPathIndex | null = null
-  const parts = new Map<string, Set<string>>()
-  const loading = new Map<string, Promise<unknown>>()
-
-  /** loads each file once at a time; one that failed can be loaded again */
-  function loadOnce<T>(name: string): Promise<T | null> {
-    let promise = loading.get(name) as Promise<T | null> | undefined
-    if (!promise) {
-      promise = load<T>(name).finally(() => loading.delete(name))
-      loading.set(name, promise)
-    }
-    return promise
-  }
-
-  /** whether there is a page `key`; undefined: not known yet */
-  function hasPage(key: string): boolean | undefined {
-    if (inline) return inline.has(key)
-    if (!index) return undefined
-    const part = partOf(index, key)
-    return part === undefined ? false : parts.get(part)?.has(key)
-  }
+  // (a short list is like one part, loaded already)
+  const files: Record<string, any> = pages ? { index: [["", "all"]], all: pages } : {}
+  const loading: Record<string, Promise<boolean> | undefined> = {}
 
   return {
     /** the page of a (decoded) pathname, as far as it is known without loading anything */
@@ -61,30 +45,22 @@ export function createPageFinder(
       try {
         route = pick(pathname)?.route
       } catch {} // (it decodes params again, which throws for e.g. "/a/100%")
-      if (!route) return { page: undefined }
-      if (!route.covers) return { page: route.page }
+      const page = route?.page
       const key = pageKey(pathname)
-      if (key === pageKey(route.page)) return { page: route.page }
-      const known = hasPage(key)
-      if (known === undefined) return { route: route.page }
-      return { page: known ? `/${key}` : route.page }
+      if (!route?.covers || key === pageKey(page!)) return { page }
+      // the part of the list that has the page if there is one
+      const index: MatchPathIndex | undefined = files.index
+      const part = index ? index.findLast(([first]) => first <= key)?.[1] : "index"
+      if (part && !files[part]) return { page, needs: part }
+      return { page: part && files[part].includes(key) ? `/${key}` : page }
     },
-    /** loads what `find` needs for the pathname; false when that failed */
-    async load(pathname: string): Promise<boolean> {
-      const key = pageKey(pathname)
-      index ??= await loadOnce<MatchPathIndex>("index")
-      if (!index) return false
-      const part = partOf(index, key)
-      if (part === undefined || parts.has(part)) return true
-      const keys = await loadOnce<string[]>(part)
-      if (keys) parts.set(part, new Set(keys))
-      // (a new version of the site was deployed, probably: its index has other files)
-      else index = null
-      return !!keys
-    },
+    /** loads the file that `find` needs; false when that failed: it can be loaded again */
+    load: (name: string): Promise<boolean> =>
+      (loading[name] ??= fetchFile(name).then((json) => {
+        delete loading[name]
+        // (a missing part: a new version of the site was deployed, probably, with another index)
+        files[json ? name : "index"] = json
+        return !!json
+      })),
   }
 }
-
-/** the part of the list that has `key` if there is such a page */
-const partOf = (index: MatchPathIndex, key: string): string | undefined =>
-  index.findLast(([first]) => first <= key)?.[1]

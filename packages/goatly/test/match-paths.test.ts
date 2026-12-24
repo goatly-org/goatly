@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { freshState } from "./helpers"
 import {
   computeMatchPaths,
@@ -47,11 +47,10 @@ function finder() {
     loaded,
     async pageOf(url: string): Promise<string | undefined> {
       let found = find(url)
-      if ("route" in found) {
-        expect(await load(url)).toBe(true)
+      while (found.needs) {
+        expect(await load(found.needs)).toBe(true)
         found = find(url)
       }
-      if ("route" in found) throw new Error(`${url}: still not known`)
       return found.page
     },
   }
@@ -228,13 +227,15 @@ describe("the lookup in the browser", () => {
   it("loads the index again when a file is gone (a new deploy)", async () => {
     setPages([["/docs/", "/docs/*"], ...docs(2000)])
     const files: Record<string, unknown> = { index: [["docs/a", "old"]] }
-    const load = vi.fn(async (name: string) => (files[name] as any) ?? null)
-    const pages = createPageFinder(matchPathTable(), load)
-    expect(await pages.load("/docs/b/")).toBe(false)
-    expect(pages.find("/docs/b/")).toEqual({ route: "/docs/" })
+    const pages = createPageFinder(matchPathTable(), async (name) => files[name] ?? null)
+    expect(await pages.load("index")).toBe(true)
+    expect(pages.find("/docs/b/")).toEqual({ page: "/docs/", needs: "old" })
+    expect(await pages.load("old")).toBe(false)
+    expect(pages.find("/docs/b/")).toEqual({ page: "/docs/", needs: "index" })
     files.index = [["docs/a", "new"]]
     files.new = ["docs/a", "docs/b"]
-    expect(await pages.load("/docs/b/")).toBe(true)
+    expect(await pages.load("index")).toBe(true)
+    expect(await pages.load("new")).toBe(true)
     expect(pages.find("/docs/b/")).toEqual({ page: "/docs/b" })
     expect(pages.find("/docs/c/")).toEqual({ page: "/docs/" })
   })

@@ -74,7 +74,6 @@ function pickRanked<T extends { path: string; default?: boolean }>(
   ranked: Array<{ route: T; segments: string[] }>,
   uri: string,
 ): Picked<T> {
-  let matched: (MatchResult & { route: T }) | null = null
   let defaultRoute: T | undefined
   const [uriPathname] = uri.split("?")
   const uriSegments = segmentize(uriPathname!)
@@ -110,13 +109,9 @@ function pickRanked<T extends { path: string; default?: boolean }>(
         break
       }
     }
-    if (!missed) {
-      matched = { route, params, uri: `/${uriSegments.slice(0, index).join("/")}` }
-      break
-    }
+    if (!missed) return { route, params, uri: `/${uriSegments.slice(0, index).join("/")}` }
   }
-  if (!matched && defaultRoute) return { route: defaultRoute, params: {}, uri }
-  return matched
+  return defaultRoute ? { route: defaultRoute, params: {}, uri } : null
 }
 
 export function resolve(to: string, base: string): string {
