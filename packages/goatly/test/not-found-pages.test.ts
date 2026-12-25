@@ -19,7 +19,7 @@ import {
   runtimeNotFoundPages,
   scopedMirrorTargets,
 } from "../src/node/not-found-pages"
-import { computeMatchPaths } from "../src/node/vite/plugin"
+import { computeMatchPaths } from "../src/node/match-paths"
 import { waitForCascade } from "../src/node/api-runner"
 import { getActionsForApi } from "../src/node/actions"
 import { store } from "../src/node/redux"

@@ -184,15 +184,15 @@ goatly builds the schema of Gatsby 5.
 
 ## Pages and routing
 
-| Feature                                         | Status    | Notes                                                                                 |
-| ----------------------------------------------- | --------- | ------------------------------------------------------------------------------------- |
-| `src/pages`                                     | Supported |                                                                                       |
-| Client-only routes: `[param]`, `[...]`          | Supported |                                                                                       |
-| Collection routes: `{Type.field}`, `gatsbyPath` | Partly    | A few URLs differ. See [Collection route URLs](differences.md#collection-route-urls). |
-| `matchPath`                                     | Supported |                                                                                       |
-| `/404.html`                                     | Supported |                                                                                       |
-| 404 pages of site sections                      | Added     | See [Multiple 404 pages](not-found-pages.md).                                         |
-| Pages of themes                                 | Supported | The `src/pages` of a theme are built.                                                 |
+| Feature                                         | Status    | Notes                                                                                              |
+| ----------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------- |
+| `src/pages`                                     | Supported |                                                                                                    |
+| Client-only routes: `[param]`, `[...]`          | Supported |                                                                                                    |
+| Collection routes: `{Type.field}`, `gatsbyPath` | Partly    | A few URLs differ. See [Collection route URLs](differences.md#collection-route-urls).              |
+| `matchPath`                                     | Supported | Scales to large sites. See [Client-only routes](client-only-routes.md#many-pages-under-one-route). |
+| `/404.html`                                     | Supported |                                                                                                    |
+| 404 pages of site sections                      | Added     | See [Multiple 404 pages](not-found-pages.md).                                                      |
+| Pages of themes                                 | Supported | The `src/pages` of a theme are built.                                                              |
 
 ## Options in gatsby-config
 

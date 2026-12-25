@@ -1,7 +1,8 @@
 import { components } from "virtual:goatly/async-requires"
 import matchPaths from "virtual:goatly/match-paths"
 import notFoundPages from "virtual:goatly/not-found-pages"
-import { pick } from "./router/utils"
+import { createPageFinder, type FoundPage } from "./match-paths"
+import { match } from "./router/utils"
 import {
   isNotFoundPageFor,
   isNotFoundPageIn,
@@ -38,22 +39,13 @@ let componentLoaders: Record<string, () => Promise<any>> = components
 let notFoundEntries = notFoundPages
 const notFoundListeners = new Set<() => void>()
 
-// Stop HMR propagation here: new page components / match paths must never re-instantiate the runtime.
+// Stop HMR propagation here: new page components must never re-instantiate the runtime.
 const hot = (import.meta as any).hot
 if (hot) {
   hot.accept(
-    [
-      "virtual:goatly/async-requires",
-      "virtual:goatly/match-paths",
-      "virtual:goatly/not-found-pages",
-    ],
-    ([asyncRequires, mp, nf]: any[]) => {
+    ["virtual:goatly/async-requires", "virtual:goatly/not-found-pages"],
+    ([asyncRequires, nf]: any[]) => {
       if (asyncRequires?.components) componentLoaders = asyncRequires.components
-      if (mp?.default) {
-        rankedMatchPaths.length = 0
-        rankedMatchPaths.push(...mp.default)
-        pathCache.clear()
-      }
       if (nf?.default) {
         notFoundEntries = nf.default
         loader.forgetNotFound()
@@ -76,62 +68,65 @@ export function normalizePagePath(path: string): string {
   return path.endsWith("/") ? path.slice(0, -1) : path
 }
 
-function decode(path: string) {
-  try {
-    return decodeURIComponent(path)
-  } catch {
-    return path
-  }
-}
-
-const rankedMatchPaths = [...matchPaths]
+const matchPathUrl = (name: string) => `${__PATH_PREFIX__}/page-data/match-paths/${name}.json`
+const pageFinder = createPageFinder(matchPaths, (name) => fetchJson(matchPathUrl(name)))
 const pathCache = new Map<string, string>()
 
-/** `pick` for a decoded pathname: it decodes params again, which throws for e.g. "/a/100%" */
-function safePick<T extends { path: string }>(routes: T[], uri: string) {
-  try {
-    return pick(routes, uri)
-  } catch {
-    return null
-  }
+/** the decoded pathname in the site (without pathPrefix, query and hash) */
+const lookupPath = (rawPath: string) => notFoundLookupPath(rawPath, __BASE_PATH__)
+
+/** the page path of a browser pathname, or (`needs`) the file that tells it: see match-paths.ts */
+function lookUp(rawPathname: string) {
+  const pathname = lookupPath(rawPathname)
+  const known = pathCache.get(pathname)
+  if (known) return { pathname, path: known }
+  const { page, needs }: FoundPage = isDev ? {} : pageFinder.find(pathname)
+  const own = normalizePagePath(pathname)
+  const path = needs ? own : (page ?? own)
+  if (!needs) pathCache.set(pathname, path)
+  return { pathname, path, needs, route: page }
 }
 
-/** Finds the page path for a browser pathname, considering matchPaths (client-only routes). */
-export function findPath(rawPathname: string): string {
-  const pathname = decode(stripPrefix(rawPathname.split("?")[0]!.split("#")[0]!, __BASE_PATH__))
-  const cached = pathCache.get(pathname)
-  if (cached) return cached
-  let found: string | undefined
-  if (!isDev && rankedMatchPaths.length) {
-    const result = safePick(
-      rankedMatchPaths.map((m) => ({ path: m.matchPath, page: m.path })),
-      pathname,
-    ) as any
-    if (result) found = result.route.page
-  }
-  const resolved = found ?? normalizePagePath(pathname)
-  pathCache.set(pathname, resolved)
-  return resolved
+/**
+ * Finds the page path for a browser pathname, considering matchPaths (client-only routes). For a URL
+ * whose page is not known yet (see `resolvePath`), it is the URL's own path.
+ */
+export const findPath = (rawPathname: string): string => lookUp(rawPathname).path
+
+/** The page of a URL is known from the document, or it is a page's own path: it needs no lookup */
+export function setKnownPath(rawPathname: string, pagePath?: string) {
+  const { pathname, path, needs } = lookUp(rawPathname)
+  if (needs) pathCache.set(pathname, pagePath ?? path)
 }
 
-export function findMatchPath(rawPathname: string): string | null {
-  const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
-  const result = safePick(
-    rankedMatchPaths.map((m) => ({ path: m.matchPath })),
-    pathname,
-  )
-  return result ? result.route.path : null
+/**
+ * Makes the page of a URL known to `findPath`, when that takes loading a part of the list of static
+ * pages that client-only routes match (large sites, see match-paths.ts). undefined: it is known.
+ * The promise is false when it can't be found out (offline, or files of an earlier deploy):
+ * `orRoute` then takes the client-only route.
+ */
+export function resolvePath(rawPathname: string, orRoute = false): Promise<boolean> | undefined {
+  const { pathname, path, needs, route } = lookUp(rawPathname)
+  if (!needs) return undefined
+  return pageFinder.load(needs).then(async (loaded) => {
+    if (loaded) return (await resolvePath(rawPathname, orRoute)) ?? true
+    // a URL with page-data has a page
+    const hasPage = await fetchJson(createPageDataUrl(path))
+    if (!hasPage && !orRoute) return false
+    pathCache.set(pathname, hasPage ? path : route!)
+    return true
+  })
 }
 
 /** Params of the current matchPath (Gatsby's grabMatchParams) */
 export function grabMatchParams(rawPathname: string, matchPath?: string): Record<string, string> {
   if (!matchPath) return {}
-  const pathname = decode(stripPrefix(rawPathname, __BASE_PATH__))
-  const result = safePick([{ path: matchPath }], pathname)
-  return result ? result.params : {}
+  try {
+    return match(matchPath, lookupPath(rawPathname))?.params ?? {}
+  } catch {
+    return {} // (it decodes params again, which throws for e.g. "/a/100%")
+  }
 }
-
-const lookupPath = (rawPath: string) => notFoundLookupPath(rawPath, __BASE_PATH__)
 
 /** the 404 page unknown URLs like `rawPath` get: their section's (`notFoundPages`) or "/404.html" */
 export function findNotFoundPath(rawPath: string): string {
@@ -335,6 +330,9 @@ class PageLoader {
    * which sites may override (gatsby-browser) – like Gatsby, only navigation goes through it
    */
   private load(rawPath: string): Promise<PageResources | null> {
+    // (null: navigation then loads the document, and the server knows the URL's page)
+    const resolving = resolvePath(rawPath)
+    if (resolving) return resolving.then((known) => (known ? this.load(rawPath) : null))
     const pagePath = findPath(rawPath)
     return this.loadOnce(pagePath, () => {
       const prefetched = this.prefetchedPageData.get(pagePath)
@@ -381,6 +379,8 @@ class PageLoader {
 
   /** Seeds the cache (initial page, dev updates) */
   setPageResources(rawPath: string, resources: PageResources) {
+    const { path, matchPath } = resources.page
+    if (!resources.notFound) setKnownPath(rawPath, matchPath ? path : normalizePagePath(path))
     const pagePath = findPath(rawPath)
     this.resources.set(pagePath, { promise: Promise.resolve(resources), value: resources })
     this.pageDb.set(pagePath, resources)
@@ -497,8 +497,24 @@ class PageLoader {
   }
 
   private async runPrefetch(queued: QueuedPrefetch) {
-    const { rawPath, pagePath } = queued
-    if (this.prefetched.has(pagePath)) {
+    const { rawPath } = queued
+    const resolving = this.prefetchDisabled ? undefined : resolvePath(rawPath)
+    const known = !resolving || (await resolving)
+    // (the link was hidden meanwhile)
+    if (this.prefetchEntries.get(queued.pagePath) !== queued) return
+    const pagePath = known ? findPath(rawPath) : queued.pagePath
+    if (pagePath !== queued.pagePath) {
+      // a client-only route, which wasn't known when the link was queued: others can lead there too
+      this.prefetchEntries.delete(queued.pagePath)
+      const other = this.prefetchEntries.get(pagePath)
+      if (other) {
+        other.pinned = true
+        return
+      }
+      queued.pagePath = pagePath
+      this.prefetchEntries.set(pagePath, queued)
+    }
+    if (!known || this.prefetched.has(pagePath)) {
       this.prefetchEntries.delete(pagePath)
       return
     }

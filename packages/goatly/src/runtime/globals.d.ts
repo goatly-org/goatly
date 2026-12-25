@@ -28,7 +28,7 @@ declare module "virtual:goatly/html" {
   export default Html
 }
 declare module "virtual:goatly/match-paths" {
-  const matchPaths: Array<{ path: string; matchPath: string }>
+  const matchPaths: import("./match-paths").MatchPathTable
   export default matchPaths
 }
 declare module "virtual:goatly/not-found-pages" {
