@@ -65,7 +65,7 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "magic-string": "^1.5.1"
+    "magic-string": "^1.5.3"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
@@ -73,8 +73,8 @@
     "gatsby": "workspace:goatly@*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.10",
-    "vite": "^8.4.4"
+    "tsdown": "^0.23.12",
+    "vite": "^8.4.5"
   },
   "peerDependencies": {
     "gatsby": "*",

@@ -58,8 +58,9 @@ fixture writes when it gets there): a machine under load takes longer than any t
 
 Before opening a pull request, make sure `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm fmt:check`,
 `pnpm knip` and `pnpm test` pass, as CI runs all of them, and add a changeset if it changes a
-published package ("Changesets" below). CI also runs `pnpm build` and `pnpm test` on Windows
-(Node 24), and on macOS when the CI workflow is started by hand (Actions > CI > Run workflow, or
+published package ("Changesets" below). The check "CI passed" sums up its jobs. CI also
+runs `pnpm build` and `pnpm test` on Windows and macOS (Node 24) for the release pull request, and
+when it is started by hand (Actions > CI > Run workflow, or
 `gh workflow run ci.yml --ref <branch>`): code that touches files should not assume Linux semantics
 (paths, line endings, deleting or renaming files another handle holds open – see
 `src/node/utils/fs-retry.ts` in `packages/goatly`).
@@ -154,8 +155,8 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    ("Keeping the release workflows safe" below). Its description shows the new changelog entries
    and lists the other files that mention the old version (benchmarks, which record a past one).
    GitHub starts no
-   workflows for a pull request the workflow opened, so the workflow starts CI on the branch
-   (Linux; for Windows and macOS, run the CI workflow on `changeset-release/develop` by hand). A
+   workflows for a pull request the workflow opened, so the workflow starts CI on the branch,
+   with Windows and macOS. Merge once "CI passed" is green. A
    push to `develop` doesn't open the release pull request, so merged pull requests wait for the
    next run: start it by hand to release sooner. While the release pull request is open, every push
    to `develop` updates it, so a pull request merged in the meantime is in the release with its

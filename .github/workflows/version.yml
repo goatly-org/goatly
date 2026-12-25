@@ -23,8 +23,10 @@ name: Version
 #                  of their code runs with write permissions, and their code in the version job
 #                  can't get anything but a release's changes onto the branch
 #   ci             starts CI on the branch: GitHub starts no workflows for pushes and pull requests
-#                  of the workflow token, but a workflow_dispatch it allows. Its checks show on the
-#                  pull request. CI runs with read permissions only (ci.yml)
+#                  of the workflow token, but a workflow_dispatch it allows. It includes Windows and
+#                  macOS, and sets the commit status "CI passed", which the branch rules can require
+#                  (GitHub doesn't count the checks of a workflow_dispatch). Only the job that sets
+#                  it can write (ci.yml)
 #
 # Opening pull requests needs "Allow GitHub Actions to create and approve pull requests" (the
 # repository's Settings, Actions, General).
@@ -220,11 +222,10 @@ jobs:
       # workflow_dispatch, and nothing else: this job checks out and runs nothing
       actions: write
     steps:
-      # the Linux jobs, as on a push to develop; Windows and macOS by hand before merging
-      # (Actions > CI > Run workflow on changeset-release/develop)
+      # the jobs of a push to develop, and Windows and macOS, which only run by hand otherwise
       - name: Start CI on the branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" \
-            -f ref="$BRANCH" -f "inputs[windows]=false" -f "inputs[macos]=false"
+            -f ref="$BRANCH" -f "inputs[windows]=true" -f "inputs[macos]=true"
