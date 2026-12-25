@@ -1,0 +1,128 @@
+name: Install size
+
+# Keeps the install size in the READMEs, the docs and the website up to date with the latest release
+# ("Install size" in CONTRIBUTING.md). Every day it looks for a new version of goatly on npm, and
+# when there is one, it measures a fresh install and opens a pull request with the new numbers. By
+# hand (Actions > Install size > Run workflow) it always measures.
+#
+# It asks npm and doesn't start with the Publish workflow or a GitHub release: a version is public
+# only after a maintainer approves it on npm. The dist-tag `latest` never names a prerelease (those
+# get `next`: scripts/npm-publish.mjs).
+#
+#   measure        looks for a new version, then installs Gatsby and goatly from npm and measures
+#                  them, with read permissions only: the packages' install scripts run here. The
+#                  numbers are the only thing the other job takes from it
+#   pull-request   checks the numbers and writes them to the files (scripts/install-size.mjs), then
+#                  pushes the branch install-size and opens or updates its pull request. It installs
+#                  nothing
+#
+# Opening pull requests needs "Allow GitHub Actions to create and approve pull requests" (the
+# repository's Settings, Actions, General).
+
+on:
+  # (off the hour: scheduled runs at :00 are often delayed)
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: install-size
+  cancel-in-progress: false
+
+env:
+  BRANCH: install-size
+
+jobs:
+  measure:
+    name: Measure the latest release
+    # only from the default branch (a scheduled run always is, and its event has no repository)
+    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      contents: read
+      # looks for the pull request of an earlier run
+      pull-requests: read
+    outputs:
+      size: ${{ steps.measure.outputs.size }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # npm 10, as in the earlier measurements
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # One pull request per version: also when an earlier one is still open, or was closed.
+      - id: wanted
+        name: Look for a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(npm view goatly@latest version)
+          measured=$(jq -r .goatly.version www/src/data/install-size.json)
+          echo "Latest on npm: $latest, measured: $measured" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            if [ "$latest" = "$measured" ]; then exit 0; fi
+            export TITLE="docs: update the install size to goatly $latest"
+            number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&per_page=100&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+              --jq '[.[] | select(.title == env.TITLE) | .number] | first // empty')
+            if [ -n "$number" ]; then
+              echo "Pull request #$number has it" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "wanted=true" >> "$GITHUB_OUTPUT"
+      - id: measure
+        if: steps.wanted.outputs.wanted
+        name: Measure
+        run: |
+          node scripts/install-size.mjs measure "$RUNNER_TEMP/install-size.json"
+          echo "size=$(jq -c . "$RUNNER_TEMP/install-size.json")" >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: Open or update the pull request
+    needs: measure
+    if: needs.measure.outputs.size != ''
+    runs-on: starsling-ubuntu-26.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # (inputs through the environment, never into the script's text)
+      - name: Write the numbers
+        env:
+          SIZE: ${{ needs.measure.outputs.size }}
+        run: |
+          printf '%s' "$SIZE" > "$RUNNER_TEMP/install-size.json"
+          node scripts/install-size.mjs write "$RUNNER_TEMP/install-size.json"
+      - name: Push and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if git diff --quiet; then
+            echo "Nothing changed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="docs: update the install size to goatly $(jq -r .goatly.version www/src/data/install-size.json)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit --all -m "$title"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+          body="A fresh \`npm install\` of the latest goatly and Gatsby 5, measured by the [Install size workflow]($RUN_URL). Select \"Approve workflows to run\" below to start the checks."
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$BASE&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            url=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" -f body="$body" --jq .html_url)
+          else
+            url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$BRANCH" -f base="$BASE" -f body="$body" --jq .html_url)
+          fi
+          echo "Pull request: $url" | tee -a "$GITHUB_STEP_SUMMARY"

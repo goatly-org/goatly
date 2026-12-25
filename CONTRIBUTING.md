@@ -120,6 +120,17 @@ that were above the limit before are not reported: split them when you change th
 The badges in the README show the numbers of `develop`. The Pages workflow measures them on each
 deployment of the website and publishes them at `https://goatlyjs.org/badges/`.
 
+## Install size
+
+`node scripts/install-size.mjs` measures a fresh `npm install` of the latest Gatsby 5 and the latest
+goatly on npm, and writes the result to the chart and the text of both READMEs, `docs/benchmarks.md`
+and the website. Run it on Linux with Node.js 22, so that the numbers compare with earlier ones.
+
+The [Install size workflow](.github/workflows/install-size.yml) looks every day for a new goatly on
+npm, and opens a pull request with the new numbers. It takes the version of the dist-tag `latest`, so
+prereleases don't start it. GitHub holds back the checks of a pull request that a workflow opened:
+select "Approve workflows to run" on it. To measure at another time, start the workflow by hand.
+
 ## Changesets
 
 A pull request that changes a published package (`goatly`, `@goatly/*`) adds a
