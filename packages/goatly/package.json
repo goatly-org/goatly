@@ -65,7 +65,7 @@
   },
   "dependencies": {
     "@sindresorhus/slugify": "^4.0.1",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "dayjs": "^1.11.23",
     "graphql": "^16.15.0",
     "graphql-compose": "^9.3.1",
@@ -85,7 +85,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "joi-17": "npm:joi@^17.13.9",
-    "oxc-transform-react": "0.163.0",
+    "oxc-transform-react": "0.164.0",
     "pino": "^10.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
