@@ -114,6 +114,17 @@ describe("overlayPlainDataInto", () => {
     expect(list).toEqual([{ a: 2 }, fn])
     expect(options).toMatchObject({ keep: "own", digest: "computed in bootstrap" })
   })
+
+  it("doesn't change Object.prototype", () => {
+    const sent = JSON.parse('{ "__proto__": { "polluted": 1 }, "toString": { "polluted": 1 } }')
+    const options: Record<string, unknown> = {}
+    overlayPlainDataInto(options, sent)
+    const merged = overlayPlainData({}, sent) as Record<string, unknown>
+    for (const object of [{}, options, merged]) expect(object).not.toHaveProperty("polluted")
+    // (an inherited function isn't the site's own code: the sent value wins)
+    expect(options.toString).toEqual({ polluted: 1 })
+    expect(merged.toString).toEqual({ polluted: 1 })
+  })
 })
 
 describe("bundleInput", () => {
