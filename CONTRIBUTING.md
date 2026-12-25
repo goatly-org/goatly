@@ -99,6 +99,27 @@ read like one of their own. So write such a path as one string: a test that buil
 The script reads only the paths to packages, fixtures and examples. A test of a package that reads
 another file of the repository (a script, a workflow, a page of `docs`) needs a rule there.
 
+## Code metrics
+
+`pnpm metrics` (after `pnpm build`) measures the code, with `scripts/metrics.mjs`:
+
+- **First-load JavaScript**: what the browser loads for the home page of `examples/blog`, with gzip:
+  React, goatly's runtime, and the code of the page.
+- **Core code**: the lines of `packages/goatly` (`src` and `bin`), without blank lines and comments.
+  The `@goatly` packages are counted separately. Type declarations in `types` are not counted.
+- **Test code**: the same for the tests of all packages and scripts, without fixtures.
+- **Complexity**: the functions of the packages with a
+  [cyclomatic complexity](https://oxc.rs/docs/guide/usage/linter/rules/eslint/complexity) above 20,
+  as oxlint counts it.
+
+On a pull request, the Metrics workflow compares them with the base branch. The table is in the
+summary of its run. It warns when the first-load JavaScript grows by more than 1 kB, and on each
+function above the limit that is new or got more complex. A warning doesn't block the merge. Functions
+that were above the limit before are not reported: split them when you change them anyway.
+
+The badges in the README show the numbers of `develop`. The Pages workflow measures them on each
+deployment of the website and publishes them at `https://goatlyjs.org/badges/`.
+
 ## Changesets
 
 A pull request that changes a published package (`goatly`, `@goatly/*`) adds a

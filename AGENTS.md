@@ -62,7 +62,8 @@ package also needs a changeset (see "Versions and releases").
   `features.mdx`. The numbers of `benchmarks.mdx` are in `www/src/data/benchmarks.ts`, with their
   source.
 - Every number in a README has its source in `docs/benchmarks.md` or in
-  [goatly-monitor](https://github.com/goatly-org/goatly-monitor).
+  [goatly-monitor](https://github.com/goatly-org/goatly-monitor). The badges for the code size, the
+  complexity and the bundle size are measured on each deployment ("Code metrics" in CONTRIBUTING.md).
 
 ## Versions and releases
 
