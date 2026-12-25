@@ -50,7 +50,16 @@ jobs:
           if ! printf '%s\n' "$changed" | grep -E '\.rs$|(^|/)Cargo\.(toml|lock)$'; then
             echo "No change to Rust: the analysis is skipped" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            # what the analysis would add to the pull request: no new results
+            echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL","rules":[]}},"results":[]}]}' > "$RUNNER_TEMP/rust.sarif"
           fi
+      # Without results of each language that develop has results of, code scanning can't tell which
+      # alerts a pull request introduces ("1 configuration not found"), of the other languages either
+      - if: steps.rust.outputs.skip == 'true'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ runner.temp }}/rust.sarif
+          category: /language:${{ matrix.language }}
       - if: steps.rust.outputs.skip != 'true'
         uses: github/codeql-action/init@v4
         with:
