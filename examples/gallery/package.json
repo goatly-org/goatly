@@ -11,10 +11,10 @@
   },
   "dependencies": {
     "gatsby": "workspace:goatly@*",
-    "gatsby-plugin-image": "^3.16.0",
-    "gatsby-plugin-sharp": "^5.16.0",
-    "gatsby-source-filesystem": "^5.16.0",
-    "gatsby-transformer-sharp": "^5.16.0",
+    "gatsby-plugin-image": "^3.16.1",
+    "gatsby-plugin-sharp": "^5.16.1",
+    "gatsby-source-filesystem": "^5.16.1",
+    "gatsby-transformer-sharp": "^5.16.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

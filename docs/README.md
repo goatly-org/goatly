@@ -23,15 +23,16 @@ New here? Read [Installation](installation.md) and [Gatsby compatibility](compat
 
 ## Features
 
-| Page                                     | What it covers                                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------- |
-| [Links](links.md)                        | When `<Link>` prefetches pages, and how to customize one link or all of them.   |
-| [Typed GraphQL](typed-graphql.md)        | TypeScript infers the results of queries from the site's schema.                |
-| [Multiple 404 pages](not-found-pages.md) | One for each section of the site, e.g. for each language.                       |
-| [Adapters](adapters.md)                  | Headers, redirects, and the build cache on hosts such as Netlify or Cloudflare. |
-| [React Compiler](react-compiler.md)      | Without Babel (experimental).                                                   |
-| [Logging](logging.md)                    | Send the output to the console, JSON, or a logger such as pino.                 |
-| [DevTools](devtools.md)                  | Look at the node datastore while `gatsby develop` runs, or at a saved `.cache`. |
+| Page                                        | What it covers                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------- |
+| [Links](links.md)                           | When `<Link>` prefetches pages, and how to customize one link or all of them.   |
+| [Typed GraphQL](typed-graphql.md)           | TypeScript infers the results of queries from the site's schema.                |
+| [Client-only routes](client-only-routes.md) | Pages with a `matchPath`, and how they scale to large sites.                    |
+| [Multiple 404 pages](not-found-pages.md)    | One for each section of the site, e.g. for each language.                       |
+| [Adapters](adapters.md)                     | Headers, redirects, and the build cache on hosts such as Netlify or Cloudflare. |
+| [React Compiler](react-compiler.md)         | Without Babel (experimental).                                                   |
+| [Logging](logging.md)                       | Send the output to the console, JSON, or a logger such as pino.                 |
+| [DevTools](devtools.md)                     | Look at the node datastore while `gatsby develop` runs, or at a saved `.cache`. |
 
 ## Guides
 

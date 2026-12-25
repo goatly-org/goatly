@@ -10,7 +10,6 @@ import {
 import { store } from "../redux"
 import { resolveApiFile } from "../loader/import-module"
 import { getStaticExports, isCommonJsSource } from "../plugins/static-exports"
-import { rankRoutes, pick } from "../../runtime/router/utils"
 import { slash } from "../utils/paths"
 import {
   type CjsExports,
@@ -23,7 +22,8 @@ import {
 import { runtimeDir } from "./paths"
 import { getRenderer } from "../renderer"
 import { isSourceFile, nodeModulesPluginDirs } from "./source-files"
-import { notFoundPagePaths, runtimeNotFoundPages } from "../not-found-pages"
+import { matchPathTable } from "../match-paths"
+import { runtimeNotFoundPages } from "../not-found-pages"
 import { getDataStore } from "../datastore"
 import { warnIfPageQueryIsIgnored } from "../query/compile"
 import type { DataStore } from "../datastore/types"
@@ -87,22 +87,6 @@ export function getPageComponents(): Map<string, string> {
     entries.push([component.componentChunkName, component.componentPath])
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   return new Map(entries)
-}
-
-/**
- * Ranked match paths, plus static pages that would otherwise be shadowed by a matchPath. (Not those
- * of sections' 404 pages: unknown URLs of a section get its 404 page anyway, with status 404.)
- */
-export function computeMatchPaths(): Array<{ path: string; matchPath: string }> {
-  const pages = [...store.getState().pages.values()]
-  const notFound = notFoundPagePaths()
-  const withMatch = pages.filter((p) => p.matchPath && !notFound.has(p.path))
-  if (withMatch.length === 0) return []
-  const routes = withMatch.map((p) => ({ path: p.matchPath!, page: p.path }))
-  const shadowed = pages
-    .filter((p) => !p.matchPath && pick(routes, p.path))
-    .map((p) => ({ path: p.path.replace(/\/$/, "") || "/", page: p.path }))
-  return rankRoutes([...shadowed, ...routes]).map((r) => ({ path: r.page, matchPath: r.path }))
 }
 
 function pluginEntries(kind: "browser" | "ssr") {
@@ -465,8 +449,11 @@ export function goatlyVitePlugin(ctx: GoatlyPluginContext): Plugin {
         const file = custom ?? path.join(runtimeDir, "default-html.js")
         return `export { default } from ${JSON.stringify(slash(file))}\n`
       }
-      if (name === VIRTUAL.matchPaths)
-        return `export default ${JSON.stringify(computeMatchPaths())}\n`
+      if (name === VIRTUAL.matchPaths) {
+        // (develop: the dev server finds the pages of client-only routes)
+        const table = ctx.command === "develop" ? { routes: [], pages: [] } : matchPathTable()
+        return `export default ${JSON.stringify(table)}\n`
+      }
       if (name === VIRTUAL.notFoundPages)
         return `export default ${JSON.stringify(runtimeNotFoundPages())}\n`
       if (name === VIRTUAL.redirects) {

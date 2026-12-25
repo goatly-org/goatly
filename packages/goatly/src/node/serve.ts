@@ -4,7 +4,7 @@ import path from "node:path"
 import sirv from "sirv"
 import { loadConfigFile, normalizeConfig } from "./config"
 import { reporter } from "./reporter"
-import { pick } from "../runtime/router/utils"
+import { createPicker } from "../runtime/router/utils"
 import { matchNotFoundEntries, notFoundLookupPath } from "../runtime/not-found"
 import type { ResolvedNotFoundPage } from "./not-found-pages"
 
@@ -59,7 +59,7 @@ export async function serve(options: ServeOptions) {
       fs.readFileSync(path.join(options.directory, ".cache", "match-paths.json"), "utf8"),
     )
   } catch {}
-  const matchRoutes = matchPaths.map((m) => ({ path: m.matchPath, page: m.path }))
+  const pickRoute = createPicker(matchPaths.map((m) => ({ path: m.matchPath, page: m.path })))
   // the sections' 404 pages, longest prefix first (written by the build, also without notFoundPages)
   let notFoundPages: ResolvedNotFoundPage[] = []
   try {
@@ -85,7 +85,7 @@ export async function serve(options: ServeOptions) {
       // path of a page whose path was too long for a file name)
       let matched: any = null
       try {
-        if (matchRoutes.length) matched = pick(matchRoutes, decodeURIComponent(url.split("?")[0]!))
+        matched = pickRoute(decodeURIComponent(url.split("?")[0]!))
       } catch {} // (a malformed %-escape is no route)
       if (matched) {
         const file = path.join(

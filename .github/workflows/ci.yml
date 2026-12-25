@@ -111,7 +111,7 @@ jobs:
       # successful run of this Node version (after the install, which creates node_modules),
       # saved with what this run measured. Only the order of the test files depends on it.
       - name: Cache the durations of the test files
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: node_modules/.vite/vitest
           key: vitest-results-${{ runner.os }}-${{ matrix.node }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -123,7 +123,7 @@ jobs:
       # download host is slow); the system packages it needs still come from apt every time.
       - name: Cache the Playwright browser
         if: matrix.browser
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
@@ -238,7 +238,7 @@ jobs:
       # the dependencies' downloads and builds (target/): per Rust version and Cargo.lock, else the
       # latest of the same build (cargo rebuilds what changed)
       - name: Cache the Rust build
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -249,7 +249,7 @@ jobs:
           restore-keys: cargo-system-libvips-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
       - name: Cache the Playwright browser
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-chromium
@@ -322,7 +322,7 @@ jobs:
       - name: Restore the addon built from the same sources
         id: addon
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: packages/goatly-image/native/${{ env.ADDON }}
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
@@ -337,7 +337,7 @@ jobs:
       # zig, else the latest of the same platform (cargo rebuilds what changed)
       - name: Cache the Rust build
         if: steps.addon.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -353,7 +353,7 @@ jobs:
       # for glibc 2.28 (prebuilt.mjs smoke fails an addon that needs a newer one)
       - name: Cache zig's download
         if: steps.addon.outputs.cache-hit != 'true' && endsWith(matrix.target, '-gnu')
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: zig-${{ runner.arch }}-${{ hashFiles('packages/goatly-image/scripts/zig-requirements.txt') }}
@@ -377,7 +377,7 @@ jobs:
       # for the pull requests' runs (a key that is there already stays)
       - name: Save the addon
         if: steps.addon.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: packages/goatly-image/native/${{ env.ADDON }}
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/zig-requirements.txt', 'packages/goatly-image/package.json') }}
@@ -423,7 +423,7 @@ jobs:
       - name: Restore the addon built from the same sources
         id: addon
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
@@ -437,7 +437,7 @@ jobs:
           node:24-alpine sh packages/goatly-image/scripts/musl.sh test
       - name: Save the addon
         if: steps.addon.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: packages/goatly-image/native/goatly-image.${{ matrix.target }}.node
           key: addon-${{ matrix.target }}-${{ hashFiles('packages/goatly-image/native/**', '!packages/goatly-image/native/target/**', '!packages/goatly-image/native/*.node', 'packages/goatly-image/scripts/build-native.mjs', 'packages/goatly-image/scripts/libvips-windows.mjs', 'packages/goatly-image/scripts/platform.mjs', 'packages/goatly-image/scripts/musl.sh', 'packages/goatly-image/package.json') }}
