@@ -11,6 +11,7 @@
 [![CI](https://github.com/goatly-org/goatly/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/goatly-org/goatly/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![CodeQL](https://github.com/goatly-org/goatly/actions/workflows/codeql.yml/badge.svg?branch=develop)](https://github.com/goatly-org/goatly/actions/workflows/codeql.yml?query=branch%3Adevelop)
 [![Tested on 7 real sites](https://img.shields.io/badge/tested_on-7_real_sites-2ea44f)](https://goatly-org.github.io/goatly-monitor/)
+[![First-load JavaScript](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fbundle-size.json)](CONTRIBUTING.md#code-metrics)
 [![Node.js versions](https://img.shields.io/node/v/goatly)](docs/installation.md#requirements)
 [![MIT license](https://img.shields.io/npm/l/goatly)](LICENSE)
 
@@ -126,6 +127,10 @@ to do instead of an unsupported feature.
 | [`@goatly/devtools`](packages/goatly-devtools)                   | [![npm](https://img.shields.io/npm/v/@goatly/devtools?label=&color=555)](https://www.npmjs.com/package/@goatly/devtools)                   | A Vite DevTools panel for the node datastore, and its command line   |
 
 ## Quality
+
+[![Lines of core code](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fcore-code.json)](CONTRIBUTING.md#code-metrics)
+[![Lines of test code](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Ftest-code.json)](CONTRIBUTING.md#code-metrics)
+[![Functions with a complexity above 20](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fcomplexity.json)](CONTRIBUTING.md#code-metrics)
 
 - **Tests:** More than 2,000 unit and end-to-end tests. Every push to `develop` runs them on five
   versions of Node.js, with Chromium for the browser tests, and builds the example sites on Bun.

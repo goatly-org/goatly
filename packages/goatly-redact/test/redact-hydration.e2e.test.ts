@@ -340,7 +340,7 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
     const html = read("hydration-kept/index.html")
     // (the browser parses the server's \r\n as \n)
     for (const markup of Object.values(SERVER_MARKUP))
-      expect(html).toContain(markup.replace("\n", "\r\n"))
+      expect(html).toContain(markup.replaceAll("\n", "\r\n"))
     expect(html).toContain('<p id="sty" style="color:rgb(255, 0, 0);">style</p>')
     expect(html).not.toMatch(/suppresshydrationwarning/i)
   })

@@ -13,6 +13,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
+    "metrics": "node scripts/metrics.mjs",
     "typecheck": "pnpm -r --filter \"./packages/*\" --filter react18-fixture --filter redact-fixture --filter preact-fixture --filter example-blog --filter example-gallery --filter example-gallery-libvips --filter example-view-transitions --filter www typecheck"
   },
   "devDependencies": {

@@ -96,7 +96,7 @@ function inDependencyOrder(manifests) {
 
 // the versions of `name` on npm, or null when it isn't on npm
 async function publishedVersions(name) {
-  const response = await fetch(`${registry}/${name.replace("/", "%2f")}`, {
+  const response = await fetch(`${registry}/${name.replaceAll("/", "%2f")}`, {
     headers: { accept: "application/vnd.npm.install-v1+json" },
   })
   if (response.status === 404) return null
