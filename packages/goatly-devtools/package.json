@@ -40,7 +40,7 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "devframe": "1.5.0"
+    "devframe": "1.6.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
@@ -51,8 +51,8 @@
     "goatly": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.10",
-    "vite": "^8.4.4"
+    "tsdown": "^0.23.12",
+    "vite": "^8.4.5"
   },
   "peerDependencies": {
     "@vitejs/devtools": "~0.9.1",

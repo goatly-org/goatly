@@ -12,7 +12,7 @@
   "dependencies": {
     "@goatly/image": "workspace:*",
     "gatsby": "workspace:goatly@*",
-    "gatsby-source-filesystem": "^5.16.0",
+    "gatsby-source-filesystem": "^5.16.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
