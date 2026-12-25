@@ -26,6 +26,7 @@ const routesOf = ({ config, ...input }: Partial<RoutesInput> = {}) =>
     pages: [],
     redirects: [],
     hashedFiles: new Set(),
+    notFoundPages: new Set(),
     ...input,
     config: { headers: [], pathPrefix: "", trailingSlash: "always", ...config },
   })
@@ -100,6 +101,40 @@ describe("the routes of an adapter", () => {
     })
     expect(redirects["/c/*"]).toMatchObject({ status: 200, force: true, ignoreCase: false })
     expect(redirects["https://old.example/*"]).toMatchObject({ status: 302 })
+  })
+
+  it("has the rules of the site as written, the least specific first", () => {
+    const { headerRules, headerRoutes } = routesOf({
+      publicDir: publicDir(["blog/a.png", "blog/b.png"]),
+      prefixPaths: true,
+      config: {
+        pathPrefix: "/docs",
+        trailingSlash: "always",
+        headers: [
+          rule("/blog/a.png", "x-a", "file"),
+          rule("/blog/*", "x-a", "blog"),
+          rule("/docs/*", "x-a", "all"),
+        ],
+      },
+    })
+    expect(headerRules).toEqual([
+      rule("/docs/*", "x-a", "all"),
+      rule("/docs/blog/*", "x-a", "blog"),
+      rule("/docs/blog/a.png", "x-a", "file"),
+    ])
+    // (the routes repeat them for every file)
+    expect(headerRoutes.map((r) => r.path)).toContain("/docs/blog/b.png")
+  })
+
+  it("has no client-only route for the 404 page of a section", () => {
+    const { routes } = routesOf({
+      pages: [page("/de/404/", "/de/*"), page("/app/", "/app/*")],
+      notFoundPages: new Set(["/de/404/"]),
+    })
+    const paths = routes.map((r) => r.path)
+    expect(paths).toContain("/de/404/")
+    expect(paths).toContain("/app/*/")
+    expect(paths).not.toContain("/de/*/")
   })
 
   it("adds the path prefix once", () => {

@@ -123,6 +123,7 @@ to do instead of an unsupported feature.
 | [`@goatly/preact`](packages/goatly-preact)                       | [![npm](https://img.shields.io/npm/v/@goatly/preact?label=&color=555)](https://www.npmjs.com/package/@goatly/preact)                       | Renders with Preact, for smaller bundles                             |
 | [`@goatly/redact`](packages/goatly-redact)                       | [![npm](https://img.shields.io/npm/v/@goatly/redact?label=&color=555)](https://www.npmjs.com/package/@goatly/redact)                       | Renders with TanStack Redact, for smaller bundles (experimental)     |
 | [`@goatly/datastore-sqlite`](packages/goatly-datastore-sqlite)   | [![npm](https://img.shields.io/npm/v/@goatly/datastore-sqlite?label=&color=555)](https://www.npmjs.com/package/@goatly/datastore-sqlite)   | Keeps the nodes in the built-in SQLite                               |
+| [`@goatly/adapter-vercel`](packages/goatly-adapter-vercel)       | [![npm](https://img.shields.io/npm/v/@goatly/adapter-vercel?label=&color=555)](https://www.npmjs.com/package/@goatly/adapter-vercel)       | Headers, redirects, and client-only routes on Vercel                 |
 | [`@goatly/devtools`](packages/goatly-devtools)                   | [![npm](https://img.shields.io/npm/v/@goatly/devtools?label=&color=555)](https://www.npmjs.com/package/@goatly/devtools)                   | A Vite DevTools panel for the node datastore, and its command line   |
 
 ## Quality

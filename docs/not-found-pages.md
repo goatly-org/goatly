@@ -74,14 +74,14 @@ gatsby-plugin-sitemap excludes only `/404` and `/404.html`. Add `excludes: ["/**
 
 Static hosts serve `/404.html` for unknown URLs. For the pages of the sections:
 
-| Host                                    | What to do                                                                                             |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Cloudflare Pages, Workers static assets | Nothing. They serve the nearest `404.html` up the path (Workers: `not_found_handling: "404-page"`).    |
-| Netlify                                 | Add `_redirects` rules (see below).                                                                    |
-| nginx                                   | `location /de/ { error_page 404 /de/404.html; }`                                                       |
-| Apache                                  | `ErrorDocument 404 /de/404.html` in `static/de/.htaccess`                                              |
-| Vercel                                  | `{ "handle": "filesystem" }, { "src": "/de/(.*)", "status": 404, "dest": "/de/404.html" }` in `routes` |
-| GitHub Pages, S3, Firebase              | They only serve `/404.html`. The browser switches to the section's 404 page after loading.             |
+| Host                                    | What to do                                                                                                                                                                                     |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare Pages, Workers static assets | Nothing. They serve the nearest `404.html` up the path (Workers: `not_found_handling: "404-page"`).                                                                                            |
+| Netlify                                 | Add `_redirects` rules (see below).                                                                                                                                                            |
+| nginx                                   | `location /de/ { error_page 404 /de/404.html; }`                                                                                                                                               |
+| Apache                                  | `ErrorDocument 404 /de/404.html` in `static/de/.htaccess`                                                                                                                                      |
+| Vercel                                  | Nothing with [`@goatly/adapter-vercel`](../packages/goatly-adapter-vercel). Without it: `{ "handle": "filesystem" }, { "src": "/de/(.*)", "status": 404, "dest": "/de/404.html" }` in `routes` |
+| GitHub Pages, S3, Firebase              | They only serve `/404.html`. The browser switches to the section's 404 page after loading.                                                                                                     |
 
 For Netlify, the most specific section comes first. A client-only route inside a section needs a
 rule before it:

@@ -1,7 +1,8 @@
 # Adapters
 
 An adapter sets up the output of a build on a host: headers, redirects, client-only routes, and the
-cache between builds. goatly runs the adapters of Gatsby, such as `gatsby-adapter-netlify`.
+cache between builds. goatly runs the adapters of Gatsby, such as `gatsby-adapter-netlify`, and has
+its own for Vercel.
 
 - [Set it up](#set-it-up)
 - [What an adapter does](#what-an-adapter-does)
@@ -28,8 +29,13 @@ const config: GatsbyConfig = {
 export default config
 ```
 
-On Netlify, a build uses `gatsby-adapter-netlify` without the `adapter` option, too, when it is in
-the site's dependencies.
+| Host    | Adapter                                                                          |
+| ------- | -------------------------------------------------------------------------------- |
+| Netlify | [`gatsby-adapter-netlify`](https://www.npmjs.com/package/gatsby-adapter-netlify) |
+| Vercel  | [`@goatly/adapter-vercel`](../packages/goatly-adapter-vercel)                    |
+
+On these hosts, a build uses the adapter without the `adapter` option, too, when it is in the site's
+dependencies.
 
 Adapters run in `gatsby build` only.
 
@@ -95,6 +101,9 @@ export default createAdapter
   `headerRoutes`.
 - `headerRoutes` has the headers by path, for hosts that support wildcards. It is much shorter than
   the headers of all routes.
+- `headerRules` has the `headers` of `gatsby-config` as written there, with the path prefix, for hosts
+  that limit the number of rules. The least specific comes first: when several match a path, the last
+  one wins. Only goatly has this field.
 - `cache.store` runs before `adapt`, so the next build finds its files where it wrote them.
 - An error in `adapt` fails the build. One in `cache` logs a warning.
 

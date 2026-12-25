@@ -70,6 +70,11 @@ export function createHeaderResolver(rules: HeaderRule[], pathPrefix: string) {
     else exact.set(segments.join("/"), rule.headers)
   }
   patterns.sort((a, b) => a.score - b.score || (a.source < b.source ? -1 : 1))
+  // the rules in the order in which they apply: the later ones win
+  const sorted: HeaderRule[] = [
+    ...patterns.map(({ source, headers }) => ({ source, headers })),
+    ...[...exact].map(([name, headers]) => ({ source: `/${name}`, headers })),
+  ].map(({ source, headers }) => ({ source: `${pathPrefix}${source}`, headers }))
 
   const headersOf = (source: string) =>
     patterns.filter((p) => p.source === source).map((p) => p.headers)
@@ -89,6 +94,7 @@ export function createHeaderResolver(rules: HeaderRule[], pathPrefix: string) {
   const results = new Map<Headers, Map<string, { headers: Headers; custom: Headers }>>()
   return {
     defaults,
+    rules: sorted,
     /** `path` with the path prefix, `own`: the defaults of the route */
     resolve(path: string, own: Headers): { headers: Headers; custom: Headers } {
       const sitePath = withoutPrefix(path, pathPrefix)
