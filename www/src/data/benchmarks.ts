@@ -37,7 +37,7 @@ export const MARKDOWN_MEMORY: Measured = {
 
 /**
  * docs/benchmarks.md, "Install size": a fresh npm install with React 18 and npm audit.
- * scripts/install-size.mjs measures it and writes install-size.json after each release.
+ * scripts/install-size.mjs measures it and writes install-size.json for each release.
  */
 export const INSTALL = {
   gatsby: { ...installSize.gatsby, megabytes: Math.round(installSize.gatsby.bytes / 1e6) },

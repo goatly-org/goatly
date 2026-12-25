@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { chart, dataFile, files, parse } from "../install-size.mjs"
+import { chart, dataFile, files, parse, reusable } from "../install-size.mjs"
 
 const root = path.resolve(import.meta.dirname, "../..")
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8")
@@ -50,6 +50,13 @@ describe("install size", () => {
     expect(chart(data, "dark")).toContain("12× fewer")
     const vulnerable = { ...data, goatly: { ...data.goatly, vulnerabilities: 12 } }
     expect(bars(chart(vulnerable, "light"))).toBe(6)
+  })
+
+  it("reuses Gatsby's numbers of the same day, npm and platform only", () => {
+    expect(reusable(data, data)).toBe(data.gatsby)
+    for (const change of [{ date: "2027-01-06" }, { npm: "11.0" }, { platform: "macOS arm64" }]) {
+      expect(reusable(data, { ...data, ...change })).toBeUndefined()
+    }
   })
 
   it("takes only numbers and versions of full releases", () => {

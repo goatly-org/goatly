@@ -5,11 +5,14 @@
 //
 //   node scripts/install-size.mjs                  measures and writes
 //   node scripts/install-size.mjs measure <file>   only measures, into a JSON file
+//       --package <file>  the tarball of goatly to install (`pnpm pack`), for one not on npm yet
+//       --reuse <file>    an earlier measurement: Gatsby's numbers are taken from it if it is of
+//                         the same day, npm and platform (installing Gatsby takes minutes)
 //   node scripts/install-size.mjs write <file>     only writes, from that file
 //
-// The Install size workflow (.github/workflows/install-size.yml) runs it after a release ("Install
-// size" in CONTRIBUTING.md), with `measure` and `write` in two jobs: the packages' install scripts
-// run in the first one, so `write` takes nothing from it but numbers and versions (parse).
+// The Version workflow (.github/workflows/version.yml) runs it for the release pull request
+// ("Install size" in CONTRIBUTING.md), with `measure` and `write` in two jobs: the packages' install
+// scripts run in the first one, so `write` takes nothing from it but numbers and versions (parse).
 //
 // Node and npm only: no dependencies.
 import { spawnSync } from "node:child_process"
@@ -17,6 +20,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { parseArgs } from "node:util"
 
 const root = path.join(import.meta.dirname, "..")
 export const dataFile = "www/src/data/install-size.json"
@@ -212,11 +216,12 @@ function npm(args, cwd) {
   return result
 }
 
-function install(name, range) {
+// `spec`: what to install as the package `name`, such as "goatly@latest" or the path of a tarball
+function install(name, spec) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `install-size-${name}-`))
   try {
     fs.writeFileSync(path.join(dir, "package.json"), '{ "name": "install-size", "private": true }')
-    const { added } = npm(["install", `${name}@${range}`, "react@18", "react-dom@18"], dir)
+    const { added } = npm(["install", spec, "react@18", "react-dom@18"], dir)
     const modules = path.join(dir, "node_modules")
     let bytes = 0
     for (const entry of fs.readdirSync(modules, { recursive: true, withFileTypes: true })) {
@@ -230,16 +235,25 @@ function install(name, range) {
   }
 }
 
-function measure() {
+/** Gatsby's numbers of the measurement `earlier`, if it is of the same day, npm and platform. */
+export function reusable(earlier, { date, npm, platform }) {
+  const same = earlier.date === date && earlier.npm === npm && earlier.platform === platform
+  return same ? earlier.gatsby : undefined
+}
+
+function measure(tarball, earlier) {
   const platform = { linux: "Linux", darwin: "macOS", win32: "Windows" }[process.platform]
+  const setup = {
+    date: new Date().toISOString().slice(0, 10),
+    npm: npm(["version"], os.tmpdir()).npm.split(".").slice(0, 2).join("."),
+    platform: `${platform} ${process.arch}`,
+  }
   return parse(
     JSON.stringify({
-      date: new Date().toISOString().slice(0, 10),
-      npm: npm(["version"], os.tmpdir()).npm.split(".").slice(0, 2).join("."),
-      platform: `${platform} ${process.arch}`,
-      gatsby: install("gatsby", "5"),
+      ...setup,
+      gatsby: (earlier && reusable(earlier, setup)) ?? install("gatsby", "gatsby@5"),
       // (a prerelease has the dist-tag `next`)
-      goatly: install("goatly", "latest"),
+      goatly: install("goatly", tarball ? path.resolve(tarball) : "goatly@latest"),
     }),
   )
 }
@@ -251,12 +265,18 @@ function write(data) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [command, file, ...rest] = process.argv.slice(2)
+  const { values, positionals } = parseArgs({
+    options: { package: { type: "string" }, reuse: { type: "string" } },
+    allowPositionals: true,
+  })
+  const [command, file, ...rest] = positionals
+  const read = (name) => parse(fs.readFileSync(name, "utf8"))
   if (command === undefined) write(measure())
   else if (command === "measure" && file && rest.length === 0) {
-    fs.writeFileSync(file, `${JSON.stringify(measure(), null, 2)}\n`)
+    const data = measure(values.package, values.reuse && read(values.reuse))
+    fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
   } else if (command === "write" && file && rest.length === 0) {
-    write(parse(fs.readFileSync(file, "utf8")))
+    write(read(file))
   } else {
     console.error("usage: node scripts/install-size.mjs [measure <file> | write <file>]")
     process.exit(1)
