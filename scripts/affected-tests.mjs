@@ -47,7 +47,7 @@ const nothing = [
   /^assets\//,
   // the release scripts, the install size and the code metrics, by name: a new script is not known,
   // and runs every test
-  /^scripts\/(github-release|install-size|metrics|npm-publish|release-lib|release-pr|version)\.mjs$/,
+  /^scripts\/(github-release|image-addon-changes|install-size|metrics|npm-publish|release-lib|release-pr|version)\.mjs$/,
   // (the tests there run whenever a file changed)
   /^scripts\/test\//,
   /^\.changeset\//,

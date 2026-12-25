@@ -4,6 +4,8 @@ name: CodeQL
 # (JavaScript and TypeScript), the native addon of @goatly/image (Rust) and the workflows themselves.
 # The results are in the repository's Security tab (Code scanning), and on pull requests as comments
 # on the changed lines. The weekly run finds what new queries report in code that didn't change.
+# A pull request that changes no Rust skips the Rust analysis, the slowest: pushes to develop and the
+# weekly run always do it.
 
 on:
   push:
@@ -37,10 +39,33 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@v4
+          # on a pull request, its merge commit and that commit's first parent, the base branch
+          fetch-depth: 2
+      # (a step, not a job of its own: the other languages would wait for it)
+      - id: rust
+        name: Does it change Rust?
+        if: matrix.language == 'rust' && github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if ! printf '%s\n' "$changed" | grep -E '\.rs$|(^|/)Cargo\.(toml|lock)$'; then
+            echo "No change to Rust: the analysis is skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            # what the analysis would add to the pull request: no new results
+            echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL","rules":[]}},"results":[]}]}' > "$RUNNER_TEMP/rust.sarif"
+          fi
+      # Without results of each language that develop has results of, code scanning can't tell which
+      # alerts a pull request introduces ("1 configuration not found"), of the other languages either
+      - if: steps.rust.outputs.skip == 'true'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ runner.temp }}/rust.sarif
+          category: /language:${{ matrix.language }}
+      - if: steps.rust.outputs.skip != 'true'
+        uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@v4
+      - if: steps.rust.outputs.skip != 'true'
+        uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
