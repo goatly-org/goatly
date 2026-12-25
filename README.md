@@ -33,9 +33,14 @@ with few or no changes.
   run unmodified.
 - **Build times:** Cold builds are 2.8× faster than Gatsby's, and builds with nothing changed 5.4×
   ([measured](#performance) on 21,022 pages).
-- **Install size:** An install has 47 packages instead of 1,342.
+- **Install size:** An install has 47 packages instead of 1,340.
 - **Development:** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
   queries, hot updates without a reload, and Node.js or Bun.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.2 installs 1,340 packages, 447 MB, with 56 npm audit vulnerabilities; goatly 0.5.0 installs 47 packages, 58 MB, with 0 vulnerabilities." />
+</picture>
 
 ## Quick start
 
@@ -62,11 +67,6 @@ its defaults:
 | Warm build, nothing changed |   23.6 s |  **4.3 s** (5.4×) |  **3.1 s** (7.7×) |
 | Warm build, one post edited |   31.0 s |  **7.7 s** (4.0×) |  **6.0 s** (5.1×) |
 | Peak memory, cold build     | 4,245 MB |      **1,579 MB** |      **1,592 MB** |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,342 packages, 443 MB, with 69 npm audit vulnerabilities; goatly 0.4.0 installs 47 packages, 54 MB, with 0 vulnerabilities." />
-</picture>
 
 [Benchmarks](docs/benchmarks.md) has the method, sites with more than 100,000 pages, and data from REST
 and GraphQL APIs. [The build pipeline](docs/architecture-build-pipeline.md#why-it-is-faster) explains

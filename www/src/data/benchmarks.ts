@@ -1,4 +1,5 @@
 // The numbers of the benchmarks page.
+import installSize from "./install-size.json"
 
 export interface Measured {
   name: string
@@ -34,12 +35,21 @@ export const MARKDOWN_MEMORY: Measured = {
   bun: [1592, 2.7],
 }
 
-/** docs/benchmarks.md, "Install size": a fresh npm install with React 18, goatly 0.4.0 */
-export const INSTALL = [
-  { name: "Packages", gatsby: 1342, goatly: 47 },
-  { name: "Size (MB)", gatsby: 443, goatly: 54 },
-  { name: "npm audit vulnerabilities", gatsby: 69, goatly: 0 },
-]
+/**
+ * docs/benchmarks.md, "Install size": a fresh npm install with React 18 and npm audit.
+ * scripts/install-size.mjs measures it and writes install-size.json for each release.
+ */
+export const INSTALL = {
+  gatsby: { ...installSize.gatsby, megabytes: Math.round(installSize.gatsby.bytes / 1e6) },
+  goatly: { ...installSize.goatly, megabytes: Math.round(installSize.goatly.bytes / 1e6) },
+  /** such as "13 December 2026" */
+  on: new Date(installSize.date).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }),
+}
 
 /**
  * goatly-monitor, data/<site>/goatly-0.5.0.json: the median build times in seconds of Gatsby and of
