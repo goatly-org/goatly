@@ -43,6 +43,8 @@ minimumReleaseAge: 1440
 # (test/fixtures/offline) and its workbox-build 4 still ask for ^7.2.3; they only call `glob.sync`,
 # which glob 15 keeps (CommonJS export `sync`).
 #
+# sanitize-html < 2.18.2 has security advisories. gatsby-transformer-remark 6.16.1 pins 2.17.5.
+#
 # Peer dependency ranges (`:peer` overrides; pnpm 13 drops `peerDependencyRules`):
 #
 # Official Gatsby plugins (used by examples/blog) declare a peer dependency on gatsby@^5. Here
@@ -60,6 +62,7 @@ overrides:
   file-type: ^22.4.0
   sharp: ^0.35.6
   glob: ^15.0.3
+  sanitize-html: ^2.19.0
   "gatsby:peer": "*"
   "@vitejs/plugin-react>oxc-transform-react:peer": ">=0.158.0 <1"
   "react-helmet-async@1>react:peer": "^19.0.0"
