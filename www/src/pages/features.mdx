@@ -178,6 +178,22 @@ More: [Multiple 404 pages](/docs/not-found-pages/)
 
 </Feature>
 
+<Feature>
+
+### Catch-all routes on large sites
+
+A `matchPath` such as `/docs/*` can cover any number of pages. The app's JavaScript doesn't list them,
+so the first load stays small, and adding a page doesn't build the others again. The API is Gatsby's.
+
+```ts
+// gatsby-node.ts
+actions.createPage({ path: "/docs/", matchPath: "/docs/*", component })
+```
+
+More: [Client-only routes](/docs/client-only-routes/#many-pages-under-one-route)
+
+</Feature>
+
 ## Data and content
 
 <Feature>
