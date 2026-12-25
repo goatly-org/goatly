@@ -11,12 +11,21 @@ import type { AdaptContext, Adapter } from "./types"
 /** the directories adapters keep between builds, relative to the site */
 const CACHED_DIRECTORIES = [".cache", "public"]
 
-/** the adapters Gatsby picks by itself on their host (its adapters.js) */
+/** the adapters picked by themselves on their host: Gatsby's (its adapters.js), and goatly's own */
 const HOST_ADAPTERS = [
   {
     host: "Netlify",
     module: "gatsby-adapter-netlify",
     detected: () => !!process.env.NETLIFY || !!process.env.NETLIFY_LOCAL,
+    adds: "to set up headers and redirects there, and to keep the cache between builds",
+  },
+  {
+    // (Cloudflare detects "gatsby" in package.json, and keeps the cache for it without an adapter)
+    host: "Cloudflare",
+    module: "@goatly/adapter-cloudflare",
+    // (Workers Builds, Pages)
+    detected: () => !!process.env.WORKERS_CI || !!process.env.CF_PAGES,
+    adds: "to set up headers, redirects, and client-only routes there",
   },
 ]
 
@@ -32,7 +41,7 @@ async function findHostAdapter(directory: string): Promise<Adapter | undefined> 
     file = createRequire(path.join(directory, "package.json")).resolve(entry.module)
   } catch {
     reporter.info(
-      `This build runs on ${entry.host}. Add "${entry.module}" to your dependencies to set up headers and redirects there, and to keep the cache between builds.`,
+      `This build runs on ${entry.host}. Add "${entry.module}" to your dependencies ${entry.adds}.`,
     )
     return undefined
   }
@@ -135,6 +144,9 @@ export async function startAdapter(
         },
         get headerRoutes() {
           return manifests().headerRoutes
+        },
+        get headerRules() {
+          return manifests().headerRules
         },
         functionsManifest: [],
         remoteFileAllowedUrls: [],

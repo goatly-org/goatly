@@ -14,7 +14,7 @@ import {
   MUST_REVALIDATE_HEADERS,
   PERMANENT_CACHING_HEADERS,
 } from "./headers"
-import type { HeaderRoute, Headers, Route } from "./types"
+import type { HeaderRoute, HeaderRule, Headers, Route } from "./types"
 
 /** Netlify's and Cloudflare's configuration in public/: read by the host, not served */
 const HOST_FILES = ["_headers", "_redirects"]
@@ -61,7 +61,11 @@ export interface RoutesInput {
  * file in public/, the most specific first, and the headers by path. A large site has hundreds of
  * thousands of routes (three per page): built once, when the adapter asks for them.
  */
-export function createRoutes(input: RoutesInput): { routes: Route[]; headerRoutes: HeaderRoute[] } {
+export function createRoutes(input: RoutesInput): {
+  routes: Route[]
+  headerRoutes: HeaderRoute[]
+  headerRules: HeaderRule[]
+} {
   const { config, publicDir } = input
   const prefix = input.prefixPaths ? config.pathPrefix : ""
   const withPrefix = (p: string) =>
@@ -130,5 +134,5 @@ export function createRoutes(input: RoutesInput): { routes: Route[]; headerRoute
     (a, b) =>
       b.score - a.score || (a.route.path < b.route.path ? -1 : a.route.path > b.route.path ? 1 : 0),
   )
-  return { routes: ranked.map((r) => r.route), headerRoutes }
+  return { routes: ranked.map((r) => r.route), headerRoutes, headerRules: resolver.rules }
 }

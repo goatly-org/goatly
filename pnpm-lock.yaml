@@ -475,6 +475,15 @@ importers:
         specifier: ^3.19.0
         version: 3.19.0
 
+  packages/goatly-adapter-cloudflare:
+    devDependencies:
+      gatsby:
+        specifier: workspace:goatly@*
+        version: link:../goatly
+      tsdown:
+        specifier: ^0.23.12
+        version: 0.23.12(@vitejs/devtools@0.9.2)(tsrs@7.1.0)(typescript@7.1.2)
+
   packages/goatly-datastore-sqlite:
     dependencies:
       msgpackr:

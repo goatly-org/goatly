@@ -67,6 +67,8 @@ Functions, Image CDN, Slices, or component shadowing:
   `gatsby-source-filesystem` with fewer dependencies
 - [`@goatly/preact`](https://www.npmjs.com/package/@goatly/preact) and
   [`@goatly/redact`](https://www.npmjs.com/package/@goatly/redact): other renderers, for smaller bundles
+- [`@goatly/adapter-cloudflare`](https://www.npmjs.com/package/@goatly/adapter-cloudflare): headers,
+  redirects, and client-only routes on Cloudflare
 - [`@goatly/datastore-sqlite`](https://www.npmjs.com/package/@goatly/datastore-sqlite) and
   [`@goatly/devtools`](https://www.npmjs.com/package/@goatly/devtools): store the nodes in SQLite, and
   look at them in Vite DevTools

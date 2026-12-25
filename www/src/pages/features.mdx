@@ -381,6 +381,26 @@ More: [Incremental builds in Docker](/docs/docker/)
 
 <Feature>
 
+### Cloudflare
+
+An adapter for Workers and Pages sets up long-term caching, headers, redirects, and client-only
+routes. Files with a hash in their name are cached for a year.
+
+```ts
+// gatsby-config.ts
+import cloudflare from "@goatly/adapter-cloudflare"
+
+export default {
+  adapter: cloudflare(),
+}
+```
+
+More: [`@goatly/adapter-cloudflare`](/docs/packages/adapter-cloudflare/)
+
+</Feature>
+
+<Feature>
+
 ### Bug reports
 
 `gatsby info` prints the versions, the memory, and the settings of a site, for a bug report. It leaves

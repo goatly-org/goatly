@@ -103,7 +103,7 @@ describe("the routes of an adapter", () => {
   })
 
   it("adds the path prefix once", () => {
-    const { routes, headerRoutes } = routesOf({
+    const { routes, headerRoutes, headerRules } = routesOf({
       publicDir: publicDir(["robots.txt", "blog/old/index.html"]),
       prefixPaths: true,
       config: {
@@ -129,6 +129,23 @@ describe("the routes of an adapter", () => {
       { path: "/blog/post", headers: [{ key: "x-a", value: "1" }] },
       { path: "/blog/blogs", headers: [{ key: "x-b", value: "1" }] },
     ])
+    expect(headerRules.map((r) => r.source)).toEqual(["/blog/post", "/blog/blogs"])
+  })
+
+  it("lists the header rules of gatsby-config, the least specific first", () => {
+    const { headerRules } = routesOf({
+      config: {
+        pathPrefix: "",
+        trailingSlash: "always",
+        headers: [
+          rule("/docs/a/", "x-a", "1"),
+          rule("/docs/:page", "x-a", "2"),
+          rule("/*", "x-a", "3"),
+          rule("/docs/*", "x-a", "4"),
+        ],
+      },
+    })
+    expect(headerRules.map((r) => r.source)).toEqual(["/*", "/docs/*", "/docs/:page", "/docs/a"])
   })
 })
 
