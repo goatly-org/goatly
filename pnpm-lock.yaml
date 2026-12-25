@@ -185,6 +185,7 @@ overrides:
   file-type: ^22.4.0
   sharp: ^0.35.6
   glob: ^15.0.3
+  sanitize-html: ^2.19.0
   gatsby:peer: '*'
   '@vitejs/plugin-react>oxc-transform-react:peer': '>=0.158.0 <1'
   react-helmet-async@1>react:peer: ^19.0.0
@@ -193,8 +194,8 @@ overrides:
   gatsby-plugin-react-helmet-async@1>react-dom:peer: ^19.0.0
 
 patchedDependencies:
-  gatsby-core-utils@4.16.0: cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0
-  gatsby-source-filesystem@5.16.0: 88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333
+  gatsby-core-utils@4.16.1: cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0
+  gatsby-source-filesystem@5.16.1: 88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333
 
 importers:
 
@@ -246,11 +247,11 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-remark:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       preact:
         specifier: 11.3.0
         version: 11.3.0(preact-render-to-string@6.8.4)
@@ -300,14 +301,14 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
       gatsby-plugin-sitemap:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-remark:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -331,17 +332,17 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
       gatsby-plugin-image:
-        specifier: ^3.16.0
-        version: 3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        specifier: ^3.16.1
+        version: 3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       gatsby-plugin-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -368,8 +369,8 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -602,8 +603,8 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
       gatsby-source-contentful:
-        specifier: ^8.17.0
-        version: 8.17.0(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0)
+        specifier: ^8.17.1
+        version: 8.17.1(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -620,14 +621,14 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
       gatsby-remark-images:
-        specifier: ^7.16.0
-        version: 7.16.0(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^7.16.1
+        version: 7.16.1(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-remark:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -696,8 +697,8 @@ importers:
         specifier: workspace:@goatly/mdx@*
         version: link:../../..
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -720,26 +721,26 @@ importers:
         specifier: workspace:@goatly/mdx@*
         version: link:../../..
       gatsby-plugin-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       gatsby-remark-autolink-headers:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-remark-copy-linked-files:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-remark-images:
-        specifier: ^7.16.0
-        version: 7.16.0(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^7.16.1
+        version: 7.16.1(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-remark-prismjs:
-        specifier: ^7.16.0
-        version: 7.16.0(gatsby@packages+goatly)(prismjs@1.30.0)
+        specifier: ^7.16.1
+        version: 7.16.1(gatsby@packages+goatly)(prismjs@1.30.0)
       gatsby-remark-smartypants:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       prismjs:
         specifier: ^1.30.0
         version: 1.30.0
@@ -890,8 +891,8 @@ importers:
         specifier: workspace:@goatly/source-filesystem@*
         version: link:../../..
       gatsby-transformer-remark:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -905,14 +906,14 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-image:
-        specifier: ^3.16.0
-        version: 3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        specifier: ^3.16.1
+        version: 3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       gatsby-plugin-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       gatsby-source-contentful:
-        specifier: ^8.17.0
-        version: 8.17.0(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0)
+        specifier: ^8.17.1
+        version: 8.17.1(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -941,8 +942,8 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-manifest:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.17.0
+        version: 5.17.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -956,11 +957,11 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-manifest:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.17.0
+        version: 5.17.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       gatsby-plugin-offline:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -999,44 +1000,44 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-catch-links:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)
       gatsby-plugin-feed:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       gatsby-plugin-image:
-        specifier: ^3.16.0
-        version: 3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+        specifier: ^3.16.1
+        version: 3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
       gatsby-plugin-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       gatsby-remark-autolink-headers:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-remark-copy-linked-files:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-remark-images:
-        specifier: ^7.16.0
-        version: 7.16.0(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^7.16.1
+        version: 7.16.1(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-remark-prismjs:
-        specifier: ^7.16.0
-        version: 7.16.0(gatsby@packages+goatly)(prismjs@1.30.0)
+        specifier: ^7.16.1
+        version: 7.16.1(gatsby@packages+goatly)(prismjs@1.30.0)
       gatsby-remark-responsive-iframe:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)
       gatsby-remark-smartypants:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-remark:
-        specifier: ^6.16.0
-        version: 6.16.0(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^6.16.1
+        version: 6.16.1(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-sharp:
-        specifier: ^5.16.0
-        version: 5.16.0(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       prismjs:
         specifier: ^1.30.0
         version: 1.30.0
@@ -1053,20 +1054,20 @@ importers:
         specifier: workspace:goatly@*
         version: link:../../..
       gatsby-plugin-canonical-urls:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)
       gatsby-plugin-google-gtag:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-plugin-google-tagmanager:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       gatsby-plugin-layout:
-        specifier: ^4.16.0
-        version: 4.16.0(gatsby@packages+goatly)
+        specifier: ^4.16.1
+        version: 4.16.1(gatsby@packages+goatly)
       gatsby-plugin-nprogress:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)
       gatsby-plugin-react-helmet-async:
         specifier: ^1.2.3
         version: 1.2.3(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react-helmet-async@1.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
@@ -1077,14 +1078,14 @@ importers:
         specifier: ^1.8.0
         version: 1.8.0(gatsby@packages+goatly)
       gatsby-source-filesystem:
-        specifier: ^5.16.0
-        version: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+        specifier: ^5.16.1
+        version: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       gatsby-transformer-json:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)
       gatsby-transformer-yaml:
-        specifier: ^5.16.0
-        version: 5.16.0(gatsby@packages+goatly)
+        specifier: ^5.16.1
+        version: 5.16.1(gatsby@packages+goatly)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -3260,8 +3261,8 @@ packages:
   babel-jsx-utils@1.1.0:
     resolution: {integrity: sha512-Mh1j/rw4xM9T3YICkw22aBQ78FhsHdsmlb9NEk4uVAFBOg+Ez9ZgXXHugoBPCZui3XLomk/7/JBBH4daJqTkQQ==}
 
-  babel-plugin-remove-graphql-queries@5.16.0:
-    resolution: {integrity: sha512-dYh/VoEU5pwmM0N1TbKwdBAqMqW5lYwJsttqYYVuVaZgSE/zikak4KUC3S/qCqCbh6D8/LTeM9YhZgQKU2c8tg==}
+  babel-plugin-remove-graphql-queries@5.16.1:
+    resolution: {integrity: sha512-WbxrK/pK20+LDT0TvgxDALL1+rgQDdM8EdxZuPsnVWm/yUsurQirOd73h9TUYVZ9phDyzvXA42b1GsttjGBR8Q==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       '@babel/core': ^7.0.0
@@ -3427,8 +3428,9 @@ packages:
     resolution: {integrity: sha512-DdCUGv60+pqzfkIoaZhg1n+tbyRB7BpSoBgcTX0d+rIVjrOqOC0VjBjkqMN207DzuCyzSpKOS4rqNCTS7VMCpA==}
     engines: {node: '>= 20.19.0'}
 
-  ci-info@2.0.0:
-    resolution: {integrity: sha512-5tK7EtrZ0N+OLFMthtqOj4fI2Jeb88C4CAZPu25LDVUgXJ0A3Js4PMGqrn0JU1W0Mh1/Z8wZzYPxqUrXeBboCQ==}
+  ci-info@4.4.0:
+    resolution: {integrity: sha512-77PSwercCZU2Fc4sX94eF8k8Pxte6JAwL4/ICZLFjJLqegs7kCuAsqqj/70NQF6TvDpgFjkubQB2FW2ZZddvQg==}
+    engines: {node: '>=8'}
 
   clean-stack@4.2.0:
     resolution: {integrity: sha512-LYv6XPxoyODi36Dp976riBtSY27VmFo+MKqEU9QCCWyTrdEPDog+RWA7xQWHi6Vbp61j5c4cdzzX1NidnwtUWg==}
@@ -3899,48 +3901,48 @@ packages:
   function-bind@1.1.2:
     resolution: {integrity: sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==}
 
-  gatsby-core-utils@4.16.0:
-    resolution: {integrity: sha512-QCZ9BmQp3YyYxH0Wf4bofayL3vJnayqSvsBUAhKXGh/Os0fn1KMNyAjPLnW+zrGFQaK05Vjdlp99I/Wnc3M33A==}
+  gatsby-core-utils@4.16.1:
+    resolution: {integrity: sha512-jUGT0x4T6Q05hBKsvfdGh/Oam9l1n3WWKfRIla3xXvMYe2ydQeAi7+aV9TZivzil/QHR/5fkoECG9wAW9Xo/fg==}
     engines: {node: '>=18.0.0 <26'}
 
-  gatsby-plugin-canonical-urls@5.16.0:
-    resolution: {integrity: sha512-vZZx4gSqAe5XmVyASE5J4U7fTXx1HLgyUEAtCr4Znmx8M1eT34UM5SOZrce3TFyj4mXrJBlAYtYhuieduCc0Gg==}
-    engines: {node: '>=18.0.0 <26'}
-    peerDependencies:
-      gatsby: '*'
-
-  gatsby-plugin-catch-links@5.16.0:
-    resolution: {integrity: sha512-+0bJTVIRFc13EOnEq8iPdXKDiCC6BmIBzHDLxzyEpWbfhHwOTnDgAPv51L4X0y7/mSbBLSfq+wDEEhXAyAKH2A==}
+  gatsby-plugin-canonical-urls@5.16.1:
+    resolution: {integrity: sha512-v9CTIiPSMsGwRqbCXoq9VCIqgt3mbsN5U2Q4oivBq2s0pv0AXKMfDTqgWya1Hvq7axtPOTI3Y9o71o+sz4d5PQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-feed@5.16.0:
-    resolution: {integrity: sha512-oKRmIbZjUS6TRRZJVP3n79jlqY5B99n4ovLxOrdrkWobmyGpIxUBRwUcIx8mrKz/7k9wxci3cdbn7pY9K18p9A==}
+  gatsby-plugin-catch-links@5.16.1:
+    resolution: {integrity: sha512-+4yeLFs1O5Gv74EPR2YkzOexNo8fIKfZu8KPUjmBnrk0dPIRqFMMhs38rsBnv5ngLxvU/XVwQ8oHvY59reZGoA==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
-      react: ^18.0.0 || ^19.0.0 || ^0.0.0
-      react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
-  gatsby-plugin-google-gtag@5.16.0:
-    resolution: {integrity: sha512-UAUIiPowIDByfyOmhVH4YstA3yPlw4/1JWr3aLs0UWi1O3JE3qubGFSQ3glqtgxm5Fi0fvTkbiuHrRBlT6WD7A==}
+  gatsby-plugin-feed@5.16.1:
+    resolution: {integrity: sha512-1SMvXQAppRrIqHuQGkIHGkvO4NgaGRV3Xx9HpeFcoiKvPae50Tx+mNvtPbXk8yuuhGGEt1jgedThdI07Vusvqg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
-  gatsby-plugin-google-tagmanager@5.16.0:
-    resolution: {integrity: sha512-dHiCzjxrzOSLWKfzrH2iduqONEI355iXjpVFPR5LhtQRaNC22bBB9ioyjqQTWj4KAyz0ID5FeQ1cOaxfKlVLvw==}
+  gatsby-plugin-google-gtag@5.16.1:
+    resolution: {integrity: sha512-ibvcczKzKzF+0NvtOBBUeqGhiqp+yLQtH3vf4vLWYm1vaEiLb9htM0gmXM1ySogFqeXqk7/u9/C+i1V6q4+JcQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
-  gatsby-plugin-image@3.16.0:
-    resolution: {integrity: sha512-1RCXMce7iHr7XwilgffkOPXdcdRbb6AyRCRRW4xUJLBQnwcDpthiznNh/iBy1ZAa5ssDCh6K71KTB7dkuarojw==}
+  gatsby-plugin-google-tagmanager@5.16.1:
+    resolution: {integrity: sha512-il7YNlq9DkQTvq9ZrJQ5afiy2fM+Q9BzuQJCiS0quU+nlE8Gn7QlHlF7+vqNl6BhHAhwQUjNcF0jFz7SCfOyOA==}
+    engines: {node: '>=18.0.0 <26'}
+    peerDependencies:
+      gatsby: '*'
+      react: ^18.0.0 || ^19.0.0 || ^0.0.0
+      react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
+
+  gatsby-plugin-image@3.16.1:
+    resolution: {integrity: sha512-gasWlEuJbEU7+h/jdMrs6AHhDazoG2xv1/Gg0NIjBXkFIaFoyA2CvID6VDa6e5MdVXMds9Um+6wcqbhk35LlFA==}
     peerDependencies:
       '@babel/core': ^7.12.3
       gatsby: '*'
@@ -3954,26 +3956,26 @@ packages:
       gatsby-source-filesystem:
         optional: true
 
-  gatsby-plugin-layout@4.16.0:
-    resolution: {integrity: sha512-Gxn2mE46PIwq6Mr7UUSFih3iAszDFxpxzU/9sT2k0JaKq6DZ8qRa/Eq60ydHbt1Hh2+Z1pNWhr+Pcg7kHyLISQ==}
+  gatsby-plugin-layout@4.16.1:
+    resolution: {integrity: sha512-fxrUGM8AqJz7qSUKZh5j7Zw0PEqM6bC2FdgOHQIBsmHBeiNO7BRJ7J1OlYLz7hTlY3lzVu5SCMgfHug4HIQvsA==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-manifest@5.16.0:
-    resolution: {integrity: sha512-2lGnuA0Vg09yOKJIF2edTkXmtUhXNupWFDV2OIk2j2dP52P0Ezg4pLYYtM4UdtGpgqirMvwHRhgVxH/LElKHUg==}
+  gatsby-plugin-manifest@5.17.0:
+    resolution: {integrity: sha512-Yyzq3ZFibXqcXs/zIRPwgO18pwMc83PnZN5h9vx2EDSp8kXi5R0ggWH9bNRU6Fv4+F8m8M4tTs4M46hUwzOzMg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-nprogress@5.16.0:
-    resolution: {integrity: sha512-bCyWtXerHumF4lnYtHeZciduegvXEfJlkIiwvpCjpLVJ7duRoHXobJ2Of6WODZlx9VlS9wYSOqivgbvBq/ebSQ==}
+  gatsby-plugin-nprogress@5.16.1:
+    resolution: {integrity: sha512-rwmfEiHUmqE+ykQxoAxxcmp5JZxyNnf+ZVjTAt/JU3Xzlcpzb3rNTL2bCg7J84o/w+ezUSPdOe4c8Jg34HrWpA==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-offline@6.16.0:
-    resolution: {integrity: sha512-sJTkDrRHL/zmds0VGpFylXk4bnYW/IiWxYVPNwHpMhFWfny8TmR8hQ6Z8iC3C2ba6+Q+UsO1Sw5lom4fklDIyg==}
+  gatsby-plugin-offline@6.16.1:
+    resolution: {integrity: sha512-Ta0sv8XfPYwasqfnQX400eh5Ei9ok1PvZLPudcAhZcCRGaobw0GWp9pAsuujIKUDPR0UlOPrVyM4qcVtcVrzyQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
@@ -3996,73 +3998,73 @@ packages:
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-sharp@5.16.0:
-    resolution: {integrity: sha512-MYcvpSKM39iVvagjqxCQCYEbhwv4Ql6REp93qFRxARCaDJ50tRSLvAz/i9iI4oZs0He+3AANYN2SK/GxqwV4eQ==}
+  gatsby-plugin-sharp@5.16.1:
+    resolution: {integrity: sha512-p5O2V4TYCT7+lTvVHbB74F82Bm51po/AEVx1Zz7+GBD5b/Qprf/gNJlR28p3i+FCyaoFEsDA0/klvU6s7FBYpA==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-plugin-sitemap@6.16.0:
-    resolution: {integrity: sha512-qZhPkYdjgddHxqOdq7vpMVL7PjUZGFITLsQC9Y8l1wsFQ+HXAR8ngpM0BeKwTnhGgGww4RD3b4wZMVjxagfkMw==}
+  gatsby-plugin-sitemap@6.16.1:
+    resolution: {integrity: sha512-lqpM5N27JxxtRJ9A7H6EeWkvjMKn+PXKFWGFCau/97Oe/lrKCQXCYNs1xtvxhnPXOMhFw22pAPlFIayAtpyawQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
-  gatsby-plugin-utils@4.16.0:
-    resolution: {integrity: sha512-5a2ui0XQBNP8vln/UyfaGBYrVpZ0oeK3fY6LjL2zx9H6wVcO5HLdjmU9yDUwQJygi2GtYW7VGQVKHfBGXMHI6A==}
+  gatsby-plugin-utils@4.16.1:
+    resolution: {integrity: sha512-hiX5AW8LJqsTr18Xi5EnArGhtQIxgy+zZ4EhcmMu/CHyCC3viHBcoIPHKMdWK1pCakxoORBSbDv6kQT6j0UWuw==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       graphql: ^16.0.0
 
-  gatsby-remark-autolink-headers@6.16.0:
-    resolution: {integrity: sha512-o/JUg4a6YF+e4BcA7L0YD/h8uc7EMFXdGBI7yGfVP6Sy5eG11+Bl23iMtlg0tSfNskbKL0Xa02kpwytzhCxr/g==}
+  gatsby-remark-autolink-headers@6.16.1:
+    resolution: {integrity: sha512-rRt6Z/uNtI9rDHfPQWz0scCk38BGvxiDXVgfxzPxpVrZFr7XJwjlusMob34qOeFwQ4S1w1V2QUH6tG3XVZcvcg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       react: ^18.0.0 || ^19.0.0 || ^0.0.0
       react-dom: ^18.0.0 || ^19.0.0 || ^0.0.0
 
-  gatsby-remark-copy-linked-files@6.16.0:
-    resolution: {integrity: sha512-jtQDjBLDMwoEcugT9TZp6Hpx08xLkrA3a6WfgOhErZUZBRkxuHS9pArmsE51Cq2F7EsOuAZbcC6c7AZ9btTqNg==}
+  gatsby-remark-copy-linked-files@6.16.1:
+    resolution: {integrity: sha512-NcdHB2xAqSv0iiyksCyAH1Or8nvFxdjP1/QVmPfqk2mtoWZLQWDfjG4oXKN+Ya3aNfRfI4Mjg1OFEzMz4pf3dw==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-remark-images@7.16.0:
-    resolution: {integrity: sha512-8BYxFLU4koQrA0SrGwOHpdrh19vsoRYHxDb7o9ISVQU8d+CIc+fatoKkImvrxeMzx22th+ubw0oXvUNZooUeaQ==}
+  gatsby-remark-images@7.16.1:
+    resolution: {integrity: sha512-WXJjZ0OG5gmZDWOvz/yQopEB6aSpkm8wCZZsNmOipuxAcdEWaW5CnTSBuWTAd7v9QxkqtPGGg4QBeSaRgaaMJQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       gatsby-plugin-sharp: ^5.0.0-next
 
-  gatsby-remark-prismjs@7.16.0:
-    resolution: {integrity: sha512-VdK1y46U24Cj2MfYxc9JCW8pviMiE0rD9XIVj36jibeUn93FEFR/iF3Nc5QWI45qmbgJS1gDQwtekrKE15mTlg==}
+  gatsby-remark-prismjs@7.16.1:
+    resolution: {integrity: sha512-nFg2CpqIwBH8rk3wSSnSNOS+PZaXm8PGB3vUmm94ltMTVH7EpVnwN3kGrpAKAbe8TPnnajXFKcPOpXSMnmvS0w==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       prismjs: ^1.15.0
 
-  gatsby-remark-responsive-iframe@6.16.0:
-    resolution: {integrity: sha512-AhDSdonkmt1itorM6PCci7V7mCi06UdxTnlsDx3HJXVaP5pinRBmMJtScQWqOkmXI48k1svWaQnc2/lr5krA/w==}
+  gatsby-remark-responsive-iframe@6.16.1:
+    resolution: {integrity: sha512-PMz2vy21zB0uT01vYm5MaoG58wie/YKGTRR3DVLUnd/8WwfgqjlPuFdodeCOLPSUq6WGJG7pX53gjfMRLca9Aw==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-remark-smartypants@6.16.0:
-    resolution: {integrity: sha512-qzJoQuNKmwebMrGgW2RkRpA1VxyxGDhS1KUGXZH1tDGO2FyYjpVEaL7FPmJRT7Lpsc4072/g+wFY/l26g7Y39w==}
+  gatsby-remark-smartypants@6.16.1:
+    resolution: {integrity: sha512-9Koh9QM0PnX4Z8DizC9XQ7m5eXwUXXPrlHTmnqqPQg2RWo77WXNPNt6IUP/g+8OpvKE2XEy0alM+VgHaP6An5g==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-sharp@1.16.0:
-    resolution: {integrity: sha512-Xh2MwKtr9UYQnhlv5xpLXADRG6j/9dPgTLf010jNKQmvPsETkwZ3TZwnOpIgbGYJjg50rYzSCQ9RAuYXlqLmMA==}
+  gatsby-sharp@1.16.1:
+    resolution: {integrity: sha512-T3XoZQN3txYYzKVb/cHcyZtkSb4Rk1nzJ0yApAmDVlEeYhvTMJYIKEDMOhij4oQhMr/Ldx9uRUSHpB4KvAIGxw==}
     engines: {node: '>=18.0.0 <26'}
 
-  gatsby-source-contentful@8.17.0:
-    resolution: {integrity: sha512-ZvAhqx9BHPv409fiVOsYcHZBBPpWdEIDBVMGV+Zjb9bhABINB1/3Ap6b8bBoj5WD7D2qIup79FDIogaUZUIIzg==}
+  gatsby-source-contentful@8.17.1:
+    resolution: {integrity: sha512-zh+C8xXpKqHYR9mLEjU6dZrmDAW06W9w5x1U+hMBFW3YXO0KcmRBTZuRv5ZC40iSps3x2cqbdrsC9rItHGSfHg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
@@ -4070,33 +4072,33 @@ packages:
       gatsby-plugin-sharp: ^5.0.0-next
       sharp: ^0.35.6
 
-  gatsby-source-filesystem@5.16.0:
-    resolution: {integrity: sha512-z64lyDaonLpD1fHV8s9MYVBz2z6Mv3jwEntwt/KA4QKPJsH/qD1eKZ0OBSilGqEadzLw7EcgTGkTXBAz1gd8fg==}
+  gatsby-source-filesystem@5.16.1:
+    resolution: {integrity: sha512-lFUZ/8zv2eiC3yRtYe0/60y5AXAX/qlGmp5oxSythh16O0drVXsd98L8DDljh73HrwEMXsTlQfjbjLBpERZBng==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-transformer-json@5.16.0:
-    resolution: {integrity: sha512-CccjD7w7rNtChl2WhulMKEKrMawhP+yk2M3Pl9wP5m/o9hD1uey91L1U8mzryzxyV2A+Tp2H3/AgxuXp9NE7GQ==}
+  gatsby-transformer-json@5.16.1:
+    resolution: {integrity: sha512-/Ck5F98BLX7jQLwLs1JRojVd+N2EFtlB4l3gqZq3SqiIPwQab4vfbY2TB7PQLT3W4mDJ2dETveCkZDr5MAGQEQ==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-transformer-remark@6.16.0:
-    resolution: {integrity: sha512-k1uq8G+EIC1nuDLMdvX/8SgcDCN572VlmvUsRu2oLdr9o3yz3Ulxz6qScejHLDT1UpBEixMtYjtiP5NHoUquCg==}
+  gatsby-transformer-remark@6.16.1:
+    resolution: {integrity: sha512-WbQmFxqYnUeeqfIol2Uil56JyXhjAHbJR6ryTXMe28iC8nQHXcMAcQlyYCzY7bhbD41c/SH7it4b5ne3omh4GA==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
 
-  gatsby-transformer-sharp@5.16.0:
-    resolution: {integrity: sha512-nRmA4JYfMjMP44T76HU8P56g2LnmdnN5LCLW0uJQBsbDKMCMnzxGyvNu3UPEqpQ+kfW9P6MVmDR50JAJezH9og==}
+  gatsby-transformer-sharp@5.16.1:
+    resolution: {integrity: sha512-32JrikDoiW88bJ9hd5sWX7C3DauS3/uyvUPU+aiE1baSNFXV/Yo+psdIDpDX7XbWzIpcNnR7vSpnz2EfNqKlyg==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
       gatsby-plugin-sharp: ^5.0.0-next
 
-  gatsby-transformer-yaml@5.16.0:
-    resolution: {integrity: sha512-KVjuY8qR9AaEjZ0cEGUUFdBqReCKm/h/mtSkl/FSVURZLxbtr48yGogunVXR4ruX/9L08Qhq8fuArie4yXYnoQ==}
+  gatsby-transformer-yaml@5.16.1:
+    resolution: {integrity: sha512-FtH4K2KPmc5jK9vl8VvlioW+Hd7iF/I4Omp7OepY8UXgmq7ChDhactKPRQGuEtRL4QYQgeqaiGqXtrZGLfKJGw==}
     engines: {node: '>=18.0.0 <26'}
     peerDependencies:
       gatsby: '*'
@@ -7848,13 +7850,13 @@ snapshots:
 
   babel-jsx-utils@1.1.0: {}
 
-  babel-plugin-remove-graphql-queries@5.16.0(@babel/core@7.29.20(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0):
+  babel-plugin-remove-graphql-queries@5.16.1(@babel/core@7.29.20(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0):
     dependencies:
       '@babel/core': 7.29.20(supports-color@7.2.0)
       '@babel/runtime': 7.29.20
       '@babel/types': 7.29.20
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -8026,7 +8028,7 @@ snapshots:
     dependencies:
       readdirp: 5.1.1
 
-  ci-info@2.0.0: {}
+  ci-info@4.4.0: {}
 
   clean-stack@4.2.0:
     dependencies:
@@ -8491,10 +8493,10 @@ snapshots:
 
   function-bind@1.1.2: {}
 
-  gatsby-core-utils@4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0):
+  gatsby-core-utils@4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
-      ci-info: 2.0.0
+      ci-info: 4.4.0
       configstore: 5.0.1
       fastq: 1.20.5
       file-type: 22.4.0(supports-color@7.2.0)
@@ -8512,24 +8514,24 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-plugin-canonical-urls@5.16.0(gatsby@packages+goatly):
+  gatsby-plugin-canonical-urls@5.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
 
-  gatsby-plugin-catch-links@5.16.0(gatsby@packages+goatly):
+  gatsby-plugin-catch-links@5.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       escape-string-regexp: 1.0.5
       gatsby: link:packages/goatly
 
-  gatsby-plugin-feed@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
+  gatsby-plugin-feed@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       common-tags: 1.8.2
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       lodash.merge: 4.6.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -8539,7 +8541,7 @@ snapshots:
       - graphql
       - supports-color
 
-  gatsby-plugin-google-gtag@5.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gatsby-plugin-google-gtag@5.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
@@ -8547,7 +8549,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  gatsby-plugin-google-tagmanager@5.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gatsby-plugin-google-tagmanager@5.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
@@ -8555,7 +8557,7 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       web-vitals: 1.1.2
 
-  gatsby-plugin-image@3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
+  gatsby-plugin-image@3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
     dependencies:
       '@babel/code-frame': 7.29.20
       '@babel/core': 7.29.20(supports-color@7.2.0)
@@ -8563,37 +8565,37 @@ snapshots:
       '@babel/runtime': 7.29.20
       '@babel/traverse': 7.29.20(supports-color@7.2.0)
       babel-jsx-utils: 1.1.0
-      babel-plugin-remove-graphql-queries: 5.16.0(@babel/core@7.29.20(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
+      babel-plugin-remove-graphql-queries: 5.16.1(@babel/core@7.29.20(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0)
       camelcase: 6.3.0
       chokidar: 3.6.0
       common-tags: 1.8.2
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       objectFitPolyfill: 2.3.5
       prop-types: 15.8.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
-      gatsby-plugin-sharp: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
-      gatsby-source-filesystem: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+      gatsby-plugin-sharp: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-source-filesystem: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
     transitivePeerDependencies:
       - '@types/node'
       - graphql
       - supports-color
 
-  gatsby-plugin-layout@4.16.0(gatsby@packages+goatly):
+  gatsby-plugin-layout@4.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
 
-  gatsby-plugin-manifest@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
+  gatsby-plugin-manifest@5.17.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       semver: 7.8.6
       sharp: 0.35.6(@types/node@22.18.13)
     transitivePeerDependencies:
@@ -8601,18 +8603,18 @@ snapshots:
       - graphql
       - supports-color
 
-  gatsby-plugin-nprogress@5.16.0(gatsby@packages+goatly):
+  gatsby-plugin-nprogress@5.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       accessible-nprogress: 2.1.2
       gatsby: link:packages/goatly
 
-  gatsby-plugin-offline@6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
+  gatsby-plugin-offline@6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       cheerio: 1.0.0-rc.12
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
       glob: 15.0.5
       idb-keyval: 3.2.0
       lodash: 4.18.1
@@ -8637,7 +8639,7 @@ snapshots:
       gatsby: link:packages/goatly
       generate-robotstxt: 8.0.3
 
-  gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
+  gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       async: 3.2.6
@@ -8646,8 +8648,8 @@ snapshots:
       filenamify: 4.3.0
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       lodash: 4.18.1
       probe-image-size: 7.5.0(supports-color@7.2.0)
       semver: 7.8.6
@@ -8657,7 +8659,7 @@ snapshots:
       - graphql
       - supports-color
 
-  gatsby-plugin-sitemap@6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gatsby-plugin-sitemap@6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       common-tags: 1.8.2
@@ -8667,14 +8669,14 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       sitemap: 7.1.3
 
-  gatsby-plugin-utils@4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
+  gatsby-plugin-utils@4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       fastq: 1.20.5
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-sharp: 1.16.0(@types/node@22.18.13)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-sharp: 1.16.1(@types/node@22.18.13)
       graphql: 16.15.0
       graphql-compose: 9.3.1(graphql@16.15.0)
       import-from: 4.0.0
@@ -8684,7 +8686,7 @@ snapshots:
       - '@types/node'
       - supports-color
 
-  gatsby-remark-autolink-headers@6.16.0(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  gatsby-remark-autolink-headers@6.16.1(gatsby@packages+goatly)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
@@ -8695,7 +8697,7 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       unist-util-visit: 2.0.3
 
-  gatsby-remark-copy-linked-files@6.16.0(gatsby@packages+goatly)(supports-color@7.2.0):
+  gatsby-remark-copy-linked-files@6.16.1(gatsby@packages+goatly)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       cheerio: 1.0.0-rc.12
@@ -8709,14 +8711,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-remark-images@7.16.0(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0):
+  gatsby-remark-images@7.16.1(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       chalk: 4.1.2
       cheerio: 1.0.0-rc.12
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-plugin-sharp: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-plugin-sharp: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       is-relative-url: 3.0.0
       lodash: 4.18.1
       mdast-util-definitions: 4.0.0
@@ -8726,7 +8728,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-remark-prismjs@7.16.0(gatsby@packages+goatly)(prismjs@1.30.0):
+  gatsby-remark-prismjs@7.16.1(gatsby@packages+goatly)(prismjs@1.30.0):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
@@ -8734,7 +8736,7 @@ snapshots:
       prismjs: 1.30.0
       unist-util-visit: 2.0.3
 
-  gatsby-remark-responsive-iframe@6.16.0(gatsby@packages+goatly):
+  gatsby-remark-responsive-iframe@6.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       cheerio: 1.0.0-rc.12
@@ -8743,7 +8745,7 @@ snapshots:
       lodash: 4.18.1
       unist-util-visit: 2.0.3
 
-  gatsby-remark-smartypants@6.16.0(gatsby@packages+goatly):
+  gatsby-remark-smartypants@6.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
@@ -8751,13 +8753,13 @@ snapshots:
       retext-smartypants: 4.0.0
       unist-util-visit: 2.0.3
 
-  gatsby-sharp@1.16.0(@types/node@22.18.13):
+  gatsby-sharp@1.16.1(@types/node@22.18.13):
     dependencies:
       sharp: 0.35.6(@types/node@22.18.13)
     transitivePeerDependencies:
       - '@types/node'
 
-  gatsby-source-contentful@8.17.0(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0):
+  gatsby-source-contentful@8.17.1(@types/node@22.18.13)(debug@4.4.3(supports-color@7.2.0))(gatsby-plugin-image@3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0))(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sharp@0.35.6(@types/node@22.18.13))(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       '@contentful/rich-text-react-renderer': 15.22.11(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -8768,11 +8770,11 @@ snapshots:
       contentful: 11.12.11(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
-      gatsby-plugin-image: 3.16.0(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
-      gatsby-plugin-sharp: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
-      gatsby-source-filesystem: 5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-plugin-image: 3.16.1(@babel/core@7.29.20(supports-color@7.2.0))(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
+      gatsby-plugin-sharp: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-source-filesystem: 5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0)
       is-online: 10.0.0
       json-stringify-safe: 5.0.1
       lodash: 4.18.1
@@ -8789,14 +8791,14 @@ snapshots:
       - react-dom
       - supports-color
 
-  gatsby-source-filesystem@5.16.0(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0):
+  gatsby-source-filesystem@5.16.1(patch_hash=88b01c28978da7c494046650337cf45d26564205314fdbc69ded4a7fd98f2333)(gatsby@packages+goatly)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       chokidar: 3.6.0
       file-type: 22.4.0(supports-color@7.2.0)
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
       mime: 3.0.0
       pretty-bytes: 5.6.0
       valid-url: 1.0.9
@@ -8804,17 +8806,17 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-transformer-json@5.16.0(gatsby@packages+goatly):
+  gatsby-transformer-json@5.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       bluebird: 3.7.2
       gatsby: link:packages/goatly
 
-  gatsby-transformer-remark@6.16.0(gatsby@packages+goatly)(supports-color@7.2.0):
+  gatsby-transformer-remark@6.16.1(gatsby@packages+goatly)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
-      gatsby-core-utils: 4.16.0(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
+      gatsby-core-utils: 4.16.1(patch_hash=cc41b502b75a49084b994f7ae3bba4eef7998dcba69eb260d79ed202d33656c0)(supports-color@7.2.0)
       gray-matter: 4.0.3
       hast-util-raw: 6.1.0
       hast-util-to-html: 7.1.3
@@ -8838,15 +8840,15 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gatsby-transformer-sharp@5.16.0(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
+  gatsby-transformer-sharp@5.16.1(@types/node@22.18.13)(gatsby-plugin-sharp@5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0))(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0):
     dependencies:
       '@babel/runtime': 7.29.20
       bluebird: 3.7.2
       common-tags: 1.8.2
       fs-extra: 11.4.1
       gatsby: link:packages/goatly
-      gatsby-plugin-sharp: 5.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
-      gatsby-plugin-utils: 4.16.0(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-plugin-sharp: 5.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
+      gatsby-plugin-utils: 4.16.1(@types/node@22.18.13)(gatsby@packages+goatly)(graphql@16.15.0)(supports-color@7.2.0)
       probe-image-size: 7.5.0(supports-color@7.2.0)
       semver: 7.8.6
       sharp: 0.35.6(@types/node@22.18.13)
@@ -8855,7 +8857,7 @@ snapshots:
       - graphql
       - supports-color
 
-  gatsby-transformer-yaml@5.16.0(gatsby@packages+goatly):
+  gatsby-transformer-yaml@5.16.1(gatsby@packages+goatly):
     dependencies:
       '@babel/runtime': 7.29.20
       gatsby: link:packages/goatly
