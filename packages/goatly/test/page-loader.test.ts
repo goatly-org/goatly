@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 vi.mock("virtual:goatly/async-requires", () => ({
   components: { "component---page": () => Promise.resolve({ default: () => null }) },
 }))
-vi.mock("virtual:goatly/match-paths", () => ({ default: [] }))
+vi.mock("virtual:goatly/match-paths", () => ({ default: { routes: [], pages: [] } }))
 vi.mock("virtual:goatly/not-found-pages", () => ({ default: [] }))
 
 const pageData = (path: string) => ({
@@ -57,7 +57,7 @@ describe("page loader: prefetching", () => {
     vi.doMock("virtual:goatly/async-requires", () => ({
       components: { "component---page": component },
     }))
-    vi.doMock("virtual:goatly/match-paths", () => ({ default: [] }))
+    vi.doMock("virtual:goatly/match-paths", () => ({ default: { routes: [], pages: [] } }))
     vi.doMock("virtual:goatly/not-found-pages", () => ({ default: [] }))
     vi.stubGlobal("__BASE_PATH__", "")
     vi.stubGlobal("__PATH_PREFIX__", "")
@@ -245,7 +245,7 @@ describe("page loader: 404 pages of site sections (notFoundPages)", () => {
     entries?: Array<{ prefix: string; path: string; source?: string }>
     /** pages with page-data (as the page-data `path`) */
     pages?: string[]
-    matchPaths?: Array<{ path: string; matchPath: string }>
+    routes?: Array<{ path: string; page: string }>
     production?: boolean
     basePath?: string
     pathPrefix?: string
@@ -255,7 +255,7 @@ describe("page loader: 404 pages of site sections (notFoundPages)", () => {
   async function setup({
     entries = DE,
     pages = ["/404.html", "/de/404.html", "/de/about/"],
-    matchPaths = [],
+    routes = [],
     production = false,
     basePath = "",
     pathPrefix = "",
@@ -264,7 +264,7 @@ describe("page loader: 404 pages of site sections (notFoundPages)", () => {
     vi.doMock("virtual:goatly/async-requires", () => ({
       components: { "component---page": () => Promise.resolve({ default: () => null }) },
     }))
-    vi.doMock("virtual:goatly/match-paths", () => ({ default: matchPaths }))
+    vi.doMock("virtual:goatly/match-paths", () => ({ default: { routes, pages: [] } }))
     vi.doMock("virtual:goatly/not-found-pages", () => ({ default: entries }))
     vi.stubGlobal("__BASE_PATH__", basePath)
     vi.stubGlobal("__PATH_PREFIX__", pathPrefix)
@@ -476,15 +476,14 @@ describe("page loader: 404 pages of site sections (notFoundPages)", () => {
   })
 
   it("production: matchPaths do not throw for paths with a literal %", async () => {
-    const { findPath, findMatchPath, grabMatchParams, loader, requests } = await setup({
+    const { findPath, grabMatchParams, loader, requests } = await setup({
       production: true,
       pages: ["/404.html", "/de/404.html", "/de/app/"],
-      matchPaths: [{ path: "/de/app/", matchPath: "/de/app/*" }],
+      routes: [{ path: "/de/app/*", page: "/de/app/" }],
     })
     expect(findPath("/de/app/x")).toBe("/de/app/")
     expect(grabMatchParams("/de/app/x/y", "/de/app/*")).toEqual({ "*": "x/y" })
     expect(() => findPath("/de/app/100%")).not.toThrow()
-    expect(() => findMatchPath("/de/app/100%")).not.toThrow()
     expect(grabMatchParams("/de/app/100%", "/de/app/*")).toEqual({})
     expect(() => findPath("/de/app/100%25")).not.toThrow()
     expect(() => grabMatchParams("/de/app/100%25", "/de/app/*")).not.toThrow()
@@ -602,5 +601,138 @@ describe("gatsby-config prefetch", () => {
     expect(normalizeConfig({ prefetch: "intent" }).prefetch).toBe("intent")
     expect(normalizeConfig({ prefetch: false }).prefetch).toBe(false)
     expect(() => normalizeConfig({ prefetch: "hover" })).toThrow(/"prefetch" in gatsby-config/)
+  })
+})
+
+describe("page loader: client-only routes over many static pages (the list is in files)", () => {
+  const url = (pagePath: string) => `/page-data/${pagePath}/page-data.json`
+  const LISTS = ["/page-data/match-paths/index.json", "/page-data/match-paths/part.json"]
+
+  async function setup({ lists = true } = {}) {
+    vi.resetModules()
+    vi.useFakeTimers()
+    vi.doMock("virtual:goatly/async-requires", () => ({
+      components: { "component---page": () => Promise.resolve({ default: () => null }) },
+    }))
+    vi.doMock("virtual:goatly/match-paths", () => ({
+      default: { routes: [{ path: "/docs/*", page: "/docs/", covers: true }], pages: null },
+    }))
+    vi.doMock("virtual:goatly/not-found-pages", () => ({ default: [] }))
+    vi.stubGlobal("__BASE_PATH__", "")
+    vi.stubGlobal("__PATH_PREFIX__", "")
+    vi.stubGlobal("navigator", {})
+    vi.stubEnv("NODE_ENV", "production")
+    const files: Record<string, unknown> = {
+      [url("docs")]: { ...pageData("/docs/"), matchPath: "/docs/*" },
+      [url("docs/a")]: pageData("/docs/a/"),
+      [url("docs/b")]: pageData("/docs/b/"),
+      "/chunk-map.json": {},
+      ...(lists ? { [LISTS[0]!]: [["docs/a", "part"]], [LISTS[1]!]: ["docs/a", "docs/b"] } : {}),
+    }
+    const requests: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (requested: string) => {
+        requests.push(requested)
+        return files[requested]
+          ? Response.json(files[requested])
+          : new Response("Not found", { status: 404 })
+      }),
+    )
+    const mod = await import("../src/runtime/loader")
+    const runBatches = async () => {
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(mod.PREFETCH_DELAY_MS)
+    }
+    return { ...mod, files, requests, runBatches }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("loads static pages and the route's page, and the lists once", async () => {
+    const { loader, findPath, requests } = await setup()
+    expect((await loader.loadPage("/docs/a/"))?.page.path).toBe("/docs/a/")
+    expect(requests).toEqual([...LISTS, url("docs/a")])
+    expect((await loader.loadPage("/docs/x/"))?.page.path).toBe("/docs/")
+    expect((await loader.loadPage("/docs/y/"))?.page.path).toBe("/docs/")
+    expect((await loader.loadPage("/docs/b"))?.page.path).toBe("/docs/b/")
+    expect(requests.slice(3)).toEqual([url("docs"), url("docs/b")])
+    expect(loader.loadPageSync("/docs/x")?.page.matchPath).toBe("/docs/*")
+    expect(findPath("/docs/x")).toBe("/docs/")
+    expect(loader.getResourceURLsForPathname("/docs/x")).toEqual([url("docs")])
+  })
+
+  it("needs no list for the page of the document", async () => {
+    const { loader, findPath, requests } = await setup()
+    const resources = await loader.resourcesFromPageData({
+      ...pageData("/docs/"),
+      matchPath: "/docs/*",
+    })
+    expect(loader.loadPageSync("/docs/x")).toBeUndefined()
+    loader.setPageResources("/docs/x", resources)
+    expect(findPath("/docs/x")).toBe("/docs/")
+    expect(await loader.loadPage("/docs/x")).toBe(resources)
+    expect(requests).toEqual([])
+  })
+
+  it("prefetches the right pages, a page of several links once", async () => {
+    const { loader, requests, runBatches } = await setup()
+    for (const p of ["/docs/a/", "/docs/x/", "/docs/y/"]) loader.enqueue(p)
+    await runBatches()
+    expect(requests.filter((r) => r !== "/chunk-map.json").sort()).toEqual(
+      [...LISTS, url("docs"), url("docs/a")].sort(),
+    )
+    const count = requests.length
+    expect((await loader.loadPage("/docs/z/"))?.page.path).toBe("/docs/")
+    expect((await loader.loadPage("/docs/a/"))?.page.path).toBe("/docs/a/")
+    loader.enqueue("/docs/w/")
+    await runBatches()
+    expect(requests).toHaveLength(count)
+  })
+
+  it("uses what a later batch prefetched, when its lookup was done by an earlier one", async () => {
+    const { loader, requests, runBatches } = await setup()
+    // (more links than a batch has)
+    for (const p of ["/docs/a/", "/docs/b/", "/1", "/2", "/docs/x/", "/docs/y/"]) loader.enqueue(p)
+    await runBatches()
+    const count = requests.length
+    expect((await loader.loadPage("/docs/x/"))?.page.path).toBe("/docs/")
+    expect(requests).toHaveLength(count)
+  })
+
+  it("prefetches nothing for a link that was hidden during the lookup, but can do so later", async () => {
+    const { loader, requests, runBatches, PREFETCH_DELAY_MS } = await setup()
+    const fetchMock = globalThis.fetch as any
+    const respond = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation(async (requested: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      return respond(requested)
+    })
+    const link = loader.enqueue("/docs/x/")
+    await vi.advanceTimersByTimeAsync(PREFETCH_DELAY_MS + 100)
+    link.abort()
+    await runBatches()
+    expect(requests).toEqual(LISTS)
+    loader.enqueue("/docs/x/")
+    await runBatches()
+    expect(requests).toContain(url("docs"))
+  })
+
+  it("without the lists: a page is found by its page-data, another URL has no answer yet", async () => {
+    const { loader, files, resolvePath, requests } = await setup({ lists: false })
+    expect((await loader.loadPage("/docs/a/"))?.page.path).toBe("/docs/a/")
+    // (null: navigation loads the document from the server)
+    expect(await loader.loadPage("/docs/x/")).toBeNull()
+    // the server answered with a 404 page: it is the route's
+    expect(await resolvePath("/docs/y/", true)).toBe(true)
+    expect((await loader.loadPage("/docs/y/"))?.page.path).toBe("/docs/")
+    // the failure isn't kept
+    files[LISTS[0]!] = [["docs/a", "part"]]
+    files[LISTS[1]!] = ["docs/a", "docs/b"]
+    expect((await loader.loadPage("/docs/x/"))?.page.path).toBe("/docs/")
+    expect(requests.at(-1)).toBe(LISTS[1])
   })
 })

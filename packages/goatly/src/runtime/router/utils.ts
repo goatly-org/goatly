@@ -13,14 +13,16 @@ const DYNAMIC_POINTS = 2
 const SPLAT_PENALTY = 1
 const ROOT_POINTS = 1
 
-function segmentize(uri: string): string[] {
-  // (trimmed without a regular expression: /\/+$/ backtracks on long runs of slashes)
+/** without slashes at the start and the end (no regular expression: `/\/+$/` is slow for many slashes) */
+export function trimSlashes(path: string): string {
   let start = 0
-  let end = uri.length
-  while (start < end && uri[start] === "/") start++
-  while (end > start && uri[end - 1] === "/") end--
-  return uri.slice(start, end).split("/")
+  let end = path.length
+  while (start < end && path[start] === "/") start++
+  while (end > start && path[end - 1] === "/") end--
+  return path.slice(start, end)
 }
+
+const segmentize = (uri: string): string[] => trimSlashes(uri).split("/")
 
 const isRootSegment = (s: string) => s === ""
 const isDynamic = (s: string) => paramRe.test(s)
@@ -51,21 +53,36 @@ export function match(path: string, uri: string): MatchResult | null {
   return r
 }
 
+type Picked<T> = (MatchResult & { route: T }) | null
+
 export function pick<T extends { path: string; default?: boolean }>(
   routes: T[],
   uri: string,
-): (MatchResult & { route: T }) | null {
-  let matched: (MatchResult & { route: T }) | null = null
+): Picked<T> {
+  return createPicker(routes)(uri)
+}
+
+/** `pick` for many URIs: ranks the routes and splits their paths once */
+export function createPicker<T extends { path: string; default?: boolean }>(
+  routes: T[],
+): (uri: string) => Picked<T> {
+  const ranked = rankRoutes(routes).map((route) => ({ route, segments: segmentize(route.path) }))
+  return (uri) => pickRanked(ranked, uri)
+}
+
+function pickRanked<T extends { path: string; default?: boolean }>(
+  ranked: Array<{ route: T; segments: string[] }>,
+  uri: string,
+): Picked<T> {
   let defaultRoute: T | undefined
   const [uriPathname] = uri.split("?")
   const uriSegments = segmentize(uriPathname!)
   const isRootUri = uriSegments[0] === ""
-  for (const route of rankRoutes(routes)) {
+  for (const { route, segments: routeSegments } of ranked) {
     if (route.default) {
       defaultRoute = route
       continue
     }
-    const routeSegments = segmentize(route.path)
     const params: Record<string, string> = {}
     const max = Math.max(uriSegments.length, routeSegments.length)
     let index = 0
@@ -92,13 +109,9 @@ export function pick<T extends { path: string; default?: boolean }>(
         break
       }
     }
-    if (!missed) {
-      matched = { route, params, uri: `/${uriSegments.slice(0, index).join("/")}` }
-      break
-    }
+    if (!missed) return { route, params, uri: `/${uriSegments.slice(0, index).join("/")}` }
   }
-  if (!matched && defaultRoute) return { route: defaultRoute, params: {}, uri }
-  return matched
+  return defaultRoute ? { route: defaultRoute, params: {}, uri } : null
 }
 
 export function resolve(to: string, base: string): string {

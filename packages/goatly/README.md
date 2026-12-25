@@ -51,6 +51,7 @@ Functions, adapters, Image CDN, Slices, or component shadowing:
   [collection route URLs](https://github.com/goatly-org/goatly/blob/develop/docs/differences.md#collection-route-urls)
 - [Links](https://github.com/goatly-org/goatly/blob/develop/docs/links.md)
 - [Typed GraphQL](https://github.com/goatly-org/goatly/blob/develop/docs/typed-graphql.md)
+- [Client-only routes](https://github.com/goatly-org/goatly/blob/develop/docs/client-only-routes.md)
 - [Multiple 404 pages](https://github.com/goatly-org/goatly/blob/develop/docs/not-found-pages.md)
 - [View transitions](https://github.com/goatly-org/goatly/blob/develop/docs/view-transitions.md)
 - [React Compiler](https://github.com/goatly-org/goatly/blob/develop/docs/react-compiler.md)

@@ -14,6 +14,8 @@ import {
   loader,
   normalizePagePath,
   onNotFoundPagesChange,
+  resolvePath,
+  setKnownPath,
   type PageData,
   type PageResources,
 } from "./loader"
@@ -529,6 +531,9 @@ export async function startClient() {
   const pagePath = /^\/offline-plugin-app-shell-fallback\/?$/.test(window.pagePath ?? "")
     ? undefined
     : window.pagePath
+  // (only for a 404 page, the page of the URL can take a request: see below. The server has no page
+  // for the URL then, so if the request fails, it is the client-only route's)
+  if (isNotFoundPagePath(pagePath)) await resolvePath(browserLoc.pathname, true)
   // the page of the URL: a client-only route's (production), else the URL's path
   const urlPage = normalizePagePath(findPath(browserLoc.pathname))
   const urlPath = normalizePagePath(notFoundLookupPath(browserLoc.pathname, __BASE_PATH__))
@@ -538,6 +543,7 @@ export async function startClient() {
   // a matchPath), or its section's 404 page (a host that serves another one, e.g. only /404.html)
   const toRoute = servedNotFound && urlPage !== urlPath
   const toSection = servedNotFound && !toRoute && !isNotFoundPageForUrl(pagePath!, here)
+  if (pagePath) setKnownPath(pagePath)
   const loadServed = async () => {
     const served = window.___pageData
       ? await loader.resourcesFromPageData(window.___pageData, servedNotFound)
@@ -559,6 +565,8 @@ export async function startClient() {
     resources = resolved ?? shown
   } else resources = await loadServed()
   if (!resources) resources = await loader.loadPage(here)
+  // (offline, the list of pages that tells a client-only route's URLs from pages may be missing)
+  if (!resources && (await resolvePath(here, true))) resources = await loader.loadPage(here)
   if (!resources) {
     console.error(`[goatly] page resources for ${browserLoc.pathname} not found`)
     return
