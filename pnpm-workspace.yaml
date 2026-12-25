@@ -43,6 +43,13 @@ minimumReleaseAge: 1440
 # (test/fixtures/offline) and its workbox-build 4 still ask for ^7.2.3; they only call `glob.sync`,
 # which glob 15 keeps (CommonJS export `sync`).
 #
+# domutils < 4.1.0 and parse5 7.0.0 to 8.1.0 have security advisories (Dependabot). gatsby-plugin-offline
+# and the gatsby-remark-* plugins pin cheerio 1.0.0-rc.12, which asks for domutils 3 and parse5 7 (as
+# does the latest cheerio). The newer majors are ESM only, with no top-level await, so CommonJS files
+# can `require` them. domutils 4 no longer re-exports domhandler's helpers (`isTag`, ...), which
+# css-select 5 and cheerio-select 2 call, so it is patched to do so. parse5 6 (hast-util-raw 6) is not
+# affected.
+#
 # sanitize-html < 2.18.2 has security advisories. gatsby-transformer-remark 6.16.1 pins 2.17.5.
 #
 # Peer dependency ranges (`:peer` overrides; pnpm 13 drops `peerDependencyRules`):
@@ -58,6 +65,8 @@ overrides:
   file-type: ^22.4.0
   sharp: ^0.35.6
   glob: ^15.0.3
+  domutils: ^4.1.2
+  parse5@7: ^8.1.1
   sanitize-html: ^2.19.0
   "gatsby:peer": "*"
   "react-helmet-async@1>react:peer": "^19.0.0"
@@ -66,6 +75,7 @@ overrides:
   "gatsby-plugin-react-helmet-async@1>react-dom:peer": "^19.0.0"
 
 patchedDependencies:
+  domutils@4.1.2: patches/domutils@4.1.2.patch
   gatsby-core-utils@4.16.1: patches/gatsby-core-utils@4.16.1.patch
   gatsby-source-filesystem@5.16.1: patches/gatsby-source-filesystem@5.16.1.patch
 
