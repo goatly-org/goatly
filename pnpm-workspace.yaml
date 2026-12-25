@@ -68,8 +68,8 @@ overrides:
   "gatsby-plugin-react-helmet-async@1>react-dom:peer": "^19.0.0"
 
 patchedDependencies:
-  gatsby-core-utils@4.16.0: patches/gatsby-core-utils@4.16.0.patch
-  gatsby-source-filesystem@5.16.0: patches/gatsby-source-filesystem@5.16.0.patch
+  gatsby-core-utils@4.16.1: patches/gatsby-core-utils@4.16.1.patch
+  gatsby-source-filesystem@5.16.1: patches/gatsby-source-filesystem@5.16.1.patch
 
 # Agent skills that dependencies ship (pnpm 12). pnpm links approved ones into .claude/skills, which
 # its own .gitignore there keeps out of git.
