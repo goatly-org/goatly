@@ -44,6 +44,15 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("---\n")).toEqual({ data: {}, body: "", source: "\n" })
   })
 
+  it("reads the opening fence with spaces and a language, in linear time", () => {
+    for (const fence of ["---", "--- \t", "---yaml", "--- yaml \t"])
+      expect(splitFrontmatter(`${fence}\ntitle: A\n---\n`).data).toEqual({ title: "A" })
+    const start = performance.now()
+    const file = `---${" ".repeat(200_000)}x`
+    expect(splitFrontmatter(file).body).toBe(file)
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it("loads YAML with the schema of gray-matter's js-yaml 3: dates, merge keys, YAML 1.1 tags", () => {
     const yaml = [
       "date: 2026-01-02T10:20:30Z",
