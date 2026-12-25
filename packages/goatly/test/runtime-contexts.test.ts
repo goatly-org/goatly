@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 
 vi.mock("virtual:goatly/renderer", () => ({ headMode: "hoist" }))
 vi.mock("virtual:goatly/async-requires", () => ({ components: {} }))
-vi.mock("virtual:goatly/match-paths", () => ({ default: [] }))
+vi.mock("virtual:goatly/match-paths", () => ({ default: { routes: [], pages: [] } }))
 vi.mock("virtual:goatly/not-found-pages", () => ({ default: [] }))
 
 // (defined by Vite in real builds)
