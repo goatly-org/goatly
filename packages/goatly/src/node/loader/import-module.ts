@@ -234,6 +234,37 @@ export function loadViteRolldown(): Promise<typeof Rolldown> {
   return viteRolldown
 }
 
+const ADAPTER_RE = /^(?:@[^/]+\/)?gatsby-adapter-[^/]+$/
+const ADAPTER_IMPORT = "\0goatly-adapter:"
+
+/**
+ * `import adapter from "gatsby-adapter-netlify"`, then `adapter()`, as Gatsby's docs show it for
+ * gatsby-config.ts. The package is CommonJS compiled from ESM: Node's default import of it is
+ * `module.exports`, not the function in its `default` (Gatsby compiles the config to CommonJS, where
+ * it is). Here the import is the function, with the exports as properties: `adapter.default()` works
+ * as well, which a config written for Node has to use.
+ */
+function adapterImports(): Rolldown.Plugin {
+  return {
+    name: "goatly:adapter-imports",
+    resolveId(id, _importer, { kind }) {
+      if (!ADAPTER_RE.test(id)) return null
+      // (require() gives module.exports, as in Node)
+      return kind === "import-statement" ? ADAPTER_IMPORT + id : { id, external: true }
+    },
+    load(id) {
+      if (!id.startsWith(ADAPTER_IMPORT)) return null
+      const name = JSON.stringify(id.slice(ADAPTER_IMPORT.length))
+      return `import exported from ${name}
+export * from ${name}
+export default typeof exported?.default === "function"
+  ? Object.assign((...args) => exported.default(...args), exported)
+  : exported
+`
+    },
+  }
+}
+
 async function bundleFile(
   file: string,
   options: ImportModuleOptions = {},
@@ -264,6 +295,8 @@ async function bundleFile(
     },
     external(id, importer) {
       if (id.startsWith("node:")) return true
+      if (importer?.startsWith(ADAPTER_IMPORT)) return true
+      if (ADAPTER_RE.test(id)) return false
       if (id.startsWith(".") || path.isAbsolute(id)) return false
       if (
         options.alias &&
@@ -274,6 +307,7 @@ async function bundleFile(
       return ID_RE.test(id) || !importer
     },
     plugins: [
+      adapterImports(),
       {
         name: "goatly:inject-file-scope-variables",
         transform: {

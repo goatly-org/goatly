@@ -25,6 +25,8 @@ export interface QueryWorkerData {
   sitePageNodes: boolean
   /** the main thread's plugin cache run (the worker's cache writes are committed with it) */
   cacheRun?: number
+  /** the plugins the site's adapter disabled */
+  disabledPlugins?: string[]
   /**
    * The heap budget (MB) of this worker, which its heap guard and the buffer's parking measure
    * against: on Bun, which has no heap limit per thread, and on Node when its share of the free
@@ -280,6 +282,7 @@ async function main(data: QueryWorkerData) {
       renderer: data.renderer,
       sitePageNodes: data.sitePageNodes,
       cacheRun: data.cacheRun,
+      disabledPlugins: data.disabledPlugins,
     })
     const control = data.control ? new Int32Array(data.control) : undefined
     /** the budget of a heap check that runs (one the main thread writes meanwhile applies next) */
