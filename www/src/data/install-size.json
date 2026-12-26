@@ -1,17 +1,17 @@
 {
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "npm": "10.9",
   "platform": "Linux x64",
   "gatsby": {
     "version": "5.16.2",
     "packages": 1340,
-    "bytes": 447081907,
+    "bytes": 447084217,
     "vulnerabilities": 56
   },
   "goatly": {
-    "version": "0.5.0",
+    "version": "0.6.0",
     "packages": 47,
-    "bytes": 57559946,
+    "bytes": 57512895,
     "vulnerabilities": 0
   }
 }

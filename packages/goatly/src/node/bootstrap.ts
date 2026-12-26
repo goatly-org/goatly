@@ -96,7 +96,7 @@ export const BOOTSTRAP_PHASES = [
 
 type BootstrapPhase = (typeof BOOTSTRAP_PHASES)[number]
 
-const GOATLY_VERSION = "0.5.0"
+const GOATLY_VERSION = "0.6.0"
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".jsx", ".wasm", ".json", ".tsx", ".ts"]
 
 async function loadEnvFiles(directory: string, command: string) {
