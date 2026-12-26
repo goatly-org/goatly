@@ -205,16 +205,12 @@ function attributeName(name, isSvg) {
     ],
   },
   {
-    name: "style values on the server (no px for CSS custom properties, no empty or boolean values)",
+    name: "style values on the server (no empty or boolean values)",
     file: "dist/server/escape.js",
     edits: [
       [
         "    if (v == null || v === false)\n      continue;\n",
         '    if (v == null || typeof v === "boolean" || v === "")\n      continue;\n',
-      ],
-      [
-        '    const value = typeof v === "number" && !UNITLESS_STYLE.test(key) && v !== 0 ? v + "px" : v;\n',
-        '    const value = typeof v === "number" && !key.startsWith("--") && !UNITLESS_STYLE.test(key) && v !== 0 ? v + "px" : v;\n',
       ],
     ],
   },
