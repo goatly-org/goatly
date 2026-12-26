@@ -1,6 +1,6 @@
 {
   "name": "@goatly/source-filesystem",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "gatsby-source-filesystem for goatly: the same File and Directory nodes and helpers, without chokidar 3, xstate, fs-extra, got or gatsby-core-utils",
   "keywords": [
     "gatsby-plugin",

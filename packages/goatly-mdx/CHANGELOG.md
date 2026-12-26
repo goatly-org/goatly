@@ -1,5 +1,19 @@
 # @goatly/mdx
 
+## 0.6.0
+
+### Patch Changes
+
+- [#302](https://github.com/goatly-org/goatly/pull/302) [`a484a06`](https://github.com/goatly-org/goatly/commit/a484a066aa1f4b287aa4ca58b9bb610b3e0cc8a9) Thanks [@Pyrax](https://github.com/Pyrax)! - Update dependencies: Vite 8.4.5, magic-string 1.5.3, js-yaml 5.6.1, devframe 1.6.0 and other patch releases.
+
+- [#283](https://github.com/goatly-org/goatly/pull/283) [`adbf886`](https://github.com/goatly-org/goatly/commit/adbf88689547746fa6623a8167f8ffc4e96d5b97) Thanks [@Pyrax](https://github.com/Pyrax)! - Update dependencies: Vite 8.4.4, magic-string 1.5.1, devframe 1.5.0 and smaller patch releases.
+
+- [#286](https://github.com/goatly-org/goatly/pull/286) [`5e28827`](https://github.com/goatly-org/goatly/commit/5e28827b216276dcff9aaeddb56613343fc91007) Thanks [@Pyrax](https://github.com/Pyrax)! - Read frontmatter with js-yaml 5, with the schema of gray-matter's js-yaml 3 as before: timestamps still become dates, and merge keys and the YAML 1.1 tags (`!!binary`, `!!omap`, `!!pairs`, `!!set`) still load.
+
+- [#307](https://github.com/goatly-org/goatly/pull/307) [`5dc2a5c`](https://github.com/goatly-org/goatly/commit/5dc2a5c245fded9cba5de938321d6b57b509079d) Thanks [@Pyrax](https://github.com/Pyrax)! - Match URL paths, layout names and the opening line of frontmatter in linear time, so that a very long run of slashes or spaces no longer slows them down.
+
+- [#294](https://github.com/goatly-org/goatly/pull/294) [`6291979`](https://github.com/goatly-org/goatly/commit/62919799e5dee1db9e71b3bde46e214e79ebdf0b) Thanks [@Pyrax](https://github.com/Pyrax)! - Update the page in develop when an MDX or Markdown file outside of the site's directory changes, such as the `docs/` of a monorepo.
+
 ## 0.5.0
 
 ### Minor Changes

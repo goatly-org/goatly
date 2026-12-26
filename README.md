@@ -39,7 +39,7 @@ with few or no changes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.2 installs 1,340 packages, 447 MB, with 56 npm audit vulnerabilities; goatly 0.5.0 installs 47 packages, 58 MB, with 0 vulnerabilities." />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.2 installs 1,340 packages, 447 MB, with 56 npm audit vulnerabilities; goatly 0.6.0 installs 47 packages, 58 MB, with 0 vulnerabilities." />
 </picture>
 
 ## Quick start

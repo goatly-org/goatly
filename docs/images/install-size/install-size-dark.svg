@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 124" width="760" height="124" role="img" aria-labelledby="t d">
-<title id="t">Install size: Gatsby 5.16.2 vs goatly 0.5.0</title>
-<desc id="d">Fresh npm install with react@18 and react-dom@18 on Linux x64. Gatsby 5.16.2: 1,340 packages, 447 MB, 56 npm audit vulnerabilities. goatly 0.5.0: 47 packages, 58 MB, 0 vulnerabilities.</desc>
+<title id="t">Install size: Gatsby 5.16.2 vs goatly 0.6.0</title>
+<desc id="d">Fresh npm install with react@18 and react-dom@18 on Linux x64. Gatsby 5.16.2: 1,340 packages, 447 MB, 56 npm audit vulnerabilities. goatly 0.6.0: 47 packages, 58 MB, 0 vulnerabilities.</desc>
 <style>
   text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; font-size: 13px; fill: #efefef; }
   .h { font-size: 12px; font-weight: 600; fill: #9c9c9c; }
@@ -10,7 +10,7 @@
   .f { font-size: 11px; fill: #9c9c9c; }
 </style>
   <text x="112" y="46.5" class="r" text-anchor="end">Gatsby 5.16.2</text>
-  <text x="112" y="74.5" class="r" text-anchor="end">goatly 0.5.0</text>
+  <text x="112" y="74.5" class="r" text-anchor="end">goatly 0.6.0</text>
   <text x="128" y="18" class="h">Packages installed</text>
   <path d="M129 32H257Q261 32 261 36V48Q261 52 257 52H129Z" fill="#9887ef"/>
   <text x="267" y="46.5" class="v">1,340</text>
@@ -29,5 +29,5 @@
   <text x="567" y="74.5" class="v">0</text>
   <path d="M560.5 28V84" stroke="#474747" stroke-width="1"/>
   <text x="112" y="112" class="f" text-anchor="end">Measured</text>
-  <text x="128" y="112" class="f">25 Dec 2026 · fresh npm install with react@18 and react-dom@18 · npm 10.9 · Linux x64</text>
+  <text x="128" y="112" class="f">26 Dec 2026 · fresh npm install with react@18 and react-dom@18 · npm 10.9 · Linux x64</text>
 </svg>

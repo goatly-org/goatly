@@ -1,6 +1,6 @@
 {
   "name": "@goatly/mdx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "MDX 3 for goatly: gatsby-plugin-mdx's Mdx nodes, options and templates, compiled once per change and cached",
   "keywords": [
     "gatsby",

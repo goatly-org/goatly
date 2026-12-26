@@ -520,9 +520,9 @@ it, so the "run page queries" step also contains rendering; its line shows the w
 ## Install size
 
 A fresh `npm install` into an empty project (`npm init -y`), with `react@18` and `react-dom@18`. The
-chart in the [README](../README.md) shows the newest run, of 25 December 2026:
+chart in the [README](../README.md) shows the newest run, of 26 December 2026:
 
-|                    | Gatsby 5.16.2 | goatly 0.5.0 |
+|                    | Gatsby 5.16.2 | goatly 0.6.0 |
 | ------------------ | ------------: | -----------: |
 | Packages installed |         1,340 |           47 |
 | Size               |        447 MB |        58 MB |

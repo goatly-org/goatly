@@ -71,8 +71,8 @@ goatly:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.5.0",
-    "@goatly/image": "^0.5.0"
+    "gatsby": "npm:goatly@^0.6.0",
+    "@goatly/image": "^0.6.0"
   }
 }
 ```
