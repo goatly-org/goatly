@@ -180,6 +180,24 @@ More: [Multiple 404 pages](/docs/not-found-pages/)
 
 <Feature>
 
+### View transitions
+
+The browser animates navigations between pages with its View Transition API. Elements with the same
+`view-transition-name` morph into each other, and CSS can slide back and forward the other way.
+
+```ts
+// gatsby-config.ts
+export default {
+  viewTransitions: true,
+}
+```
+
+More: [View transitions](/docs/view-transitions/)
+
+</Feature>
+
+<Feature>
+
 ### Catch-all routes on large sites
 
 A `matchPath` such as `/docs/*` can cover any number of pages. The app's JavaScript doesn't list them,

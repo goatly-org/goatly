@@ -97,14 +97,14 @@ function NavItem({ to, children }: { to: string; children: React.ReactNode }) {
 }
 ```
 
-|             |                                                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Takes**   | `to`, `state`, `replace`, `partiallyActive`, `prefetch`, `target`, and the handlers to chain: `onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`. A `ref` to merge is the second argument. |
-| **Returns** | `linkProps`, `href`, `isActive`, `isCurrent`, `isPartiallyCurrent`, `isExternal`, `location`                                                                                                                  |
+|             |                                                                                                                                                                                                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Takes**   | `to`, `state`, `replace`, `partiallyActive`, `prefetch`, [`viewTransition`](view-transitions.md#one-link-or-navigation), `target`, and the handlers to chain: `onClick`, `onMouseEnter`, `onMouseLeave`, `onFocus`, `onPointerDown`. A `ref` to merge is the second argument. |
+| **Returns** | `linkProps`, `href`, `isActive`, `isCurrent`, `isPartiallyCurrent`, `isExternal`, `location`                                                                                                                                                                                  |
 
 ### Every link: `<LinkProvider>`
 
-The provider sets defaults for `prefetch`, `activeClassName`, `activeStyle`, and `partiallyActive`,
+The provider sets defaults for `prefetch`, `viewTransition`, `activeClassName`, `activeStyle`, and `partiallyActive`,
 or a `component` that renders every `<Link>` below it. A `<Link>` that this component renders is the
 built-in one, so the component can wrap it. For example, to add a locale prefix:
 

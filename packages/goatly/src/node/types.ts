@@ -219,6 +219,8 @@ export interface NormalizedConfig extends Omit<GoatlyExtras, "notFoundPages"> {
   trailingSlash: "always" | "never" | "ignore"
   /** when `<Link>` prefetches pages (default: "viewport") */
   prefetch?: "viewport" | "intent" | false
+  /** client-side navigations run in a view transition (default: false) */
+  viewTransitions?: boolean
   polyfill: boolean
   jsxRuntime: "automatic" | "classic"
   jsxImportSource?: string

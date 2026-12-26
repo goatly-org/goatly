@@ -29,6 +29,7 @@ New here? Read [Installation](installation.md) and [Gatsby compatibility](compat
 | [Typed GraphQL](typed-graphql.md)           | TypeScript infers the results of queries from the site's schema.                |
 | [Client-only routes](client-only-routes.md) | Pages with a `matchPath`, and how they scale to large sites.                    |
 | [Multiple 404 pages](not-found-pages.md)    | One for each section of the site, e.g. for each language.                       |
+| [View transitions](view-transitions.md)     | Animate client-side navigations with the browser's View Transition API.         |
 | [React Compiler](react-compiler.md)         | Without Babel (experimental).                                                   |
 | [Logging](logging.md)                       | Send the output to the console, JSON, or a logger such as pino.                 |
 | [DevTools](devtools.md)                     | Look at the node datastore while `gatsby develop` runs, or at a saved `.cache`. |
@@ -48,6 +49,7 @@ New here? Read [Installation](installation.md) and [Gatsby compatibility](compat
 | [`examples/blog`](../examples/blog)                                                                                                                                 | A TypeScript and ESM site with Gatsby plugins from npm.                                                            |
 | [`examples/gallery`](../examples/gallery)                                                                                                                           | `gatsby-plugin-image` with `GatsbyImage` and `StaticImage`, `gatsby-plugin-sharp`, and `gatsby-transformer-sharp`. |
 | [`examples/gallery-libvips`](../examples/gallery-libvips)                                                                                                           | The gallery with `@goatly/image`.                                                                                  |
+| [`examples/view-transitions`](../examples/view-transitions)                                                                                                         | [View transitions](view-transitions.md) between pages.                                                             |
 | [`examples/benchmark`](../examples/benchmark), [`examples/benchmark-api`](../examples/benchmark-api), [`examples/benchmark-graphql`](../examples/benchmark-graphql) | The sites of the benchmarks.                                                                                       |
 
 ## Architecture

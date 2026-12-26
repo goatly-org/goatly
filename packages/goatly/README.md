@@ -58,6 +58,7 @@ Functions, adapters, Image CDN, Slices, or component shadowing:
 - [Typed GraphQL](https://github.com/goatly-org/goatly/blob/develop/docs/typed-graphql.md)
 - [Client-only routes](https://github.com/goatly-org/goatly/blob/develop/docs/client-only-routes.md)
 - [Multiple 404 pages](https://github.com/goatly-org/goatly/blob/develop/docs/not-found-pages.md)
+- [View transitions](https://github.com/goatly-org/goatly/blob/develop/docs/view-transitions.md)
 - [React Compiler](https://github.com/goatly-org/goatly/blob/develop/docs/react-compiler.md)
 - [Logging](https://github.com/goatly-org/goatly/blob/develop/docs/logging.md)
 - [Node datastores](https://github.com/goatly-org/goatly/blob/develop/docs/datastores.md)

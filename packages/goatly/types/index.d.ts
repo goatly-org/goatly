@@ -88,6 +88,15 @@ export type AvailableFeatures =
  */
 export type LinkPrefetch = boolean | "viewport" | "intent"
 
+/**
+ * goatly: whether a navigation runs in a view transition (`document.startViewTransition`):
+ * - `true`: yes, also when gatsby-config's `viewTransitions` is off
+ * - `false`: never
+ * - `{ types }`: yes, with these view transition types (`:active-view-transition-type()`) next to
+ *   the direction (`"forward"` or `"back"`); types that name a direction replace it
+ */
+export type ViewTransitionOption = boolean | { types?: string[] }
+
 export interface GatsbyLinkProps<TState = any> extends Omit<
   React.AnchorHTMLAttributes<HTMLAnchorElement>,
   "href" | "ref"
@@ -108,6 +117,11 @@ export interface GatsbyLinkProps<TState = any> extends Omit<
   to: string
   /** goatly: when the linked page is prefetched (default: the `LinkProvider`'s or gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /**
+   * goatly: run the navigation in a view transition (default: the `LinkProvider`'s or
+   * gatsby-config's `viewTransitions`)
+   */
+  viewTransition?: ViewTransitionOption
   getProps?: (props: {
     isCurrent: boolean
     isPartiallyCurrent: boolean
@@ -157,6 +171,7 @@ export interface UseLinkOptions<TState = any> {
   replace?: boolean
   partiallyActive?: boolean
   prefetch?: LinkPrefetch
+  viewTransition?: ViewTransitionOption
   /** Links with a `target` are left to the browser */
   target?: string
   onClick?: (event: React.MouseEvent<any>) => void
@@ -207,6 +222,8 @@ export interface LinkConfig {
   component?: React.ComponentType<any>
   /** Default `prefetch` of the links (instead of gatsby-config's `prefetch`) */
   prefetch?: LinkPrefetch
+  /** Default `viewTransition` of the links (instead of gatsby-config's `viewTransitions`) */
+  viewTransition?: ViewTransitionOption
   /** Default `activeClassName` of the links */
   activeClassName?: string
   /** Default `activeStyle` of the links */
@@ -700,6 +717,14 @@ export interface GatsbyConfig {
    * Nothing is prefetched for visitors with Save-Data or a 2G connection.
    */
   prefetch?: boolean | "viewport" | "intent"
+  /**
+   * goatly: client-side navigations to another page (`<Link>`, `navigate`, back and forward) run
+   * in a view transition (`document.startViewTransition`), with the type `"forward"` or `"back"`.
+   * The browser cross-fades the pages; CSS (`view-transition-name`, `::view-transition-*`) changes
+   * the animation. Default: `false`. The `viewTransition` option of a `<Link>`, `LinkProvider` or
+   * `navigate()` overrides it. Browsers without the View Transition API swap the page as before.
+   */
+  viewTransitions?: boolean
   /**
    * goatly: React Compiler, run with Oxc's Rust port instead of Babel (experimental; install
    * the `oxc-transform-react` package, and `react-compiler-runtime` for React 17/18). `true` compiles
