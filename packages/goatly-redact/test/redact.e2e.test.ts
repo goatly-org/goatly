@@ -240,7 +240,7 @@ describe("e2e: Redact", () => {
     expect(html).not.toContain("$RC")
   })
 
-  it("writes what React writes where Redact 0.3 differs (@goatly/redact's patches)", () => {
+  it("writes what React writes where Redact 0.5 differs (@goatly/redact's patches)", () => {
     const html = read("redact-fixes/index.html")
     // javascript: URLs are blocked
     expect(html).toContain(

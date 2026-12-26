@@ -40,7 +40,7 @@ export const REDACT_SPECIFIERS: Readonly<Record<string, string>> = {
 const REDACT_ENTRIES = [...new Set(Object.values(REDACT_SPECIFIERS))]
 
 export const REDACT_INSTALL_HINT =
-  "The renderer @goatly/redact renders with TanStack Redact: install it in the site (npm install @tanstack/redact@0.3.1)"
+  "The renderer @goatly/redact renders with TanStack Redact: install it in the site (npm install @tanstack/redact@0.5.1)"
 
 const packageRequire = createRequire(import.meta.url)
 const resolvedByRoot = new Map<string, Map<string, string>>()
