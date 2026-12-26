@@ -176,10 +176,10 @@ jobs:
     runs-on: avrea-macos-26-8-vcpu
     steps: *os-steps
 
-  # Whether a pull request changes what the prebuilt image addons are built or tested from: the
-  # image-prebuilt jobs skip pull requests that don't (the image job, which tests @goatly/image with
-  # an addon built against the system's libvips, still runs them). Pushes to develop and manual runs
-  # run them every time.
+  # Whether a pull request affects the prebuilt image addons (scripts/image-addon-changes.mjs): the
+  # image-prebuilt jobs skip pull requests that don't, like most dependency updates (the image job,
+  # which tests @goatly/image with an addon built against the system's libvips, still runs them).
+  # Pushes to develop and manual runs run them every time.
   changes:
     name: Changes
     if: github.event_name == 'pull_request'
@@ -190,20 +190,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - id: diff
         name: Does it change the image addon?
         env:
           BASE: ${{ github.base_ref }}
-        # @goatly/image but its Markdown and benchmarks, the example its tests use, the dependencies
-        # and this workflow
-        run: |
-          changed=$(git diff --name-only "origin/$BASE...HEAD")
-          if printf '%s\n' "$changed" | grep -vE '\.md$|^packages/goatly-image/bench/' |
-            grep -qE '^(packages/goatly-image/|examples/gallery-libvips/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.github/workflows/ci\.yml$)'; then
-            echo "image=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No change to the image addon: the image-prebuilt jobs are skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+        run: node scripts/image-addon-changes.mjs "origin/$BASE"
 
   # @goatly/image with an addon built from source against the system's libvips (from apt), as on
   # platforms without a prebuilt addon. The other jobs run the package's unit tests and skip the
@@ -279,7 +274,7 @@ jobs:
   # (the check fails if the addon loads one). win32-arm64-msvc and darwin-x64 are cross-compiled
   # (arch: build-native.mjs --arch) on x64 Windows and an arm64 Mac, which can't load them: they get
   # the header checks of prebuilt.mjs check, not the smoke check or the image tests.
-  # All of them on a pull request that changes the addon (see the changes job), on pushes to develop
+  # All of them on a pull request that affects the addon (see the changes job), on pushes to develop
   # and on manual runs. (macOS runners can be slow to get.)
   image-prebuilt:
     name: Image addon (${{ matrix.target }})

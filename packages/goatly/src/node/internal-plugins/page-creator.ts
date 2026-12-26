@@ -253,14 +253,15 @@ function getCollectionRouteParams(urlTemplate: string, urlPath: string) {
   const params: Record<string, string> = {}
   const cleaned = removeFileExtension(urlTemplate)
   const templateParts = cleaned.split("/")
-  const templateRegex = cleaned
-    .replace(/\./g, "\\.")
-    .replace(/(\{.*?\})/g, "(.+)")
-    .split("/")
   const urlParts = urlPath.split("/")
   templateParts.forEach((part, i) => {
     if (!part.includes("{") || !part.includes("}")) return
-    const match = urlParts[i]?.match(templateRegex[i]!)
+    // (the text around the fields is matched as it is: file names may have `+`, `(` or `[`)
+    const pattern = part
+      .split(/\{.*?\}/)
+      .map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("(.+)")
+    const match = urlParts[i]?.match(pattern)
     if (!match) return
     extractFieldWithoutUnion(part).forEach((k, j) => {
       params[k] = match[j + 1]!

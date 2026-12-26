@@ -55,18 +55,24 @@ export function MarkdownMemory({ title, note }: { title: string; note: string })
   )
 }
 
+const installRows = [
+  { name: "Packages", key: "packages" },
+  { name: "Size (MB)", key: "megabytes" },
+  { name: "npm audit vulnerabilities", key: "vulnerabilities" },
+] as const
+
 /** a chart for each number of an install */
 export function InstallSize() {
   return (
     <div className="chart-grid">
-      {INSTALL.map((row) => (
-        <Figure key={row.name} title={row.name}>
+      {installRows.map(({ name, key }) => (
+        <Figure key={key} title={name}>
           <Bars
             groups={[
               {
                 bars: [
-                  { series: "gatsby", name: "Gatsby", value: row.gatsby },
-                  { series: "goatly", name: "goatly", value: row.goatly },
+                  { series: "gatsby", name: "Gatsby", value: INSTALL.gatsby[key] },
+                  { series: "goatly", name: "goatly", value: INSTALL.goatly[key] },
                 ],
               },
             ]}

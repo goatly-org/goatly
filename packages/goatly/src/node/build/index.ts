@@ -24,7 +24,8 @@ import {
   startBundleProcess,
   type BuildStage,
 } from "./bundle-process"
-import { computeMatchPaths, getPageComponents } from "../vite/plugin"
+import { getPageComponents } from "../vite/plugin"
+import { computeMatchPaths, writeMatchPathPages } from "../match-paths"
 import { notFoundPagesManifest } from "../not-found-pages"
 import { generateHtmlPath, generatePageDataPath } from "../utils/paths"
 import { AssetResolver, manifestFingerprint, readManifest } from "./assets"
@@ -1218,6 +1219,7 @@ async function runBuild(
     path.join(program.cacheDir, "match-paths.json"),
     JSON.stringify(computeMatchPaths()),
   )
+  writeMatchPathPages(publicDir)
   writeFileIfChanged(
     path.join(program.cacheDir, "redirects.json"),
     JSON.stringify(store.getState().redirects),

@@ -41,7 +41,7 @@ const SCHEMA = CORE_SCHEMA.withTags(
  * `yaml` (gray-matter's language marker, which gatsby-plugin-mdx accepts). A byte order mark before
  * it is skipped.
  */
-const OPEN_RE = /^\uFEFF?---[ \t]*(?:yaml)?[ \t]*(?:\r?\n|$)/
+const OPEN_RE = /^\uFEFF?---(?:[ \t]*yaml)?[ \t]*(?:\r?\n|$)/
 
 /** the closing fence: the first line that is `---` (or YAML's document end marker, `...`) */
 const CLOSE_RE = /(?:^|\r?\n)(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/

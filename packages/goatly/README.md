@@ -17,9 +17,14 @@ with few or no changes.
   run unmodified.
 - **Build times:** Cold builds of a site with 21,022 pages take 44.2 s on Node.js and 35.7 s on Bun, against
   125.2 s with Gatsby 5.16.1. With nothing changed: 4.3 s and 3.1 s, against 23.6 s.
-- **Install size:** An install has 47 packages (54 MB) instead of 1,342 (443 MB).
+- **Install size:** An install has 47 packages instead of 1,340.
 - **Development:** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
   queries, hot updates without a reload, and Node.js or Bun.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/goatly-org/goatly/develop/docs/images/install-size/install-size-dark.svg" />
+  <img src="https://raw.githubusercontent.com/goatly-org/goatly/develop/docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.2 installs 1,340 packages, 447 MB, with 56 npm audit vulnerabilities; goatly 0.5.0 installs 47 packages, 58 MB, with 0 vulnerabilities." />
+</picture>
 
 How it was measured: [Benchmarks](https://github.com/goatly-org/goatly/blob/develop/docs/benchmarks.md).
 How seven real sites build with it: [goatly-monitor](https://goatly-org.github.io/goatly-monitor/).
@@ -51,6 +56,7 @@ Functions, adapters, Image CDN, Slices, or component shadowing:
   [collection route URLs](https://github.com/goatly-org/goatly/blob/develop/docs/differences.md#collection-route-urls)
 - [Links](https://github.com/goatly-org/goatly/blob/develop/docs/links.md)
 - [Typed GraphQL](https://github.com/goatly-org/goatly/blob/develop/docs/typed-graphql.md)
+- [Client-only routes](https://github.com/goatly-org/goatly/blob/develop/docs/client-only-routes.md)
 - [Multiple 404 pages](https://github.com/goatly-org/goatly/blob/develop/docs/not-found-pages.md)
 - [React Compiler](https://github.com/goatly-org/goatly/blob/develop/docs/react-compiler.md)
 - [Logging](https://github.com/goatly-org/goatly/blob/develop/docs/logging.md)

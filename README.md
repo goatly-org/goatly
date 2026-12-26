@@ -11,6 +11,7 @@
 [![CI](https://github.com/goatly-org/goatly/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/goatly-org/goatly/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![CodeQL](https://github.com/goatly-org/goatly/actions/workflows/codeql.yml/badge.svg?branch=develop)](https://github.com/goatly-org/goatly/actions/workflows/codeql.yml?query=branch%3Adevelop)
 [![Tested on 7 real sites](https://img.shields.io/badge/tested_on-7_real_sites-2ea44f)](https://goatly-org.github.io/goatly-monitor/)
+[![First-load JavaScript](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fbundle-size.json)](CONTRIBUTING.md#code-metrics)
 [![Node.js versions](https://img.shields.io/node/v/goatly)](docs/installation.md#requirements)
 [![MIT license](https://img.shields.io/npm/l/goatly)](LICENSE)
 
@@ -32,9 +33,14 @@ with few or no changes.
   run unmodified.
 - **Build times:** Cold builds are 2.8× faster than Gatsby's, and builds with nothing changed 5.4×
   ([measured](#performance) on 21,022 pages).
-- **Install size:** An install has 47 packages instead of 1,342.
+- **Install size:** An install has 47 packages instead of 1,340.
 - **Development:** TypeScript and ES modules in every `gatsby-*` file, React 18 and 19, typed GraphQL
   queries, hot updates without a reload, and Node.js or Bun.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
+  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.2 installs 1,340 packages, 447 MB, with 56 npm audit vulnerabilities; goatly 0.5.0 installs 47 packages, 58 MB, with 0 vulnerabilities." />
+</picture>
 
 ## Quick start
 
@@ -61,11 +67,6 @@ its defaults:
 | Warm build, nothing changed |   23.6 s |  **4.3 s** (5.4×) |  **3.1 s** (7.7×) |
 | Warm build, one post edited |   31.0 s |  **7.7 s** (4.0×) |  **6.0 s** (5.1×) |
 | Peak memory, cold build     | 4,245 MB |      **1,579 MB** |      **1,592 MB** |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/install-size/install-size-dark.svg" />
-  <img src="docs/images/install-size/install-size-light.svg" width="760" alt="A fresh npm install with React 18: Gatsby 5.16.1 installs 1,342 packages, 443 MB, with 69 npm audit vulnerabilities; goatly 0.4.0 installs 47 packages, 54 MB, with 0 vulnerabilities." />
-</picture>
 
 [Benchmarks](docs/benchmarks.md) has the method, sites with more than 100,000 pages, and data from REST
 and GraphQL APIs. [The build pipeline](docs/architecture-build-pipeline.md#why-it-is-faster) explains
@@ -104,13 +105,13 @@ to do instead of an unsupported feature.
 
 ## Documentation
 
-| Topic                 | Pages                                                                                                                                                                                                                                                             |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Get started           | [Installation](docs/installation.md), [Command line and environment variables](docs/cli.md), [Configuration](docs/configuration.md)                                                                                                                               |
-| Features              | [All features](https://goatlyjs.org/features/), [Links](docs/links.md), [Typed GraphQL](docs/typed-graphql.md), [Multiple 404 pages](docs/not-found-pages.md), [React Compiler](docs/react-compiler.md), [Logging](docs/logging.md), [DevTools](docs/devtools.md) |
-| Operations            | [Node datastores](docs/datastores.md), [Incremental builds in Docker](docs/docker.md)                                                                                                                                                                             |
-| Compatibility         | [Gatsby compatibility](docs/compatibility.md), [Differences from Gatsby](docs/differences.md), [Compatibility shims](docs/compatibility-shims.md)                                                                                                                 |
-| How it works, and why | [Architecture and decisions](docs/README.md#architecture), [Benchmarks](docs/benchmarks.md)                                                                                                                                                                       |
+| Topic                 | Pages                                                                                                                                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Get started           | [Installation](docs/installation.md), [Command line and environment variables](docs/cli.md), [Configuration](docs/configuration.md)                                                                                                                                                                                 |
+| Features              | [All features](https://goatlyjs.org/features/), [Links](docs/links.md), [Typed GraphQL](docs/typed-graphql.md), [Client-only routes](docs/client-only-routes.md), [Multiple 404 pages](docs/not-found-pages.md), [React Compiler](docs/react-compiler.md), [Logging](docs/logging.md), [DevTools](docs/devtools.md) |
+| Operations            | [Node datastores](docs/datastores.md), [Incremental builds in Docker](docs/docker.md)                                                                                                                                                                                                                               |
+| Compatibility         | [Gatsby compatibility](docs/compatibility.md), [Differences from Gatsby](docs/differences.md), [Compatibility shims](docs/compatibility-shims.md)                                                                                                                                                                   |
+| How it works, and why | [Architecture and decisions](docs/README.md#architecture), [Benchmarks](docs/benchmarks.md)                                                                                                                                                                                                                         |
 
 ## Packages
 
@@ -126,6 +127,10 @@ to do instead of an unsupported feature.
 | [`@goatly/devtools`](packages/goatly-devtools)                   | [![npm](https://img.shields.io/npm/v/@goatly/devtools?label=&color=555)](https://www.npmjs.com/package/@goatly/devtools)                   | A Vite DevTools panel for the node datastore, and its command line   |
 
 ## Quality
+
+[![Lines of core code](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fcore-code.json)](CONTRIBUTING.md#code-metrics)
+[![Lines of test code](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Ftest-code.json)](CONTRIBUTING.md#code-metrics)
+[![Functions with a complexity above 20](https://img.shields.io/endpoint?url=https%3A%2F%2Fgoatlyjs.org%2Fbadges%2Fcomplexity.json)](CONTRIBUTING.md#code-metrics)
 
 - **Tests:** More than 2,000 unit and end-to-end tests. Every push to `develop` runs them on five
   versions of Node.js, with Chromium for the browser tests, and builds the example sites on Bun.

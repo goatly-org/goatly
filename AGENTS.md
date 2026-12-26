@@ -61,8 +61,11 @@ package also needs a changeset (see "Versions and releases").
 - The website's own pages with text are MDX files in `www/src/pages`. A new feature gets an entry in
   `features.mdx`. The numbers of `benchmarks.mdx` are in `www/src/data/benchmarks.ts`, with their
   source.
+- The install size (the chart, its text in both READMEs, `docs/benchmarks.md`, the website) is written
+  by `scripts/install-size.mjs` in the release pull request: never edit these numbers by hand.
 - Every number in a README has its source in `docs/benchmarks.md` or in
-  [goatly-monitor](https://github.com/goatly-org/goatly-monitor).
+  [goatly-monitor](https://github.com/goatly-org/goatly-monitor). The badges for the code size, the
+  complexity and the bundle size are measured on each deployment ("Code metrics" in CONTRIBUTING.md).
 
 ## Versions and releases
 
@@ -87,8 +90,8 @@ package also needs a changeset (see "Versions and releases").
   the Version workflow (`scripts/version.mjs`, `changeset version`) opens or updates the release
   pull request (and every push to `develop` updates one that is open),
   which also updates `GOATLY_VERSION` (`packages/goatly/src/node/bootstrap.ts`), `GENERATOR`
-  (`packages/goatly/src/node/build/index.ts`) and the READMEs' install instructions; merging it
-  starts the Publish workflow. See CONTRIBUTING.md.
+  (`packages/goatly/src/node/build/index.ts`), the READMEs' install instructions, and the install
+  size; merging it starts the Publish workflow. See CONTRIBUTING.md.
 - Keep the release workflows' boundaries when changing them ("Keeping the release workflows safe"
   in CONTRIBUTING.md): no dependency code in a job with write or OIDC permissions, explicit
   permissions on every job, inputs through `env:` rather than `${{ }}` in `run:`, and the checks in
