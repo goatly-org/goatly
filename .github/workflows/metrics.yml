@@ -1,0 +1,44 @@
+name: Metrics
+
+# Compares the code metrics of a pull request with its base branch: the JavaScript a site ships, the
+# lines of source and test code, and the complexity of the functions ("Code metrics" in
+# CONTRIBUTING.md). The table is in the summary of the run. What got worse is a warning on the pull
+# request, and never fails the job. The badges in the README come from pages.yml.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  metrics:
+    name: Metrics
+    runs-on: starsling-ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # the merge commit of the pull request and its first parent, the base branch
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # with the script of the pull request, so that both are measured in the same way
+      - name: Measure the base branch
+        env:
+          BASE_DIR: ${{ runner.temp }}/base
+        run: |
+          git worktree add --detach "$BASE_DIR" HEAD^1
+          (cd "$BASE_DIR" && pnpm install --frozen-lockfile && pnpm build)
+          node scripts/metrics.mjs --root "$BASE_DIR" --json "$RUNNER_TEMP/base.json" > /dev/null
+      - name: Compare
+        run: node scripts/metrics.mjs --base "$RUNNER_TEMP/base.json" >> "$GITHUB_STEP_SUMMARY"

@@ -14,8 +14,8 @@ name: Pages
 #   and 2606:50c0:8003::153; and a CNAME record from www to goatly-org.github.io.
 # - The organization's Settings > Pages: verify goatlyjs.org, so that no other repository can use it.
 #
-# It runs on every push to develop that changes the site, the docs it shows, or the packages it is
-# built with, and by hand from the Actions tab.
+# It runs on every push to develop that changes the site, the docs it shows, the packages it is
+# built with, or what the badges measure, and by hand from the Actions tab.
 
 on:
   push:
@@ -25,6 +25,10 @@ on:
       - packages/**
       - docs/**
       - README.md
+      # the badges
+      - examples/blog/**
+      - examples/benchmark/bundle-size.mjs
+      - scripts/metrics.mjs
       - assets/brand/**
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
@@ -58,6 +62,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter www build
+      # https://goatlyjs.org/badges/*.json, which the badges of the README show through shields.io
+      # ("Code metrics" in CONTRIBUTING.md)
+      - name: Write the badges
+        run: node scripts/metrics.mjs --badges www/public/badges >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: www/public

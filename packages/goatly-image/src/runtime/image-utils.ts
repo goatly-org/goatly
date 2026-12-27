@@ -112,7 +112,7 @@ export function camelCase(value: string): string {
   if (!/[_\-\s]/.test(value) && value !== value.toUpperCase()) {
     return value.charAt(0).toLowerCase() + value.slice(1)
   }
-  return value.toLowerCase().replace(/[_\-\s]+(\w)/g, (_m, c: string) => c.toUpperCase())
+  return value.toLowerCase().replace(/[_\-\s]+([a-z\d]?)/g, (_m, c: string) => c.toUpperCase())
 }
 
 export const getSizes = (width: number, layout: Layout): string | undefined => {

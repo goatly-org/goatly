@@ -196,14 +196,24 @@ function panelSuite(runtime: "Node" | "Bun", port: number, browser: boolean) {
         // the dock
         const dock = await newPage(instance)
         await dock.page.setViewportSize({ width: 1400, height: 900 })
+        // DevTools loads its icons from the Iconify API: answer every request that leaves the
+        // develop server here, so the test needs no network and any other failed load still fails
+        await dock.page.route(
+          (url: URL) => url.origin !== origin,
+          (route: any) =>
+            route.fulfill({
+              contentType: "image/svg+xml",
+              headers: { "access-control-allow-origin": "*" },
+              body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>',
+            }),
+        )
         await dock.page.goto(`${origin}/__devtools/`)
         await dock.page.getByRole("button", { name: "Datastore" }).click()
         const summary = await panel.call(RPC.summary)
         const nodes = `${summary.nodes.toLocaleString("en-US")} nodes`
         const frame = dock.page.frameLocator('iframe[src*="__goatly-datastore"]')
         await expect.poll(() => frame.locator(".topbar").textContent()).toContain(nodes)
-        // (offline, DevTools' own Iconify icons fail to load)
-        expect(dock.errors.filter((e) => !/Failed to load resource: net::ERR_/.test(e))).toEqual([])
+        expect(dock.errors).toEqual([])
 
         // on its own, deep-linked
         const [thingId, otherId] = await idsOf("Thing")

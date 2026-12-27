@@ -74,6 +74,15 @@ export function blankStrings(code: string) {
 /** the 1-based line of an index in the code */
 export const lineOf = (code: string, index: number) => code.slice(0, index).split("\n").length
 
+/** whether every name in `{ … }` is a `type` name */
+const hasOnlyTypeNames = (names: string) =>
+  /^\{[^}]*\}$/.test(names) &&
+  names
+    .slice(1, -1)
+    .split(",")
+    .map((name) => name.trim())
+    .every((name) => !name || /^type\s+\w+(\s+as\s+\w+)?$/.test(name))
+
 /** the static imports and re-exports (`export … from`) of the code (comments stripped) */
 export const importsOf = (code: string) =>
   [
@@ -86,7 +95,7 @@ export const importsOf = (code: string) =>
       index: m.index,
       text: names ? `${kind} ${names} from "${specifier}"` : `import "${specifier}"`,
       // (`import type`, or only `type` names)
-      typeOnly: Boolean(type) || /^\{(\s*type\s+\w+(\s+as\s+\w+)?\s*,?)*\s*\}$/.test(names),
+      typeOnly: Boolean(type) || hasOnlyTypeNames(names),
       names,
       specifier,
       reexport: kind === "export",

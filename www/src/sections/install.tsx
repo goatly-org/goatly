@@ -4,12 +4,9 @@ import { Link } from "goatly"
 import { easeInOut, playInView } from "../components/in-view"
 import { link } from "../components/layout"
 import { container, nth, SectionHead } from "../components/section"
+import { INSTALL } from "../data/benchmarks"
 
-// measured as in docs/benchmarks.md#install-size: a fresh npm install with React 18 and npm audit
-// on 13 December 2026, of Gatsby 5.16.1 and goatly 0.4.0
-const MEASURED = { gatsby: "5.16.1", goatly: "0.4.0", on: "13 December 2026" }
-const GATSBY = { packages: 1342, megabytes: 443, vulnerabilities: 69 }
-const GOATLY = { packages: 47, megabytes: 54, vulnerabilities: 0 }
+const { gatsby: GATSBY, goatly: GOATLY } = INSTALL
 
 const between = (from: number, to: number, t: number) => from + (to - from) * t
 
@@ -55,8 +52,7 @@ function Tile({
   )
 }
 
-// One dot per package, 47 in a row: goatly's packages are the first row, Gatsby's fill 28 rows
-// and 26 dots of the next one.
+// One dot per package: goatly's packages are the first row, Gatsby's fill as many rows as they need.
 const COLUMNS = GOATLY.packages
 const FULL_ROWS = Math.floor(GATSBY.packages / COLUMNS)
 const REST = GATSBY.packages % COLUMNS
@@ -209,7 +205,7 @@ export function InstallSection() {
           </ul>
         </Tile>
 
-        {/* the number has a row of its own: it is wider while it counts (443 MB) */}
+        {/* the number has a row of its own: it is wider while it counts from Gatsby's */}
         <Tile timeline={sizeTimeline} duration={2000} className={card} style={nth(1)}>
           <p className="col-span-2 flex items-baseline gap-2">
             <span data-count="" className="stat-number tabular-nums">
@@ -238,8 +234,8 @@ export function InstallSection() {
         </Tile>
       </div>
       <p className="footnote">
-        A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {MEASURED.on}:
-        goatly {MEASURED.goatly} and Gatsby {MEASURED.gatsby}.{" "}
+        A fresh <code>npm install</code> with React 18 and <code>npm audit</code> on {INSTALL.on}:
+        goatly {GOATLY.version} and Gatsby {GATSBY.version}.{" "}
         <Link to="/docs/benchmarks/#install-size" className={link}>
           How it was measured
         </Link>

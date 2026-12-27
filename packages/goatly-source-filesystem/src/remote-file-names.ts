@@ -39,7 +39,7 @@ export function createFilePath(directory: string, filename: string, ext: unknown
 }
 
 const splitUri = (uri: string) =>
-  uri.match(/(?:([^:/?#]+):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?/)!
+  uri.match(/^(?:([^:/?#]+):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?/)!
 
 /** whether `value` is a URI (RFC 3986's syntax, ASCII only) */
 function isUri(value: string): boolean {

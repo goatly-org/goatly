@@ -24,7 +24,7 @@ import {
   type HistoryLocation,
   type NavigateOptions,
 } from "./history"
-import { match, pick, resolve, insertParams } from "./utils"
+import { match, pick, resolve, insertParams, trimSlashes } from "./utils"
 
 export { createHistory, createMemorySource, globalHistory, match, pick, resolve, insertParams }
 export type { HistoryLocation, NavigateOptions }
@@ -132,8 +132,6 @@ export function ServerLocation({ url, children }: { url: string; children?: Reac
   )
 }
 
-const stripSlashes = (str: string) => str.replace(/(^\/+|\/+$)/g, "")
-
 function createRoute(basepath: string) {
   return (element: ReactElement<any>) => {
     if (!element) return null
@@ -146,7 +144,7 @@ function createRoute(basepath: string) {
         path:
           from === "/"
             ? basepath
-            : `${stripSlashes(basepath)}/${stripSlashes(from ?? "")}`.replace(/^\/?/, "/"),
+            : `${trimSlashes(basepath)}/${trimSlashes(from ?? "")}`.replace(/^\/?/, "/"),
       }
     }
     if (props.default) return { value: element, default: true, path: basepath }
@@ -155,7 +153,7 @@ function createRoute(basepath: string) {
     const path =
       elementPath === "/"
         ? basepath
-        : `${stripSlashes(basepath)}/${stripSlashes(elementPath)}`.replace(/\/$/, "")
+        : `${trimSlashes(basepath)}/${trimSlashes(elementPath)}`.replace(/\/$/, "")
     return { value: element, default: false, path: path.startsWith("/") ? path : `/${path}` }
   }
 }
