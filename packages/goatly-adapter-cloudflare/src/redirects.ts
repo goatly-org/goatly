@@ -18,6 +18,13 @@ interface Rule {
   status: number
 }
 
+interface WantedRule extends Rule {
+  /** also where a file exists */
+  force: boolean
+  /** for warnings */
+  label: string
+}
+
 export interface RedirectsInput {
   /** the most specific path first */
   routes: RoutesManifest
@@ -63,18 +70,9 @@ function isClientOnly({ path, filePath }: StaticRoute, prefix: string): boolean 
   return trim(path.slice(prefix.length).replace(/\.html\/?$/, "")) !== trim(page)
 }
 
-/**
- * The rules of `_redirects`: the redirects of the site, and rewrites for client-only routes.
- *
- * Cloudflare follows a rule also where a file exists, while Gatsby's redirects (without `force`)
- * and client-only routes only apply when there is none. So a rule for `/app/*` needs one for each
- * file below `/app/` that rewrites it to itself. Rules that need more of them than Cloudflare
- * takes are left out, with a warning.
- */
-export function createRedirects(input: RedirectsInput): RedirectsResult {
-  const { routes, prefix, dropSlash } = input
-  const warnings: string[] = []
-  const wanted: Array<Rule & { force: boolean; label: string }> = []
+/** the rules the site asks for, and the paths of redirects that Cloudflare can't do, by reason */
+function collectRules({ routes, prefix, dropSlash }: RedirectsInput) {
+  const wanted: WantedRule[] = []
   const skipped = new Map<string, string[]>()
   for (const route of routes) {
     if (route.type === "redirect") {
@@ -97,18 +95,37 @@ export function createRedirects(input: RedirectsInput): RedirectsResult {
         label: `client-only route ${route.path.replace(/\*\/$/, "*")}`,
       })
   }
-  for (const [reason, paths] of skipped)
-    warnings.push(`Cloudflare's redirects don't support ${reason}: ${list(paths)}`)
+  return { wanted, skipped }
+}
 
-  const result: RedirectsResult = { static: [], dynamic: [], warnings }
-  if (!wanted.length) return result
-
+/** the URLs of all files */
+function urlsOfFiles({ routes, prefix, dropSlash }: RedirectsInput): Set<string> {
   const files = new Set<string>()
   for (const route of routes)
     if (route.type === "static")
       for (const url of urlsOf(route.filePath, prefix, dropSlash))
         if (!isPattern(url)) files.add(url)
+  return files
+}
 
+/**
+ * The rules of `_redirects`: the redirects of the site, and rewrites for client-only routes.
+ *
+ * Cloudflare follows a rule also where a file exists, while Gatsby's redirects (without `force`)
+ * and client-only routes only apply when there is none. So a rule for `/app/*` needs one for each
+ * file below `/app/` that rewrites it to itself. Rules that need more of them than Cloudflare
+ * takes are left out, with a warning.
+ */
+export function createRedirects(input: RedirectsInput): RedirectsResult {
+  const { prefix } = input
+  const { wanted, skipped } = collectRules(input)
+  const warnings = [...skipped].map(
+    ([reason, paths]) => `Cloudflare's redirects don't support ${reason}: ${list(paths)}`,
+  )
+  const result: RedirectsResult = { static: [], dynamic: [], warnings }
+  if (!wanted.length) return result
+
+  const files = urlsOfFiles(input)
   const taken = new Set(input.ownPaths)
   const free = {
     static: MAX_STATIC_REDIRECTS - input.ownPaths.filter((p) => !isPattern(p)).length,
@@ -143,7 +160,7 @@ export function createRedirects(input: RedirectsInput): RedirectsResult {
   }
 
   const dropped: string[] = []
-  const others: typeof wanted = []
+  const others: WantedRule[] = []
   for (const rule of wanted) {
     const [from, ...forms] = formsOf(rule.from)
     if (!add({ ...rule, from: from! }, rule.force)) {
