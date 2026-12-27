@@ -91,7 +91,7 @@ rule before it:
 /de/*      /de/404.html  404
 ```
 
-With gatsby-plugin-netlify, you can use `createRedirect({ fromPath: "/de/*", toPath: "/de/404.html",
-statusCode: 404 })` instead.
+With [an adapter](adapters.md) or gatsby-plugin-netlify, you can use
+`createRedirect({ fromPath: "/de/*", toPath: "/de/404.html", statusCode: 404 })` instead.
 
 With `pathPrefix`, the rules include it (`/prefix/de/*`).

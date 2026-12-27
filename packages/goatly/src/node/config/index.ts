@@ -146,6 +146,7 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
       ],
     }
   }
+  validateHosting(raw)
   return {
     ...raw,
     siteMetadata: { ...raw.siteMetadata },
@@ -164,6 +165,31 @@ export function normalizeConfig(raw: Record<string, any> = {}): NormalizedConfig
     headers: raw.headers ?? [],
     notFoundPages: raw.notFoundPages == null ? undefined : notFound.scopes,
   }
+}
+
+/** Stops the build on `headers` and an `adapter` that can't work */
+function validateHosting({ headers, adapter }: Record<string, any>) {
+  const validHeaders =
+    headers == null ||
+    (Array.isArray(headers) &&
+      headers.every(
+        (rule) =>
+          typeof rule?.source === "string" &&
+          Array.isArray(rule.headers) &&
+          rule.headers.every((h: any) => typeof h?.key === "string" && typeof h.value === "string"),
+      ))
+  if (!validHeaders)
+    reporter.panic(
+      `"headers" in gatsby-config must be a list of { source: "/path/*", headers: [{ key: "name", value: "value" }] }`,
+    )
+  if (typeof adapter === "function")
+    reporter.panic(
+      `"adapter" in gatsby-config is a function: call it, e.g. adapter: adapter() instead of adapter: adapter`,
+    )
+  if (adapter && (typeof adapter.name !== "string" || typeof adapter.adapt !== "function"))
+    reporter.panic(
+      `"adapter" in gatsby-config must be an object with a "name" and an "adapt" function`,
+    )
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -195,21 +221,19 @@ export function proxyToVite(proxy: unknown): Record<string, ProxyOptions> | unde
 
 /** Warns about gatsby-config options that goatly accepts but does not act on. */
 export function reportIgnoredConfig(config: NormalizedConfig) {
-  if (Array.isArray(config.headers) && config.headers.length) {
-    reporter.warn(
-      `The "headers" option in gatsby-config is ignored: goatly builds static files and has no adapters that could apply them. Set the headers in your host's configuration instead (e.g. a "_headers" file, netlify.toml or vercel.json).`,
-    )
-  }
-  if (config.adapter) {
-    reporter.warn(
-      `The "adapter" option in gatsby-config is ignored: goatly has no adapters. It builds a static site into public/, which any static host can serve; set headers and redirects in the host's configuration.`,
-    )
-  }
   if (config.graphqlTypegen) {
     reporter.warn(
       `The "graphqlTypegen" option in gatsby-config is ignored: goatly does not generate Gatsby's \`Queries\` types, so "${config.graphqlTypegen.typesOutputPath}" is not created or updated. Instead, queries written as graphql("...") calls are typed from the site's schema with gql.tada, and tags with QueryResult<"QueryName"> from "gatsby" (types in src/gatsby-graphql-env.d.ts) (see "Typed GraphQL" in the goatly README). For \`Queries\` types, run GraphQL Code Generator (@graphql-codegen/cli with the "typescript" and "typescript-operations" plugins) against the /___graphql endpoint of "gatsby develop".`,
     )
   }
+}
+
+/** Warns when nothing applies the `headers` of gatsby-config. */
+export function reportUnusedHeaders(config: NormalizedConfig) {
+  if (config.headers.length)
+    reporter.warn(
+      `The "headers" option in gatsby-config has no effect without an adapter for your host (the "adapter" option, e.g. gatsby-adapter-netlify). Add one, or set the headers in your host's configuration instead (e.g. a "_headers" file, netlify.toml or vercel.json).`,
+    )
 }
 
 export function readSitePackageJson(dir: string): Record<string, any> {

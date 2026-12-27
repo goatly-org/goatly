@@ -545,6 +545,8 @@ export interface LoadPluginsOptions {
   internalPluginsBefore: InternalPluginDefinition[]
   /** Creates the page creator plugin for a pages directory */
   createPageCreator: (options: Record<string, unknown>) => InternalPluginDefinition
+  /** names of plugins to leave out (the site's adapter does their work) */
+  disabledPlugins?: string[]
 }
 
 /**
@@ -577,7 +579,14 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<FlattenedPl
 
   for (const def of opts.internalPluginsBefore) await pushInternal(def)
 
-  const refs = await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)
+  const disabled = new Set(opts.disabledPlugins)
+  const refs = (await resolvePluginRefs(opts.plugins, rootDir, opts.siteMetadata)).filter((ref) => {
+    if (!disabled.has(ref.info.name)) return true
+    reporter.warn(
+      `The plugin "${ref.info.name}" is disabled: the site's adapter does its work. Remove it from your plugins.`,
+    )
+    return false
+  })
   checkShadowing(refs, rootDir)
   checkRunsAs(refs)
   // (before any plugin's gatsby-node is loaded: it may require a replaced package)
