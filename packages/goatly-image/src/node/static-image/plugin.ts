@@ -165,9 +165,7 @@ async function imageData(
  * build, when the browser requests them in develop.
  */
 export function staticImagePlugin(options: StaticImagePluginOptions): Plugin {
-  const importRe = new RegExp(
-    `["'](${[...IMAGE_MODULES].map((m) => m.replace(/[/]/g, `\\/`)).join(`|`)})["']`,
-  )
+  const importRe = new RegExp(`["'](${[...IMAGE_MODULES].join(`|`)})["']`)
   return {
     name: `goatly-image:static-image`,
     enforce: `pre`,

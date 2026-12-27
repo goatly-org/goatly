@@ -13,7 +13,7 @@ run them yourself.
 | [Data from a GraphQL API](#data-from-a-graphql-api) | A site with nine content types, before and after an optimization | 98,862 pages in 54.4 s on Node                                             |
 | [Little memory](#little-memory-the-adaptive-pool)   | The same site in containers of 1–4 GB                            | 30,000 pages in 24–30 s with 1 GB                                          |
 | [Page queries](#page-queries)                       | The query engine alone                                           | 50,001 pages in 7.4 s on Node                                              |
-| [Install size](#install-size)                       | `npm install` of Gatsby and goatly                               | 1,342 packages and 443 MB with Gatsby, 47 and 54 MB with goatly            |
+| [Install size](#install-size)                       | `npm install` of Gatsby and goatly                               | 1,340 packages and 447 MB with Gatsby, 47 and 58 MB with goatly            |
 
 How real sites build, release by release, is in
 [goatly-monitor](https://goatly-org.github.io/goatly-monitor/). Which datastore fits a site is in
@@ -520,13 +520,13 @@ it, so the "run page queries" step also contains rendering; its line shows the w
 ## Install size
 
 A fresh `npm install` into an empty project (`npm init -y`), with `react@18` and `react-dom@18`. The
-chart in the [README](../README.md) shows the newest run, of 13 December 2026:
+chart in the [README](../README.md) shows the newest run, of 25 December 2026:
 
-|                    | Gatsby 5.16.1 | goatly 0.4.0 |
+|                    | Gatsby 5.16.2 | goatly 0.5.0 |
 | ------------------ | ------------: | -----------: |
-| Packages installed |         1,342 |           47 |
-| Size               |        443 MB |        54 MB |
-| Vulnerabilities    |            69 |            0 |
+| Packages installed |         1,340 |           47 |
+| Size               |        447 MB |        58 MB |
+| Vulnerabilities    |            56 |            0 |
 
 The run with all the details is of 7 December 2026, with npm 10.9 on Node 22.23 (Linux x64) and
 goatly 0.3.1:
@@ -559,5 +559,6 @@ npm init -y && npm install gatsby@5.16.1 react@18 react-dom@18 && npm audit
 npm init -y && npm install goatly@0.3.1 react@18 react-dom@18 && npm audit
 ```
 
-The package count is npm's `added … packages`. The sizes are `du -sb --apparent-size node_modules`
-and `du -sB1 node_modules`.
+The package count is npm's `added … packages`. The sizes are the sum of the file sizes in
+`node_modules` (1 MB is 1,000,000 bytes), and `du -sB1 node_modules`. `node scripts/install-size.mjs`
+measures the latest versions and writes the numbers of the newest run here and to the chart.

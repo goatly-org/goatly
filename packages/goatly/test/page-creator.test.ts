@@ -214,6 +214,26 @@ describe("collection route URLs that differ from Gatsby's", () => {
   })
 })
 
+describe("collection route params", () => {
+  it("come from file names with characters that are special in regular expressions", async () => {
+    freshState()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatly-route-params-"))
+    for (const name of ["c++-{Post.title}.tsx", "(v1)-{Post.title}.tsx"])
+      fs.writeFileSync(path.join(dir, name), "export default () => null\n")
+    const createPage = vi.fn()
+    const graphql = async () => ({ data: { allPost: { nodes: [{ id: "1", title: "A" }] } } })
+    const reporter = { panic: vi.fn(), panicOnBuild: vi.fn() }
+    const plugin: any = createPageCreatorPlugin({ path: dir })
+    await plugin.module.createPages({ actions: { createPage }, graphql, reporter })
+    const params = createPage.mock.calls.map(([page]) => [page.path, page.context.__params])
+    expect(Object.fromEntries(params)).toEqual({
+      "/c++-a/": { title: "a" },
+      "/(v1)-a/": { title: "a" },
+    })
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 // the errors of Gatsby's page creator, instead of wrong URLs or raw GraphQL errors
 describe("page creator errors", () => {
   it("checks collection route file names and gatsbyPath arguments", () => {

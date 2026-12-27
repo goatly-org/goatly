@@ -15,8 +15,13 @@ name: Version
 #                  ends there. Then it installs the root's devDependencies (changesets, oxfmt) and
 #                  runs scripts/version.mjs, with read permissions only. Its changes leave the job
 #                  as a patch, the only thing the other jobs take from it
+#   install-size   for a full release, builds and packs goatly with the new version, and measures an
+#                  install of it and of Gatsby (scripts/install-size.mjs), with read permissions only:
+#                  the packages' install scripts run here. If it fails, the pull request keeps the
+#                  numbers of the release before
 #   pull-request   checks the patch and applies it (scripts/release-pr.mjs: only the changes a
-#                  release makes, or it fails), then pushes the branch and opens or updates the pull
+#                  release makes, or it fails), writes the install size from the numbers of the
+#                  job before, which it checks too, then pushes the branch and opens or updates the pull
 #                  request, with a title and description made from the checked changes. For a push
 #                  it only updates: if the pull request was merged or closed meanwhile, it pushes
 #                  nothing. It installs and runs nothing from the repository's dependencies, so none
@@ -137,10 +142,68 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  pull-request:
-    name: Open or update the release pull request
+  install-size:
+    name: Measure the install size
     needs: version
     if: needs.version.outputs.changed == 'true'
+    runs-on: starsling-ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      size: ${{ steps.measure.outputs.size }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-pr
+          path: ${{ runner.temp }}/release-pr
+      # (a prerelease has a hyphen in its version: isPrerelease in scripts/release-lib.mjs)
+      - id: release
+        name: Apply the new versions
+        run: |
+          git apply --whitespace=nowarn "$RUNNER_TEMP/release-pr/release.patch"
+          version=$(jq -r .version packages/goatly/package.json)
+          case "$version" in
+            *-*) echo "$version is a prerelease: not measured" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "full=true" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - if: steps.release.outputs.full
+        uses: pnpm/action-setup@v6
+      # npm 10, as in the earlier measurements (no caches: see the version job)
+      - if: steps.release.outputs.full
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - if: steps.release.outputs.full
+        name: Build and pack goatly
+        run: |
+          pnpm install --frozen-lockfile --filter goatly
+          pnpm --filter goatly build
+          pnpm --filter goatly pack --pack-destination "$RUNNER_TEMP/pack"
+      # Gatsby is measured once a day: the numbers of an earlier run are on the release branch
+      - id: measure
+        if: steps.release.outputs.full
+        name: Measure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          earlier="$RUNNER_TEMP/earlier.json"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$GITHUB_REPOSITORY/contents/www/src/data/install-size.json?ref=$BRANCH" > "$earlier" \
+            || cp www/src/data/install-size.json "$earlier"
+          node scripts/install-size.mjs measure "$RUNNER_TEMP/install-size.json" \
+            --package "$RUNNER_TEMP"/pack/goatly-*.tgz --reuse "$earlier"
+          echo "size=$(jq -c . "$RUNNER_TEMP/install-size.json")" | tee -a "$GITHUB_STEP_SUMMARY" >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: Open or update the release pull request
+    needs: [version, install-size]
+    # (also when the install size could not be measured)
+    if: ${{ !cancelled() && needs.version.outputs.changed == 'true' }}
     runs-on: starsling-ubuntu-26.04
     permissions:
       contents: write
@@ -162,6 +225,15 @@ jobs:
       - id: check
         name: Check and apply the patch
         run: node scripts/release-pr.mjs "$RUNNER_TEMP/release-pr/release.patch" --pr-body "$RUNNER_TEMP/pr-body.md"
+      # (after the check, which knows only a release's own changes; the numbers are checked here)
+      - name: Write the install size
+        if: needs.install-size.outputs.size != ''
+        env:
+          SIZE: ${{ needs.install-size.outputs.size }}
+        run: |
+          printf '%s' "$SIZE" > "$RUNNER_TEMP/install-size.json"
+          node scripts/install-size.mjs write "$RUNNER_TEMP/install-size.json"
+          git add --update
       # A push only updates the pull request: if it was merged or closed since the version job
       # looked, nothing is pushed and none is opened.
       - id: pr
@@ -203,7 +275,7 @@ jobs:
             echo
             echo "---"
             echo
-            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, weekly and by hand, from \`$BASE\` when it has changesets, and on every push to \`$BASE\` while this pull request is open: it checked that the commit only makes a release's changes (versions, changelogs, changesets). It started CI on this branch: its checks show here."
+            echo "Updated by the [Version workflow]($RUN_URL) for $GITHUB_SHA, weekly and by hand, from \`$BASE\` when it has changesets, and on every push to \`$BASE\` while this pull request is open: it checked that the commit only makes a release's changes (versions, changelogs, changesets, and the install size). It started CI on this branch: its checks show here."
           } >> "$body"
           if [ -n "$NUMBER" ]; then
             url=$(gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" -f title="$TITLE" -F body=@"$body" --jq .html_url)
@@ -216,7 +288,8 @@ jobs:
   ci:
     name: Start CI on the release branch
     needs: pull-request
-    if: needs.pull-request.outputs.pushed == 'true'
+    # (!cancelled(): also when the install size, which pull-request needs, could not be measured)
+    if: ${{ !cancelled() && needs.pull-request.outputs.pushed == 'true' }}
     runs-on: starsling-ubuntu-26.04
     permissions:
       # workflow_dispatch, and nothing else: this job checks out and runs nothing

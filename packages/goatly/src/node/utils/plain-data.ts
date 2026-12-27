@@ -52,6 +52,13 @@ export function plainData(value: unknown): { value: unknown; lossy: boolean } {
 }
 
 /**
+ * `object[key]`, unless it is inherited: merging into an inherited object (`Object.prototype` for
+ * a key named `__proto__`) would change every object of the process
+ */
+const ownValue = (object: Record<string, unknown>, key: string): unknown =>
+  Object.hasOwn(object, key) ? object[key] : undefined
+
+/**
  * `sent` (plain data, see plainData) over `own`: what the sender had wins, what it left out (code)
  * stays as it is here. Objects and arrays are merged by key and index; a value here that isn't
  * plain data (a function, a class instance) stays when the sent one is an object or array – the
@@ -61,7 +68,9 @@ export function overlayPlainData(own: unknown, sent: unknown): unknown {
   if (sent === undefined) return own
   if (isPlainObject(own) && isPlainObject(sent)) {
     const out: Record<string, unknown> = { ...own }
-    for (const [key, item] of Object.entries(sent)) out[key] = overlayPlainData(own[key], item)
+    for (const [key, item] of Object.entries(sent)) {
+      if (key !== "__proto__") out[key] = overlayPlainData(ownValue(own, key), item)
+    }
     return out
   }
   if (Array.isArray(own) && Array.isArray(sent))
@@ -88,7 +97,8 @@ export function overlayPlainDataInto(target: object, sent: unknown): void {
     (isPlainObject(own) && isPlainObject(item)) || (Array.isArray(own) && Array.isArray(item))
   if (isPlainObject(target) && isPlainObject(sent)) {
     for (const [key, item] of Object.entries(sent)) {
-      const own = target[key]
+      if (key === "__proto__") continue
+      const own = ownValue(target, key)
       if (merge(own, item)) overlayPlainDataInto(own as object, item)
       else target[key] = overlayPlainData(own, item)
     }

@@ -38,11 +38,20 @@ export function patchBindings(source) {
   if (!vaList.test(s)) throw new Error(`libvips bindings: no "pub type va_list"`)
   s = s.replace(vaList, "pub type va_list = *mut ::std::os::raw::c_char;")
   // bindgen's checks of Linux's struct sizes and offsets
-  const checks =
-    /#\[allow\(clippy::unnecessary_operation, clippy::identity_op\)\]\nconst _: \(\) = \{\n.*?\n\};\n/gs
-  const count = s.match(checks)?.length ?? 0
-  if (count === 0) throw new Error("libvips bindings: no layout checks to remove")
-  return s.replace(checks, "")
+  const checkStart =
+    "#[allow(clippy::unnecessary_operation, clippy::identity_op)]\nconst _: () = {\n"
+  const checkEnd = "\n};\n"
+  let kept = ""
+  let pos = 0
+  for (;;) {
+    const start = s.indexOf(checkStart, pos)
+    const end = start === -1 ? -1 : s.indexOf(checkEnd, start + checkStart.length)
+    if (end === -1) break
+    kept += s.slice(pos, start)
+    pos = end + checkEnd.length
+  }
+  if (pos === 0) throw new Error("libvips bindings: no layout checks to remove")
+  return kept + s.slice(pos)
 }
 
 /**
