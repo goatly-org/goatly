@@ -48,7 +48,7 @@ On this page:
 | Server-side rendering (SSR)      | Not supported | A page that exports `getServerData` fails the build.                            |
 | Slices                           | Not supported | A page that renders `<Slice>` fails the build.                                  |
 | Gatsby Functions                 | Not supported |                                                                                 |
-| Adapters                         | Not supported | The build is a folder of static files for any host.                             |
+| Adapters                         | Supported     | For static files, e.g. `gatsby-adapter-netlify`. See [Adapters](adapters.md).   |
 | React 18                         | Supported     |                                                                                 |
 | React 19                         | Supported     |                                                                                 |
 | Node.js                          | Supported     | 22 (≥ 22.22.3), 24 (≥ 24.11.1), or newer.                                       |
@@ -107,25 +107,25 @@ Actions follow Gatsby's semantics and restrictions: owner checks, type ownership
 unchanged digests, cascading `onCreateNode` and `onCreatePage`, the deletion of stale nodes by their
 root ancestor, and the actions that only some APIs may call.
 
-| Action                                                | Status        | Notes                                                                 |
-| ----------------------------------------------------- | ------------- | --------------------------------------------------------------------- |
-| `createNode`, `deleteNode`, `touchNode`               | Supported     |                                                                       |
-| `createNodeField`, `createParentChildLink`            | Supported     |                                                                       |
-| `createPage`, `deletePage`                            | Supported     |                                                                       |
-| `createRedirect`                                      | Supported     | Redirects in the browser, as in Gatsby.                               |
-| `createTypes`, `createFieldExtension`                 | Supported     |                                                                       |
-| `addThirdPartySchema`, `printTypeDefinitions`         | Supported     |                                                                       |
-| `createResolverContext`                               | Supported     |                                                                       |
-| `createJobV2`                                         | Supported     | Runs `gatsby-worker` jobs. See [Jobs](differences.md#jobs).           |
-| `setPluginStatus`                                     | Supported     | Kept between runs. See [Plugin status](differences.md#plugin-status). |
-| `setRequestHeaders`                                   | Supported     |                                                                       |
-| `enableStatefulSourceNodes`                           | Supported     |                                                                       |
-| `setWebpackConfig`, `replaceWebpackConfig`            | Partly        | As for `onCreateWebpackConfig`.                                       |
-| `setBabelOptions`, `setBabelPlugin`, `setBabelPreset` | Partly        | As for `onCreateBabelConfig`.                                         |
-| `createSlice`                                         | Not supported | Logs a warning.                                                       |
-| `createJob`, `setJob`, `endJob`                       | No effect     | The deprecated Jobs API v1.                                           |
-| `unstable_createNodeManifest`                         | No effect     | Was for previews in Gatsby Cloud.                                     |
-| `addRemoteFileAllowedUrl`, `addGatsbyImageSourceUrl`  | No effect     | Were for Image CDN.                                                   |
+| Action                                                | Status        | Notes                                                                     |
+| ----------------------------------------------------- | ------------- | ------------------------------------------------------------------------- |
+| `createNode`, `deleteNode`, `touchNode`               | Supported     |                                                                           |
+| `createNodeField`, `createParentChildLink`            | Supported     |                                                                           |
+| `createPage`, `deletePage`                            | Supported     |                                                                           |
+| `createRedirect`                                      | Supported     | Redirects in the browser, and on the host with an [adapter](adapters.md). |
+| `createTypes`, `createFieldExtension`                 | Supported     |                                                                           |
+| `addThirdPartySchema`, `printTypeDefinitions`         | Supported     |                                                                           |
+| `createResolverContext`                               | Supported     |                                                                           |
+| `createJobV2`                                         | Supported     | Runs `gatsby-worker` jobs. See [Jobs](differences.md#jobs).               |
+| `setPluginStatus`                                     | Supported     | Kept between runs. See [Plugin status](differences.md#plugin-status).     |
+| `setRequestHeaders`                                   | Supported     |                                                                           |
+| `enableStatefulSourceNodes`                           | Supported     |                                                                           |
+| `setWebpackConfig`, `replaceWebpackConfig`            | Partly        | As for `onCreateWebpackConfig`.                                           |
+| `setBabelOptions`, `setBabelPlugin`, `setBabelPreset` | Partly        | As for `onCreateBabelConfig`.                                             |
+| `createSlice`                                         | Not supported | Logs a warning.                                                           |
+| `createJob`, `setJob`, `endJob`                       | No effect     | The deprecated Jobs API v1.                                               |
+| `unstable_createNodeManifest`                         | No effect     | Was for previews in Gatsby Cloud.                                         |
+| `addRemoteFileAllowedUrl`, `addGatsbyImageSourceUrl`  | No effect     | Were for Image CDN.                                                       |
 
 ## GraphQL
 
@@ -205,7 +205,7 @@ goatly builds the schema of Gatsby 5.
 | `proxy`, `developMiddleware`                                 | Supported | In develop. `proxy` goes through Vite's `server.proxy`.               |
 | `flags`, `polyfill`                                          | No effect |                                                                       |
 | `partytownProxiedURLs`                                       | No effect |                                                                       |
-| `headers`, `adapter`                                         | No effect | Logs a warning. Set headers in the host's configuration.              |
+| `adapter`, `headers`                                         | Supported | See [Adapters](adapters.md). `headers` needs an adapter.              |
 | `graphqlTypegen`                                             | No effect | Logs a warning. goatly has [typed queries](typed-graphql.md) instead. |
 | `vite`, `datastore`, `prefetch`, `notFoundPages`, and others | Added     | See [Configuration](configuration.md).                                |
 
@@ -277,7 +277,6 @@ prefetched pages offline.
 | `getServerData` (SSR)                   | The build fails, with steps to migrate the page.                                                                             | Move the data into the page query, or load it in the browser.                                        |
 | `defer: true` (DSG)                     | The page is built with all others.                                                                                           | Nothing.                                                                                             |
 | Gatsby Functions (`src/api`)            | Nothing.                                                                                                                     | Use the functions of your host.                                                                      |
-| `adapter`, `headers`                    | Logs a warning.                                                                                                              | Set headers and redirects in your host's configuration.                                              |
 | Image CDN                               | `RemoteFile` fields are [processed by the build](compatibility-shims.md#remotefile).                                         | Nothing.                                                                                             |
 | Component shadowing of themes           | The build stops, with steps to migrate.                                                                                      | [Turn the theme into a local plugin](#replace-component-shadowing).                                  |
 | Slices                                  | `createSlice` logs a warning. A page with `<Slice>` fails the build.                                                         | [Render the component directly](#replace-slices).                                                    |

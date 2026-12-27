@@ -4,10 +4,11 @@ description: Build times, memory, and install size of goatly, compared with Gats
 ---
 
 import { InstallSize, MarkdownBuilds, MarkdownMemory, RealSites } from "../components/benchmarks"
+import { INSTALL } from "../data/benchmarks"
 
 export { default, Head } from "../components/mdx-page"
 
-Build times, memory, and install size of goatly and Gatsby 5.16.1. The setup, more measurements, and
+Build times, memory, and install size of goatly and Gatsby 5. The setup, more measurements, and
 how to run them yourself are in [the docs](/docs/benchmarks/).
 
 ## Open-source Gatsby sites
@@ -42,7 +43,8 @@ The same site with 100,000 posts, and with its posts from an API, is in
 
 ## Install size
 
-A fresh `npm install` with React 18, of Gatsby 5.16.1 and of goatly 0.4.0, on 13 December 2026.
+A fresh `npm install` with React 18, of Gatsby {INSTALL.gatsby.version} and of goatly
+{INSTALL.goatly.version}, on {INSTALL.on}.
 
 <InstallSize />
 

@@ -28,7 +28,7 @@ const isRootSegment = (s: string) => s === ""
 const isDynamic = (s: string) => paramRe.test(s)
 const isSplat = (s: string) => !!s && s[0] === "*"
 
-function rankRoute(path: string, isDefault = false): number {
+export function rankRoute(path: string, isDefault = false): number {
   if (isDefault) return 0
   return segmentize(path).reduce((score, segment) => {
     score += SEGMENT_POINTS

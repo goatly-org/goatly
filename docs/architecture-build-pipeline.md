@@ -18,7 +18,7 @@ change.
 flowchart TD
   subgraph boot [bootstrap]
     direction TB
-    B1["gatsby-config"] --> B2["plugins<br/>(themes, sub-plugins, Joi validation)"] --> B3["onPreInit"]
+    B1["gatsby-config<br/>(+ the adapter restores the cache)"] --> B2["plugins<br/>(themes, sub-plugins, Joi validation)"] --> B3["onPreInit"]
     B3 --> B4["cache / datastore"] --> B5["onPluginInit"] --> B6["onPreBootstrap"]
     B6 --> B7["createSchemaCustomization"] --> B8["sourceNodes<br/>(+ cascading onCreateNode)"]
     B8 --> B9["stale node GC"] --> B10["schema<br/>(inference, extensions,<br/>setFieldsOnGraphQLNodeType, createResolvers)"]
@@ -32,7 +32,7 @@ flowchart TD
     C3 --> C5["page queries<br/>(main thread, or worker threads<br/>with their own data layer)"]
     C4 --> C6["HTML + page-data of changed pages<br/>(rendered by the same workers)"]
     C5 --> C6
-    C6 --> C7["onPostBuild"]
+    C6 --> C7["onPostBuild"] --> C8["adapter<br/>(store the cache, adapt)"]
   end
   subgraph dev [develop]
     direction TB

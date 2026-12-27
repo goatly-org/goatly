@@ -54,23 +54,103 @@ export type PluginOptionsSchemaJoi = JoiRoot & {
 }
 export type { ObjectSchema }
 
-// Adapters are accepted for config compatibility (goatly only builds static sites)
-export type IAdapter = { name: string; [key: string]: unknown }
-export type AdapterInit<T = Record<string, unknown>> = (options?: T) => IAdapter
-export type IStaticRoute = Record<string, unknown>
-export type IFunctionRoute = Record<string, unknown>
-export type IRedirectRoute = Record<string, unknown>
-export type IFunctionDefinition = Record<string, unknown>
-export type RoutesManifest = Array<Record<string, unknown>>
-export type HeaderRoutes = Array<Record<string, unknown>>
-export type FunctionsManifest = Array<Record<string, unknown>>
-export type IAdapterConfig = Record<string, unknown>
+type TrailingSlash = "always" | "never" | "ignore"
+
+interface IBaseRoute {
+  /**
+   * The request path of the route: static (`/about/`), with parameters (`/blog/:slug/`), or with a
+   * wildcard at the end (`/app/*`)
+   */
+  path: string
+}
+export interface IStaticRoute extends IBaseRoute {
+  type: "static"
+  /** The file to serve, relative to the site: `public/about/index.html` */
+  filePath: string
+  /** The HTTP headers of the file */
+  headers: Header["headers"]
+}
+/** (never created by goatly: it has no server rendering and no Gatsby Functions) */
+export interface IFunctionRoute extends IBaseRoute {
+  type: "function"
+  functionId: string
+  cache?: true
+}
+/** A redirect of the `createRedirect` action, with the fields it was given for the host */
+export interface IRedirectRoute extends IBaseRoute {
+  type: "redirect"
+  toPath: string
+  status: number
+  ignoreCase?: boolean
+  headers: Header["headers"]
+  [key: string]: unknown
+}
+export type RoutesManifest = Array<IStaticRoute | IFunctionRoute | IRedirectRoute>
+export type HeaderRoutes = Array<IBaseRoute & { headers: Header["headers"] }>
+export interface IFunctionDefinition {
+  functionId: string
+  name: string
+  pathToEntryPoint: string
+  requiredFiles: Array<string>
+}
+export type FunctionsManifest = Array<IFunctionDefinition>
+export type RemoteFileAllowedUrls = Array<{ urlPattern: string; regexSource: string }>
+
+interface IAdapterContext {
+  reporter: Reporter
+}
+export interface IAdaptContext extends IAdapterContext {
+  /** Every page, file and redirect, the most specific path first */
+  routesManifest: RoutesManifest
+  /** The headers by path, for hosts that take wildcards: shorter than those of all routes */
+  headerRoutes: HeaderRoutes
+  /** goatly: always empty */
+  functionsManifest: FunctionsManifest
+  pathPrefix: string
+  trailingSlash: TrailingSlash
+  /** goatly: always empty */
+  remoteFileAllowedUrls: RemoteFileAllowedUrls
+}
+export interface IAdapterConfig {
+  /** goatly: not used, like the other options for functions and the Image CDN */
+  deployURL?: string
+  excludeDatastoreFromEngineFunction?: boolean
+  /** What the adapter supports: the build warns when the site uses something else */
+  supports?: {
+    pathPrefix?: boolean
+    trailingSlash?: Array<TrailingSlash>
+  }
+  /** Names of plugins that do the work of the adapter: they don't run with it */
+  pluginsToDisable?: Array<string>
+  imageCDNUrlGeneratorModulePath?: string
+  fileCDNUrlGeneratorModulePath?: string
+  functionsPlatform?: string
+  functionsArch?: string
+}
+/**
+ * Sets up the output of a build on a host.
+ * @see https://www.gatsbyjs.com/docs/how-to/previews-deploys-hosting/creating-an-adapter/
+ */
+export interface IAdapter {
+  name: string
+  cache?: {
+    /** Brings back `directories` of the last build, before the build reads them */
+    restore(
+      context: IAdapterContext & { directories: Array<string> },
+    ): Promise<boolean | void> | boolean | void
+    /** Stores `directories` for the next build */
+    store(context: IAdapterContext & { directories: Array<string> }): Promise<void> | void
+  }
+  /** Runs at the end of a build */
+  adapt(context: IAdaptContext): Promise<void> | void
+  config?(context: IAdapterContext): Promise<IAdapterConfig> | IAdapterConfig
+}
+export type AdapterInit<T = Record<string, unknown>> = (adapterOptions?: T) => IAdapter
 export type ImageCdnUrlGeneratorFn = (...args: any[]) => string
 export type ImageCdnSourceImage = Record<string, unknown>
 export type ImageCdnTransformArgs = Record<string, unknown>
 export type FileCdnUrlGeneratorFn = (...args: any[]) => string
 export type FileCdnSourceImage = Record<string, unknown>
-export type RemoteFileAllowedUrls = Array<{ urlPattern: string; url?: string }>
 
 export type AvailableFeatures =
   | "image-cdn"
