@@ -153,4 +153,27 @@ describe("e2e: adapters", () => {
     expect(build()).toContain("Using test-adapter adapter")
     fs.rmSync(at(config))
   })
+
+  it("gives Netlify's adapter a rule for the 404 page of each section", () => {
+    const configOf = (name: string) =>
+      `module.exports = {
+  notFoundPages: ["/de"],
+  adapter: { ...require("./adapter").default(), name: "${name}" },
+}
+`
+    writeFiles(dir, {
+      // (i18n plugins give the page this catch-all: no client-only route)
+      "gatsby-node.js": `exports.createPages = ({ actions }) =>
+  actions.createPage({ path: "/de/404/", matchPath: "/de/*", component: require.resolve("./src/app.jsx") })
+`,
+      "gatsby-config.js": configOf("gatsby-adapter-netlify"),
+    })
+    const rules = () =>
+      JSON.parse(read("adapted.json")).routesManifest.filter((r: any) => r.path.startsWith("/de/*"))
+    build()
+    expect(rules()).toMatchObject([{ type: "redirect", toPath: "/de/404.html", status: 404 }])
+    writeFiles(dir, { "gatsby-config.js": configOf("gatsby-adapter-other") })
+    build()
+    expect(rules()).toEqual([])
+  })
 })
