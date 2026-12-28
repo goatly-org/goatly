@@ -39,6 +39,14 @@ export const createPages = ({ actions }) => {
       component: path.resolve("src/templates/data.tsx"),
       context: { name },
     })
+  // pages whose paths look like files, and a client-only route
+  for (const [path_, matchPath] of [["/docs/intro.html"], ["/docs/v1.2/"], ["/app/", "/app/*"]])
+    actions.createPage({
+      path: path_,
+      matchPath,
+      component: path.resolve("src/templates/data.tsx"),
+      context: { name: path_ },
+    })
 }
 `,
   "gatsby-browser.js": `export const onClientEntry = () => {
@@ -90,6 +98,24 @@ describe("e2e: develop's 404 page of a site without a 404 page", () => {
       expect(html).toMatch(/<script type="module" src="[^"]*\/runtime\/client-entry\.js">/)
       // (Vite's client, as on the pages)
       expect(html).toContain('src="/@vite/client"')
+    }
+  })
+
+  it("serves pages whose path has an extension to clients that don't ask for HTML", async () => {
+    // (curl, fetch and link checkers send "*/*")
+    const get = (pathname: string, accept: string) => fetch(url(pathname), { headers: { accept } })
+    for (const accept of ["*/*", "text/html"])
+      for (const pathname of ["/docs/intro.html", "/docs/v1.2"]) {
+        const res = await get(pathname, accept)
+        expect([pathname, accept, res.status]).toEqual([pathname, accept, 200])
+        expect(res.headers.get("content-type")).toContain("text/html")
+        expect(await res.text()).toContain(pathname)
+      }
+    // a missing file gets no HTML, also below a client-only route
+    for (const pathname of ["/nowhere.png", "/nowhere.html", "/app/nowhere.png"]) {
+      const res = await get(pathname, "*/*")
+      expect([pathname, res.status]).toEqual([pathname, 404])
+      expect(await res.text()).not.toContain("<html")
     }
   })
 
