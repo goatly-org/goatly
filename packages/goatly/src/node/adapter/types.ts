@@ -37,6 +37,7 @@ interface AdapterContext {
 export interface AdaptContext extends AdapterContext {
   readonly routesManifest: Route[]
   readonly headerRoutes: HeaderRoute[]
+  readonly headerRules: HeaderRule[]
   /** always empty: goatly has no server rendering and no Gatsby Functions */
   functionsManifest: never[]
   pathPrefix: string
