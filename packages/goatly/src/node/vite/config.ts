@@ -69,6 +69,23 @@ export interface WebpackCompat {
   provide: Inject
 }
 
+/**
+ * `test` of the rules that onCreateWebpackConfig's `rules` helper makes, as in Gatsby: plugins look for
+ * a rule in the config by it (gatsby-plugin-react-svg takes SVG files out of the images rule)
+ */
+const RULE_TESTS: Record<string, RegExp> = {
+  js: /\.(js|mjs|jsx|ts|tsx)$/,
+  dependencies: /\.(js|mjs)$/,
+  yaml: /\.ya?ml$/,
+  fonts: /\.(eot|otf|ttf|woff(2)?)(\?.*)?$/,
+  images: /\.(ico|svg|jpg|jpeg|png|gif|webp|avif)(\?.*)?$/,
+  media: /\.(mp4|webm|ogv|wav|mp3|m4a|aac|oga|flac)$/,
+  miscAssets: /\.pdf$/,
+  css: /\.css$/,
+  cssModules: /\.module\.css$/,
+  postcss: /\.css$/,
+}
+
 /** the onCreateWebpackConfig run in progress: runs wait for it (see runWebpackCompat) */
 let webpackCompatQueue: Promise<unknown> = Promise.resolve()
 
@@ -97,7 +114,7 @@ async function runWebpackCompatNow(stage: ViteStage): Promise<WebpackCompat> {
     (...args: unknown[]) => ({ __goatlyWebpackPlugin: kind, args })
   const rule =
     (kind: string) =>
-    (options: unknown = {}) => ({ __goatlyRule: kind, options })
+    (options: unknown = {}) => ({ __goatlyRule: kind, options, test: RULE_TESTS[kind] })
   const pluginsHelper = new Proxy({} as Record<string, (...a: unknown[]) => unknown>, {
     get: (_t, kind: string) => marker(kind),
   })
