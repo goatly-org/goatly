@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { hasFileSuffix } from "../../runtime/file-suffix"
 import { createContentDigest } from "./content-digest"
 
 export type TrailingSlash = "always" | "never" | "ignore"
@@ -28,14 +29,9 @@ export function siteDirectory(dir: string): string {
 }
 
 export function applyTrailingSlashOption(input: string, option: TrailingSlash = "always"): string {
-  if (input === "/") return input
+  if (input === "/" || hasFileSuffix(input)) return input
   const hasTrailingSlash = input.endsWith("/")
-  if (option === "always") {
-    // file-like paths (e.g. /404.html, /sitemap.xml) keep their name
-    const lastSegment = input.split("/").pop() ?? ""
-    if (hasTrailingSlash || /\.[a-z0-9]+$/i.test(lastSegment)) return input
-    return `${input}/`
-  }
+  if (option === "always") return hasTrailingSlash ? input : `${input}/`
   if (option === "never") {
     return hasTrailingSlash ? input.replace(/\/+$/, "") || "/" : input
   }
@@ -46,9 +42,14 @@ export function applyTrailingSlashOption(input: string, option: TrailingSlash = 
  * The URL path the dev server redirects `pathname` (raw, as requested) to so it has the form the
  * trailingSlash option asks for – or null when it already has it. Never a path starting with `//`
  * or `/\`: browsers read such a `Location` as another host (`//evil.example/`).
+ *
+ * A path whose last segment has a dot may be a file (`/x.png`): like Gatsby's dev server, it gets
+ * no slash. (Pages such as `/blog/release-10.0/` are served without the redirect, and the client
+ * corrects the URL.)
  */
 export function trailingSlashRedirect(pathname: string, option?: TrailingSlash): string | null {
   if (!pathname.startsWith("/") || /^\/[/\\]/.test(pathname)) return null
+  if (pathname.slice(pathname.lastIndexOf("/")).includes(".")) return null
   const canonical = applyTrailingSlashOption(pathname, option)
   return canonical !== pathname ? canonical : null
 }

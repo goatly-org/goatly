@@ -130,4 +130,22 @@ describe("onCreateWebpackConfig (runWebpackCompat)", () => {
       provide: {},
     })
   })
+
+  it("gives the rules of the `rules` helper Gatsby's `test`, which plugins look for", async () => {
+    store.dispatch({
+      type: "SET_SITE_FLATTENED_PLUGINS",
+      payload: [{ name: "a-plugin", nodeAPIs: ["onCreateWebpackConfig"] }] as any,
+    })
+    let kept: unknown[] = []
+    hook.run = ({ actions, getConfig, rules }) => {
+      actions.setWebpackConfig({ module: { rules: [{ test: /\.svg$/ }, rules.images()] } })
+      // as gatsby-plugin-react-svg does
+      const images = rules.images()
+      kept = getConfig().module.rules.filter(
+        (rule: any) => rule.test.toString() !== images.test.toString(),
+      )
+    }
+    await runWebpackCompat("build-javascript")
+    expect(kept).toEqual([{ test: /\.svg$/ }])
+  })
 })

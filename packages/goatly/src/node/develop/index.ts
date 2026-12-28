@@ -107,17 +107,30 @@ function watchedDirForms(dir: string): string[] {
   return [...forms].map(comparablePath)
 }
 
-function findPageForPath(rawPath: string): Page | undefined {
-  const { pages } = store.getState()
-  let pathname = rawPath
+/** a URL path, decoded unless it has a malformed %-escape */
+function decodePath(rawPath: string): string {
   try {
-    pathname = decodeURIComponent(rawPath)
-  } catch {}
-  const candidates = [pathname, pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`]
-  for (const c of candidates) {
-    const page = pages.get(c)
-    if (page) return page
+    return decodeURIComponent(rawPath)
+  } catch {
+    return rawPath
   }
+}
+
+/** the page created for the path, with or without its trailing slash (no `matchPath`) */
+function findPageByOwnPath(rawPath: string): Page | undefined {
+  const { pages } = store.getState()
+  const pathname = decodePath(rawPath)
+  return (
+    pages.get(pathname) ??
+    pages.get(pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`)
+  )
+}
+
+function findPageForPath(rawPath: string): Page | undefined {
+  const own = findPageByOwnPath(rawPath)
+  if (own) return own
+  const { pages } = store.getState()
+  const pathname = decodePath(rawPath)
   // (not the matchPaths of sections' 404 pages: unknown URLs of a section get its 404 page anyway)
   const notFound = notFoundPagePaths()
   const routes = [...pages.values()]
@@ -663,7 +676,15 @@ export async function develop(options: DevelopOptions) {
     if (req.method !== "GET" && req.method !== "HEAD") return next()
     const accept = String(req.headers.accept ?? "")
     const pathname: string = (req.url ?? "/").split("?")[0]
-    if (!accept.includes("text/html") && !pathname.endsWith("/") && path.extname(pathname))
+    // A missing file (an image, a script) doesn't get the HTML of a 404 page or of a client-only
+    // route. A page whose path has an extension ("/docs/intro.html", "/docs/v1.2") is served to
+    // clients that don't ask for HTML too (curl, fetch, link checkers), as Gatsby does
+    if (
+      !accept.includes("text/html") &&
+      !pathname.endsWith("/") &&
+      path.extname(pathname) &&
+      !findPageByOwnPath(pathname)
+    )
       return next()
     try {
       // like Gatsby's dev server: redirect to the URL form the trailingSlash option asks for
