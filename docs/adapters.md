@@ -41,6 +41,9 @@ Adapters run in `gatsby build` only.
 - **Redirects.** Those of `createRedirect`, with fields for the host such as `statusCode`, `force`,
   and `conditions`.
 - **Client-only routes.** A page with a `matchPath` is served for all the URLs it matches.
+- **404 pages of sections.** With [`notFoundPages`](not-found-pages.md), `gatsby-adapter-netlify` gets
+  a rule for each section, e.g. `/de/*  /de/404.html  404`. Other adapters don't: they find the pages
+  in `.cache/not-found-pages.json`.
 - **Cache.** `.cache` and `public` are restored before the build and stored after it, so
   [incremental builds](architecture-build-pipeline.md#incremental-builds) work on the host.
 

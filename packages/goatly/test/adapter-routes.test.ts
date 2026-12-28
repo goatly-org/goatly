@@ -26,6 +26,7 @@ const routesOf = ({ config, ...input }: Partial<RoutesInput> = {}) =>
     pages: [],
     redirects: [],
     hashedFiles: new Set(),
+    notFoundPages: new Set(),
     ...input,
     config: { headers: [], pathPrefix: "", trailingSlash: "always", ...config },
   })
