@@ -104,6 +104,12 @@ export interface IAdaptContext extends IAdapterContext {
   routesManifest: RoutesManifest
   /** The headers by path, for hosts that take wildcards: shorter than those of all routes */
   headerRoutes: HeaderRoutes
+  /**
+   * The `headers` of gatsby-config as written there, with the path prefix, for hosts that limit the
+   * number of rules. The least specific comes first: when several match a path, the last one wins.
+   * goatly only (Gatsby has no such field).
+   */
+  headerRules: Array<Header>
   /** goatly: always empty */
   functionsManifest: FunctionsManifest
   pathPrefix: string

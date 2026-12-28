@@ -64,6 +64,7 @@
       // builds with cargo-zigbuild when installed (pip: scripts/zig-requirements.txt)
       "ignoreBinaries": ["brew", "cargo-zigbuild", "rustup"],
     },
+    "packages/goatly-adapter-vercel": {},
     "packages/goatly-datastore-sqlite": {},
     "packages/goatly-devtools": {},
     "packages/goatly-source-filesystem": {
