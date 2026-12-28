@@ -2,7 +2,7 @@
 
 An adapter sets up the output of a build on a host: headers, redirects, client-only routes, and the
 cache between builds. goatly runs the adapters of Gatsby, such as `gatsby-adapter-netlify`, and has
-its own for Vercel.
+its own for Cloudflare and Vercel.
 
 - [Set it up](#set-it-up)
 - [What an adapter does](#what-an-adapter-does)
@@ -29,10 +29,11 @@ const config: GatsbyConfig = {
 export default config
 ```
 
-| Host    | Adapter                                                                          |
-| ------- | -------------------------------------------------------------------------------- |
-| Netlify | [`gatsby-adapter-netlify`](https://www.npmjs.com/package/gatsby-adapter-netlify) |
-| Vercel  | [`@goatly/adapter-vercel`](../packages/goatly-adapter-vercel)                    |
+| Host       | Adapter                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| Netlify    | [`gatsby-adapter-netlify`](https://www.npmjs.com/package/gatsby-adapter-netlify)             |
+| Cloudflare | [`@goatly/adapter-cloudflare`](../packages/goatly-adapter-cloudflare), for Workers and Pages |
+| Vercel     | [`@goatly/adapter-vercel`](../packages/goatly-adapter-vercel)                                |
 
 On these hosts, a build uses the adapter without the `adapter` option, too, when it is in the site's
 dependencies.
@@ -55,6 +56,10 @@ Adapters run in `gatsby build` only.
 
 An adapter can disable plugins that do the same work. `gatsby-adapter-netlify` disables
 `gatsby-plugin-netlify` and `gatsby-plugin-netlify-cache`, and the build logs a warning.
+
+Cloudflare and Vercel keep `.cache` and `public` by themselves, with and without the adapter. They
+recognize a Gatsby site by the `gatsby` dependency in its `package.json`, the name that goatly is
+[installed under](installation.md).
 
 ## What is different from Gatsby
 
