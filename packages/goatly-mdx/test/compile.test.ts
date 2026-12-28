@@ -81,6 +81,16 @@ describe("splitFrontmatter", () => {
     })
   })
 
+  it("reads multi-line values without indentation, as gray-matter does", () => {
+    const { data } = splitFrontmatter(
+      `---\ndescription: "Curious people, a\nregular publication"\ntags: ["a",\n"b"]\n---\n`,
+    )
+    expect(data).toEqual({
+      description: "Curious people, a regular publication",
+      tags: ["a", "b"],
+    })
+  })
+
   it("closes frontmatter only at a line that is the fence", () => {
     const { data, body } = splitFrontmatter("---\ntitle: Wait...\nlead: a ---\n---\n# Hi\n")
     expect(data).toEqual({ title: "Wait...", lead: "a ---" })
