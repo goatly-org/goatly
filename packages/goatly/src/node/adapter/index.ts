@@ -2,10 +2,11 @@ import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { importModule } from "../loader/import-module"
-import { notFoundPagePaths } from "../not-found-pages"
+import { notFoundPagePaths, resolveNotFoundEntries } from "../not-found-pages"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import type { NormalizedConfig } from "../types"
+import { withNotFoundRules } from "./not-found-rules"
 import { createRoutes } from "./routes"
 import type { AdaptContext, Adapter } from "./types"
 
@@ -141,7 +142,10 @@ export async function startAdapter(
       }
       const context: AdaptContext = {
         get routesManifest() {
-          return manifests().routes
+          const { routes } = manifests()
+          if (name !== "gatsby-adapter-netlify") return routes
+          const prefix = prefixPaths ? config.pathPrefix : ""
+          return withNotFoundRules(routes, resolveNotFoundEntries(), prefix)
         },
         get headerRoutes() {
           return manifests().headerRoutes
