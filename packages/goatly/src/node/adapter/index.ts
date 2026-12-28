@@ -2,9 +2,11 @@ import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { importModule } from "../loader/import-module"
+import { notFoundPagePaths, resolveNotFoundEntries } from "../not-found-pages"
 import { store } from "../redux"
 import { reporter } from "../reporter"
 import type { NormalizedConfig } from "../types"
+import { withNotFoundRules } from "./not-found-rules"
 import { createRoutes } from "./routes"
 import type { AdaptContext, Adapter } from "./types"
 
@@ -25,6 +27,13 @@ const HOST_ADAPTERS = [
     module: "@goatly/adapter-cloudflare",
     // (Workers Builds, Pages)
     detected: () => !!process.env.WORKERS_CI || !!process.env.CF_PAGES,
+    adds: "to set up headers, redirects, and client-only routes there",
+  },
+  {
+    // (Vercel detects "gatsby" in package.json, and keeps the cache for it without an adapter)
+    host: "Vercel",
+    module: "@goatly/adapter-vercel",
+    detected: () => !!process.env.VERCEL,
     adds: "to set up headers, redirects, and client-only routes there",
   },
 ]
@@ -136,11 +145,15 @@ export async function startAdapter(
           pages: pages.values(),
           redirects,
           hashedFiles,
+          notFoundPages: notFoundPagePaths(),
         }))
       }
       const context: AdaptContext = {
         get routesManifest() {
-          return manifests().routes
+          const { routes } = manifests()
+          if (name !== "gatsby-adapter-netlify") return routes
+          const prefix = prefixPaths ? config.pathPrefix : ""
+          return withNotFoundRules(routes, resolveNotFoundEntries(), prefix)
         },
         get headerRoutes() {
           return manifests().headerRoutes

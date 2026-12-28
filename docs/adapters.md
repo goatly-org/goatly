@@ -1,10 +1,10 @@
 # Adapters
 
 An adapter sets up the output of a build on a host: headers, redirects, client-only routes, and the
-cache between builds. goatly runs the adapters of Gatsby, such as `gatsby-adapter-netlify`.
+cache between builds. goatly runs the adapters of Gatsby, such as `gatsby-adapter-netlify`, and has
+its own for Cloudflare and Vercel.
 
 - [Set it up](#set-it-up)
-- [Cloudflare](#cloudflare)
 - [What an adapter does](#what-an-adapter-does)
 - [What is different from Gatsby](#what-is-different-from-gatsby)
 - [Write an adapter](#write-an-adapter)
@@ -29,21 +29,16 @@ const config: GatsbyConfig = {
 export default config
 ```
 
-On Netlify, a build uses `gatsby-adapter-netlify` without the `adapter` option, too, when it is in
-the site's dependencies.
+| Host       | Adapter                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| Netlify    | [`gatsby-adapter-netlify`](https://www.npmjs.com/package/gatsby-adapter-netlify)             |
+| Cloudflare | [`@goatly/adapter-cloudflare`](../packages/goatly-adapter-cloudflare), for Workers and Pages |
+| Vercel     | [`@goatly/adapter-vercel`](../packages/goatly-adapter-vercel)                                |
+
+On these hosts, a build uses the adapter without the `adapter` option, too, when it is in the site's
+dependencies.
 
 Adapters run in `gatsby build` only.
-
-## Cloudflare
-
-[`@goatly/adapter-cloudflare`](../packages/goatly-adapter-cloudflare) writes the `_headers` and
-`_redirects` files for Workers and Pages. A build on Cloudflare uses it without the `adapter` option,
-too, when it is in the site's dependencies.
-
-Cloudflare finds out that a site uses Gatsby by the `gatsby` dependency in its `package.json`, which
-goatly is [installed as](installation.md). So it proposes the same settings, and its [build
-cache](https://developers.cloudflare.com/workers/ci-cd/builds/build-caching/) keeps `.cache` and
-`public`, with and without the adapter.
 
 ## What an adapter does
 
@@ -53,13 +48,18 @@ cache](https://developers.cloudflare.com/workers/ci-cd/builds/build-caching/) ke
 - **Redirects.** Those of `createRedirect`, with fields for the host such as `statusCode`, `force`,
   and `conditions`.
 - **Client-only routes.** A page with a `matchPath` is served for all the URLs it matches.
+- **404 pages of sections.** With [`notFoundPages`](not-found-pages.md), `gatsby-adapter-netlify` gets
+  a rule for each section, e.g. `/de/*  /de/404.html  404`. Other adapters don't: they find the pages
+  in `.cache/not-found-pages.json`.
 - **Cache.** `.cache` and `public` are restored before the build and stored after it, so
   [incremental builds](architecture-build-pipeline.md#incremental-builds) work on the host.
 
 An adapter can disable plugins that do the same work. `gatsby-adapter-netlify` disables
 `gatsby-plugin-netlify` and `gatsby-plugin-netlify-cache`, and the build logs a warning.
 
-The host may keep the cache by itself, as Cloudflare does.
+Cloudflare and Vercel keep `.cache` and `public` by themselves, with and without the adapter. They
+recognize a Gatsby site by the `gatsby` dependency in its `package.json`, the name that goatly is
+[installed under](installation.md).
 
 ## What is different from Gatsby
 
@@ -109,9 +109,9 @@ export default createAdapter
   `headerRoutes`.
 - `headerRoutes` has the headers by path, for hosts that support wildcards. It is much shorter than
   the headers of all routes.
-- `headerRules` has the `headers` of `gatsby-config` as written, with the path prefix and the least
-  specific first. In `headerRoutes`, a rule such as `/blog/*` is listed for every file it matches.
-  Gatsby doesn't have this field.
+- `headerRules` has the `headers` of `gatsby-config` as written there, with the path prefix, for hosts
+  that limit the number of rules. The least specific comes first: when several match a path, the last
+  one wins. Only goatly has this field.
 - `cache.store` runs before `adapt`, so the next build finds its files where it wrote them.
 - An error in `adapt` fails the build. One in `cache` logs a warning.
 

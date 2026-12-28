@@ -54,6 +54,8 @@ export interface RoutesInput {
   redirects: Redirect[]
   /** the bundles' files with a content hash in their name, relative to public/ */
   hashedFiles: Set<string>
+  /** paths of the site sections' 404 pages: a matchPath of theirs is no client-only route */
+  notFoundPages: Set<string>
 }
 
 /**
@@ -85,7 +87,10 @@ export function createRoutes(input: RoutesInput): {
   const skipped = new Set(HOST_FILES)
   for (const page of input.pages) {
     // (Gatsby's form of a named wildcard: /app/*rest → /app/*)
-    const routePath = page.matchPath ? page.matchPath.replace(/\*.+$/, "*") : page.path
+    const routePath =
+      page.matchPath && !input.notFoundPages.has(page.path)
+        ? page.matchPath.replace(/\*.+$/, "*")
+        : page.path
     const html = slash(generateHtmlPath("", page.path))
     const pageData = slash(generatePageDataPath("", page.path))
     skipped.add(html).add(pageData)

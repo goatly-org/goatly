@@ -66,6 +66,7 @@ async function adapt(site: Site) {
     pages: pages as Input["pages"],
     redirects: (site.redirects ?? []) as Input["redirects"],
     hashedFiles: new Set(hashed),
+    notFoundPages: new Set(),
   })
   await cloudflare().adapt({
     routesManifest: routes as any,
