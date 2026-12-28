@@ -81,6 +81,44 @@ describe("splitFrontmatter", () => {
     })
   })
 
+  it("reads multi-line values without indentation, as gray-matter does", () => {
+    const yaml = [
+      'description: "Curious people, a',
+      "regular \\",
+      "publication",
+      "",
+      'with: news"',
+      "quote: 'it''s",
+      "one'",
+      "tags: [",
+      "a,",
+      '"b',
+      'c"',
+      "]",
+      "nested:",
+      "  - - { x: 1,",
+      "y: 2",
+      "}",
+      "last: |",
+      '  "kept',
+      "  as is",
+    ]
+    const data = {
+      description: "Curious people, a regular publication\nwith: news",
+      quote: "it's one",
+      tags: ["a", "b c"],
+      nested: [[{ x: 1, y: 2 }]],
+      last: '"kept\nas is\n',
+    }
+    for (const eol of ["\n", "\r\n"])
+      expect(splitFrontmatter(["---", ...yaml, "---", ""].join(eol)).data).toEqual(data)
+  })
+
+  it("rejects a quoted value or a list that is not closed", () => {
+    expect(() => splitFrontmatter('---\na: "b\nc: d\n---\n')).toThrow(/double quoted scalar/)
+    expect(() => splitFrontmatter("---\na: [b,\nc: d\n---\n")).toThrow(/flow collection/)
+  })
+
   it("closes frontmatter only at a line that is the fence", () => {
     const { data, body } = splitFrontmatter("---\ntitle: Wait...\nlead: a ---\n---\n# Hi\n")
     expect(data).toEqual({ title: "Wait...", lead: "a ---" })
