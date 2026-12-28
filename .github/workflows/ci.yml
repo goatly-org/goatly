@@ -40,6 +40,10 @@ env:
   # runs: github.base_ref is only set for pull requests.
   CHANGED: ${{ github.base_ref && format('--changed origin/{0}', github.base_ref) || '' }}
 
+# On the release branch, which is develop's newest commit with the new versions and changelogs, the
+# jobs that develop's own run has done are skipped: knip, the image jobs, Bun on Linux, and all but
+# the newest Node version. What is left is Windows and macOS, and a check of the release's changes.
+# The release-status job reports success only if develop's run passed too.
 jobs:
   # oxlint (warnings fail it: --deny-warnings in the lint script) and oxfmt --check
   lint:
@@ -60,6 +64,7 @@ jobs:
   # examples, and some of them import the packages' build output: build first.
   knip:
     name: Knip
+    if: github.ref_name != 'changeset-release/develop'
     runs-on: starsling-ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -83,8 +88,8 @@ jobs:
         # pushes to develop and manual runs: the lowest versions in engines (22.22.3, 24.11.1),
         # the newest 22.x and 24.x, and the newest 26.x (the current LTS, covered by engines'
         # >=25.1.0). Pull requests: only the oldest and the newest of those, to save runner time;
-        # the others still run once the change lands on develop.
-        node: ${{ fromJSON(github.event_name == 'pull_request' && '["22.22.3", 26]' || '["22.22.3", 22, "24.11.1", 24, 26]') }}
+        # the others still run once the change lands on develop. The release branch: only the newest.
+        node: ${{ fromJSON(github.ref_name == 'changeset-release/develop' && '[26]' || github.event_name == 'pull_request' && '["22.22.3", 26]' || '["22.22.3", 22, "24.11.1", 24, 26]') }}
         # the browser tests run on one leg, named by this flag rather than by a Node version, so
         # removing a version from the list cannot drop them unnoticed (they are skipped, not
         # failed, without Playwright). Keep it on the newest LTS.
@@ -205,6 +210,7 @@ jobs:
   # ones that need the addon; image-prebuilt tests the prebuilt addons.
   image:
     name: Image (libvips)
+    if: github.ref_name != 'changeset-release/develop'
     runs-on: starsling-ubuntu-26.04
     env:
       PLAYWRIGHT_VERSION: 1.63.0
@@ -279,7 +285,7 @@ jobs:
   image-prebuilt:
     name: Image addon (${{ matrix.target }})
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
+    if: ${{ !cancelled() && github.ref_name != 'changeset-release/develop' && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -399,7 +405,7 @@ jobs:
   image-prebuilt-musl:
     name: Image addon (${{ matrix.target }})
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
+    if: ${{ !cancelled() && github.ref_name != 'changeset-release/develop' && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -444,8 +450,8 @@ jobs:
       fail-fast: false
       matrix:
         # Linux always; Windows (Bun's own fs layer, a libuv fork, and worker_threads) only when
-        # the workflow is started by hand with the windows input
-        include: ${{ fromJSON(inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
+        # the workflow is started by hand with the windows input (on the release branch, only that)
+        include: ${{ fromJSON(inputs.windows && github.ref_name == 'changeset-release/develop' && '[{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || inputs.windows && '[{"name":"Linux","os":"starsling-ubuntu-26.04"},{"name":"Windows","os":"avrea-windows-2025-4-vcpu"}]' || '[{"name":"Linux","os":"starsling-ubuntu-26.04"}]') }}
     # (Git Bash on Windows: the steps below use bash loops, rm -rf and grep)
     defaults:
       run:
@@ -576,20 +582,52 @@ jobs:
           fi
 
   # The release pull request gets its CI from a workflow_dispatch run (version.yml), whose checks
-  # GitHub does not count for the branch rules. A commit status of the same name does.
+  # GitHub does not count for the branch rules. A commit status of the same name does. It stands for
+  # the jobs that ran here and for those that only develop's run has, on the commit that the release
+  # is made from: this waits for that run (it started earlier, and takes less time). When it failed,
+  # re-run its failed jobs, and then this one.
   release-status:
     name: Report to the release pull request
     needs: ci-passed
-    if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'changeset-release/develop'
+    # (not when the run was cancelled: a newer commit replaced this one)
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref_name == 'changeset-release/develop' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       # this job checks out and runs nothing
       statuses: write
+      # the result of develop's run
+      checks: read
+      contents: read
     steps:
-      - name: Set the commit status
+      - name: Check the results of this run and of develop's
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          STATE: ${{ needs.ci-passed.result == 'success' && 'success' || 'failure' }}
+          RESULT: ${{ needs.ci-passed.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "::error::A job of this run failed"
+            exit 1
+          fi
+          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/develop...$GITHUB_SHA" --jq .merge_base_commit.sha)
+          for _ in {1..40}; do
+            # (none until the other jobs of that run are done)
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$base/check-runs?check_name=CI%20passed" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | max_by(.started_at) | .conclusion // empty')
+            if [ -n "$result" ]; then break; fi
+            sleep 30
+          done
+          echo "CI on develop, $base: ${result:-not finished}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$result" != success ]; then
+            echo "::error::CI on develop has to pass for $base: re-run its failed jobs, then this job"
+            exit 1
+          fi
+      - name: Set the commit status
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.check.outcome == 'success' && 'success' || 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
