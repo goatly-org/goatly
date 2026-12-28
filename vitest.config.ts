@@ -25,6 +25,14 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        // The runtime's virtual modules, which tests mock: Vite resolves the ones that a module
+        // names in `import.meta.hot.accept()` (runtime/loader.ts) before a mock applies
+        plugins: [
+          {
+            name: "goatly-virtual-modules",
+            resolveId: (id) => (id.startsWith("virtual:goatly/") ? `\0${id}` : undefined),
+          },
+        ],
         test: {
           name: "unit",
           include: ["packages/*/test/**/*.test.{ts,tsx}", "scripts/test/**/*.test.ts"],
