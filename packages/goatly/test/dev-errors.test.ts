@@ -6,7 +6,7 @@ import { actionsFor, freshState } from "./helpers"
 import { store } from "../src/node/redux"
 import { reporter } from "../src/node/reporter"
 import { buildSchema } from "../src/node/schema"
-import { compileFiles } from "../src/node/query/compile"
+import { compileFiles, forgetQueryFiles } from "../src/node/query/compile"
 import { codeFrame } from "../src/node/develop/dev-errors"
 import { slash } from "../src/node/utils/paths"
 
@@ -155,26 +155,32 @@ export const q = graphql\`
     actionsFor("site", "createPages").createPage({ path: "/tpl/", component: tpl })
     actionsFor("site", "createPages").createPage({ path: "/other/", component: other })
     const queryOf = (file: string) => store.getState().components.get(slash(file))!.query
-    await compileFiles([tpl, other], [tpl, other])
+    // (as develop's watcher does: the stat of a file can stay the same when two edits of the same
+    // length follow each other quickly, which happened on Windows)
+    const recompile = () => {
+      forgetQueryFiles([tpl, other])
+      return compileFiles([tpl, other], [tpl, other])
+    }
+    await recompile()
     expect(queryOf(tpl)).toContain("totalCount")
 
     // an invalid field, and then a GraphQL syntax error: the last good query stays
     fs.writeFileSync(tpl, template("totalCount nosuch"))
     // (another component's query that is simply gone is gone)
     fs.writeFileSync(other, "export default () => null\n")
-    let result = await compileFiles([tpl, other], [tpl, other])
+    let result = await recompile()
     expect(result.errors).toBe(1)
     expect(queryOf(tpl)).toContain("totalCount")
     expect(queryOf(tpl)).not.toContain("nosuch")
     expect(queryOf(other)).toBe("")
     fs.writeFileSync(tpl, template("totalCount {"))
-    result = await compileFiles([tpl, other], [tpl, other])
+    result = await recompile()
     expect(result.errors).toBe(1)
     expect(queryOf(tpl)).toContain("totalCount")
 
     // fixed: the new query
     fs.writeFileSync(tpl, template("nodes { id }"))
-    result = await compileFiles([tpl, other], [tpl, other])
+    result = await recompile()
     expect(result.errors).toBe(0)
     expect(queryOf(tpl)).toContain("nodes")
   })
