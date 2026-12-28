@@ -4,6 +4,11 @@ declare const __ASSET_PREFIX__: string
 declare const __TRAILING_SLASH__: "always" | "never" | "ignore"
 declare const __PREFETCH__: "viewport" | "intent" | false
 
+/** Vite's hot update API: only in develop */
+interface ImportMeta {
+  readonly hot?: import("vite/types/hot.js").ViteHotContext
+}
+
 declare module "virtual:goatly/async-requires" {
   export const components: Record<string, () => Promise<any>>
 }

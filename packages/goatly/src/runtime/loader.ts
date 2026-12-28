@@ -44,10 +44,10 @@ const notFoundListeners = new Set<() => void>()
 // `import.meta.hot.accept("…")` count, not ones through a variable. Without them an edited page
 // marks this module as changed, and the page then loads a second copy of the runtime, and of the
 // site's modules that import it, with React contexts of their own.)
-if ((import.meta as any).hot) {
+if (import.meta.hot) {
   // page files were added or removed, or one changed that React Refresh can't update
-  ;(import.meta as any).hot.accept("virtual:goatly/async-requires", () => location.reload())
-  ;(import.meta as any).hot.accept("virtual:goatly/not-found-pages", (changed: any) => {
+  import.meta.hot.accept("virtual:goatly/async-requires", () => location.reload())
+  import.meta.hot.accept("virtual:goatly/not-found-pages", (changed) => {
     if (!changed) return
     notFoundEntries = changed.default
     loader.forgetNotFound()
