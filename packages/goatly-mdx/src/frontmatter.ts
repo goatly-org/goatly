@@ -8,6 +8,7 @@ import {
   omapTag,
   pairsTag,
   timestampTag,
+  YAMLException,
 } from "js-yaml"
 
 /**
@@ -35,6 +36,33 @@ const SCHEMA = CORE_SCHEMA.withTags(
   objectSetTag,
   legacyMapTag,
 )
+
+/**
+ * Loads YAML as gray-matter's js-yaml 3 does. js-yaml 5 rejects quoted values and `[…]` or `{…}` that
+ * go on in a line without indentation, as YAML's grammar does; js-yaml 3 and 4 read them. The
+ * indentation of such a line is not part of the value, so the lines that js-yaml 5 rejects get one.
+ */
+function loadYaml(yaml: string): unknown {
+  let source = yaml
+  let indentation: string | undefined
+  for (let last = -1; ;) {
+    try {
+      return load(source, { schema: SCHEMA })
+    } catch (error) {
+      if (!(error instanceof YAMLException) || error.reason !== "deficient indentation") throw error
+      const position = error.mark?.position ?? 0
+      const start =
+        Math.max(source.lastIndexOf("\n", position - 1), source.lastIndexOf("\r", position - 1)) + 1
+      if (start <= last) throw error
+      last = start
+      // more than any block of the document has (`- - "a` starts blocks within a line)
+      indentation ??= " ".repeat(
+        1 + Math.max(...yaml.split(/[\r\n]/).map((line) => /^[ \t?:-]*/.exec(line)![0].length)),
+      )
+      source = source.slice(0, start) + indentation + source.slice(start)
+    }
+  }
+}
 
 /**
  * The opening fence of YAML frontmatter at the start of a file: `---`, optionally followed by
@@ -78,7 +106,7 @@ export function splitFrontmatter(file: string): Frontmatter {
   const close = CLOSE_RE.exec(rest)
   const yaml = close ? rest.slice(0, close.index) : rest
   const end = close ? open[0].length + close.index + close[0].length : file.length
-  const loaded = yaml.trim() ? load(yaml, { schema: SCHEMA }) : undefined
+  const loaded = yaml.trim() ? loadYaml(yaml) : undefined
   const data =
     loaded && typeof loaded === "object" && !Array.isArray(loaded)
       ? (loaded as Record<string, unknown>)
