@@ -429,11 +429,30 @@ describe("Gatsby compatible utilities", () => {
     expect(applyTrailingSlashOption("/blog", "ignore")).toBe("/blog")
   })
 
+  it("takes only Gatsby's file suffixes for files, not every dot", () => {
+    // the results of gatsby-page-utils@3.16.1's applyTrailingSlashOption
+    for (const file of ["/a.html", "/a.json", "/a.js", "/a.map", "/a.txt", "/a.xml", "/a.pdf"])
+      for (const option of ["always", "never", "ignore"] as const)
+        expect(applyTrailingSlashOption(file, option)).toBe(file)
+    for (const page of ["/blog/release-10.0", "/docs/v1.2", "/node.jsx", "/a.HTML", "/photo.png"]) {
+      expect(applyTrailingSlashOption(page, "always")).toBe(`${page}/`)
+      expect(applyTrailingSlashOption(`${page}/`, "always")).toBe(`${page}/`)
+      expect(applyTrailingSlashOption(`${page}/`, "never")).toBe(page)
+      expect(applyTrailingSlashOption(page, "ignore")).toBe(page)
+      expect(applyTrailingSlashOption(`${page}/`, "ignore")).toBe(`${page}/`)
+    }
+  })
+
   it("redirects develop requests to the trailingSlash form, never to another host", () => {
     expect(trailingSlashRedirect("/about", "always")).toBe("/about/")
     expect(trailingSlashRedirect("/about/", "never")).toBe("/about")
     expect(trailingSlashRedirect("/about/", "always")).toBeNull()
     expect(trailingSlashRedirect("/about", "ignore")).toBeNull()
+    // a path with a dot may be a file: no slash is added (like Gatsby's dev server)
+    for (const p of ["/x.png", "/docs/intro.html", "/blog/release-10.0"])
+      expect(trailingSlashRedirect(p, "always")).toBeNull()
+    expect(trailingSlashRedirect("/v1.2/about", "always")).toBe("/v1.2/about/")
+    expect(trailingSlashRedirect("/blog/release-10.0/", "never")).toBe("/blog/release-10.0")
     // `Location: //evil.example:443/` (or `/\evil.example/`) would leave the dev server
     for (const p of ["//evil.example:443", "//evil.example.", "/\\evil.example", "//evil.example/"])
       for (const option of ["always", "never"] as const)
