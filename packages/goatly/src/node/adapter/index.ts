@@ -22,6 +22,14 @@ const HOST_ADAPTERS = [
     adds: "to set up headers and redirects there, and to keep the cache between builds",
   },
   {
+    // (Cloudflare detects "gatsby" in package.json, and keeps the cache for it without an adapter)
+    host: "Cloudflare",
+    module: "@goatly/adapter-cloudflare",
+    // (Workers Builds, Pages)
+    detected: () => !!process.env.WORKERS_CI || !!process.env.CF_PAGES,
+    adds: "to set up headers, redirects, and client-only routes there",
+  },
+  {
     // (Vercel detects "gatsby" in package.json, and keeps the cache for it without an adapter)
     host: "Vercel",
     module: "@goatly/adapter-vercel",
