@@ -43,7 +43,7 @@ goatly needs Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1), or newer, or Bun. The s
 Bun is in [Installation](https://github.com/goatly-org/goatly/blob/develop/docs/installation.md).
 
 goatly generates static sites only. It has no server-side rendering (`getServerData`), Gatsby
-Functions, adapters, Image CDN, Slices, or component shadowing:
+Functions, Image CDN, Slices, or component shadowing:
 [what is not supported](https://github.com/goatly-org/goatly/blob/develop/docs/compatibility.md#not-supported).
 
 ## Documentation
@@ -70,8 +70,12 @@ Functions, adapters, Image CDN, Slices, or component shadowing:
   `gatsby-plugin-sharp` on libvips, without sharp
 - [`@goatly/source-filesystem`](https://www.npmjs.com/package/@goatly/source-filesystem):
   `gatsby-source-filesystem` with fewer dependencies
+- [`@goatly/adapter-vercel`](https://www.npmjs.com/package/@goatly/adapter-vercel): headers, redirects,
+  and client-only routes on Vercel
 - [`@goatly/preact`](https://www.npmjs.com/package/@goatly/preact) and
   [`@goatly/redact`](https://www.npmjs.com/package/@goatly/redact): other renderers, for smaller bundles
+- [`@goatly/adapter-cloudflare`](https://www.npmjs.com/package/@goatly/adapter-cloudflare): headers,
+  redirects, and client-only routes on Cloudflare
 - [`@goatly/datastore-sqlite`](https://www.npmjs.com/package/@goatly/datastore-sqlite) and
   [`@goatly/devtools`](https://www.npmjs.com/package/@goatly/devtools): store the nodes in SQLite, and
   look at them in Vite DevTools

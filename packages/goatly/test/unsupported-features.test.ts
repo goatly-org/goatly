@@ -3,7 +3,12 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { actionsFor, freshState } from "./helpers"
-import { normalizeConfig, proxyToVite, reportIgnoredConfig } from "../src/node/config"
+import {
+  normalizeConfig,
+  proxyToVite,
+  reportIgnoredConfig,
+  reportUnusedHeaders,
+} from "../src/node/config"
 import { loadPlugins } from "../src/node/plugins/load-plugins"
 import { compileFiles } from "../src/node/query/compile"
 import { buildSchema } from "../src/node/schema"
@@ -33,26 +38,33 @@ afterEach(() => vi.restoreAllMocks())
 
 /** Gatsby features goatly doesn't implement fail or warn instead of being silently ignored */
 describe("unsupported Gatsby features", () => {
-  it("warns about headers, adapter and graphqlTypegen, which have no effect", () => {
+  it("warns about headers without an adapter and graphqlTypegen, which have no effect", () => {
     const warn = vi.spyOn(reporter, "warn").mockImplementation(() => {})
     reportIgnoredConfig(normalizeConfig({}))
-    reportIgnoredConfig(normalizeConfig({ headers: [] }))
+    reportUnusedHeaders(normalizeConfig({ headers: [] }))
+    reportIgnoredConfig(normalizeConfig({ adapter: { name: "host", adapt() {} } }))
     expect(warn).not.toHaveBeenCalled()
 
-    reportIgnoredConfig(
+    reportUnusedHeaders(
       normalizeConfig({
         headers: [{ source: "/*", headers: [{ key: "X-Frame-Options", value: "DENY" }] }],
-        adapter: { name: "gatsby-adapter-netlify" },
-        graphqlTypegen: true,
       }),
     )
+    reportIgnoredConfig(normalizeConfig({ graphqlTypegen: true }))
     const messages = warn.mock.calls.map((c) => String(c[0]))
-    expect(messages).toHaveLength(3)
-    expect(messages[0]).toMatch(/"headers" option in gatsby-config is ignored.*_headers/)
-    expect(messages[1]).toMatch(/"adapter" option in gatsby-config is ignored/)
-    expect(messages[2]).toMatch(
+    expect(messages).toHaveLength(2)
+    expect(messages[0]).toMatch(/"headers" option .* no effect without an adapter.*_headers/)
+    expect(messages[1]).toMatch(
       /"graphqlTypegen" option.*"src\/gatsby-types\.d\.ts".*graphql-codegen/,
     )
+  })
+
+  it("fails on headers and adapters that can't work", () => {
+    freshState()
+    vi.spyOn(reporter, "error").mockImplementation(() => {})
+    expect(() => normalizeConfig({ headers: [{ source: "/*" }] })).toThrow(/"headers".*list/)
+    expect(() => normalizeConfig({ adapter: () => ({}) })).toThrow(/is a function: call it/)
+    expect(() => normalizeConfig({ adapter: { name: "host" } })).toThrow(/an "adapt" function/)
   })
 
   it("accepts the goatly option notFoundPages, and fails on invalid values", () => {

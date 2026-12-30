@@ -50,6 +50,12 @@ minimumReleaseAge: 1440
 # css-select 5 and cheerio-select 2 call, so it is patched to do so. parse5 6 (hast-util-raw 6) is not
 # affected.
 #
+# css-what < 8.1.0 and decode-uri-component < 0.5.1 have security advisories (Dependabot). The same
+# cheerio asks for css-what 6 through css-select 5 and cheerio-select 2; css-what 8 is ESM only too and
+# keeps the API they use. gatsby-remark-images asks for query-string 6, which asks for
+# decode-uri-component 0.2; the newer one is ESM with a default export, so query-string is patched to
+# use it.
+#
 # sanitize-html < 2.18.2 has security advisories. gatsby-transformer-remark 6.16.1 pins 2.17.5.
 #
 # Peer dependency ranges (`:peer` overrides; pnpm 13 drops `peerDependencyRules`):
@@ -65,6 +71,8 @@ overrides:
   file-type: ^22.4.0
   sharp: ^0.35.6
   glob: ^15.0.3
+  css-what: ^8.1.0
+  decode-uri-component: ^0.5.1
   domutils: ^4.1.2
   parse5@7: ^8.1.1
   sanitize-html: ^2.19.0
@@ -78,6 +86,7 @@ patchedDependencies:
   domutils@4.1.2: patches/domutils@4.1.2.patch
   gatsby-core-utils@4.16.1: patches/gatsby-core-utils@4.16.1.patch
   gatsby-source-filesystem@5.16.1: patches/gatsby-source-filesystem@5.16.1.patch
+  query-string@6.14.1: patches/query-string@6.14.1.patch
 
 # Agent skills that dependencies ship (pnpm 12). pnpm links approved ones into .claude/skills, which
 # its own .gitignore there keeps out of git.

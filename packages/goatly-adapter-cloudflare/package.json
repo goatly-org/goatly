@@ -1,0 +1,54 @@
+{
+  "name": "@goatly/adapter-cloudflare",
+  "version": "0.0.0",
+  "description": "Cloudflare adapter for goatly: headers, redirects, and client-only routes on Workers and Pages",
+  "keywords": [
+    "cloudflare",
+    "cloudflare-pages",
+    "cloudflare-workers",
+    "gatsby-adapter",
+    "goatly"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goatly-org/goatly.git",
+    "directory": "packages/goatly-adapter-cloudflare"
+  },
+  "files": [
+    "dist",
+    "types"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsrs --noEmit -p ."
+  },
+  "devDependencies": {
+    "gatsby": "workspace:goatly@*",
+    "tsdown": "^0.23.12"
+  },
+  "peerDependencies": {
+    "gatsby": "*"
+  },
+  "peerDependenciesMeta": {
+    "gatsby": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
+  }
+}

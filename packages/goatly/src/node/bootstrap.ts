@@ -17,7 +17,14 @@ import {
 } from "./cache"
 import { releaseCoreUtilsMutexes } from "./compat/core-utils-lmdb"
 import { PLUGIN_CACHE_DIR, writeFileIfChanged } from "./cache-layout"
-import { loadConfigFile, normalizeConfig, readSitePackageJson, reportIgnoredConfig } from "./config"
+import { startAdapter, type AdapterRun } from "./adapter"
+import {
+  loadConfigFile,
+  normalizeConfig,
+  readSitePackageJson,
+  reportIgnoredConfig,
+  reportUnusedHeaders,
+} from "./config"
 import { getDataStore, getNode, LogFileDataStore, setDataStore, type DataStore } from "./datastore"
 import { createDataBridgePlugin, createProd404Plugin } from "./internal-plugins/data-bridge"
 import { createPageCreatorPlugin } from "./internal-plugins/page-creator"
@@ -52,7 +59,7 @@ import { overlayPlainDataInto } from "./utils/plain-data"
 import { resolveApiFile, TEMP_MODULE } from "./loader/import-module"
 import { siteDirectory } from "./utils/paths"
 import { runtimeName } from "./utils/runtime"
-import type { Node } from "./types"
+import type { NormalizedConfig, Node } from "./types"
 
 export interface BootstrapOptions {
   directory: string
@@ -68,6 +75,8 @@ export interface BootstrapOptions {
 export interface BootstrapResult {
   queries: CompiledQueries
   cacheRestored: boolean
+  /** the adapter of a build, whose cache is restored */
+  adapter?: AdapterRun
   /**
    * when the phases of the bootstrap ran ([start, end] in `performance.now()` ms; missing when a
    * phase did not run): for the build's timing breakdown. They follow one another without gaps,
@@ -340,15 +349,13 @@ async function initDataStore(
   return ds
 }
 
-async function loadSiteAndPlugins(
+/** Loads gatsby-config, and sets up what it says for the code that runs next (before plugins) */
+async function loadSiteConfig(
   directory: string,
-  options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
-  dirs: { cacheDir: string; publicDir: string },
   /** query workers: the main thread's resolved renderer (`null`: the built-in one) */
   renderer?: RendererDescriptor | null,
-) {
-  const { cacheDir, publicDir } = dirs
-  let activity = reporter.activityTimer("load gatsby config")
+): Promise<NormalizedConfig> {
+  const activity = reporter.activityTimer("load gatsby config")
   activity.start()
   const { config: rawConfig } = await loadConfigFile(directory)
   const config = normalizeConfig(typeof rawConfig === "function" ? await rawConfig({}) : rawConfig)
@@ -363,6 +370,22 @@ async function loadSiteAndPlugins(
   if (config.reporter && isMainThread && !reporter.bridged && reporter.transportSource !== "api")
     reporter.setTransports(config.reporter, "config")
   reportIgnoredConfig(config)
+  activity.end()
+  return config
+}
+
+/** like Gatsby, `develop` serves the site without the path prefix */
+const usesPathPrefix = (options: Pick<BootstrapOptions, "command" | "prefixPaths">) =>
+  options.command !== "develop" && (!!options.prefixPaths || process.env.PREFIX_PATHS === "true")
+
+async function loadSitePlugins(
+  directory: string,
+  config: NormalizedConfig,
+  options: Pick<BootstrapOptions, "command" | "prefixPaths" | "host" | "port" | "verbose">,
+  dirs: { cacheDir: string; publicDir: string },
+  disabledPlugins?: string[],
+) {
+  const { cacheDir, publicDir } = dirs
   const sitePackageJson = readSitePackageJson(directory)
   store.dispatch({
     type: "SET_PROGRAM",
@@ -370,10 +393,7 @@ async function loadSiteAndPlugins(
       directory,
       command: options.command,
       sitePackageJson,
-      // like Gatsby, `develop` serves the site without the path prefix
-      prefixPaths:
-        options.command !== "develop" &&
-        (!!options.prefixPaths || process.env.PREFIX_PATHS === "true"),
+      prefixPaths: usesPathPrefix(options),
       host: options.host ?? "localhost",
       port: options.port ?? 8000,
       verbose: !!options.verbose,
@@ -383,9 +403,8 @@ async function loadSiteAndPlugins(
       cacheDir,
     },
   })
-  activity.end()
 
-  activity = reporter.activityTimer("load plugins")
+  const activity = reporter.activityTimer("load plugins")
   activity.start()
   const flattenedPlugins = await loadPlugins({
     rootDir: directory,
@@ -394,6 +413,7 @@ async function loadSiteAndPlugins(
     siteMetadata: config.siteMetadata,
     internalPluginsBefore: [createDataBridgePlugin(), createProd404Plugin()],
     createPageCreator: (opts) => createPageCreatorPlugin(opts),
+    disabledPlugins,
   })
   store.dispatch({ type: "SET_SITE_CONFIG", payload: { ...config } })
   store.dispatch({ type: "SET_SITE_FLATTENED_PLUGINS", payload: flattenedPlugins })
@@ -414,8 +434,6 @@ async function loadSiteAndPlugins(
       ],
     },
   })
-
-  return { config }
 }
 
 /**
@@ -437,6 +455,25 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const cacheDir = path.join(directory, ".cache")
   const publicDir = path.join(directory, "public")
   const metaFile = path.join(cacheDir, "goatly-cache.json")
+  if (process.cwd() !== directory) process.chdir(directory)
+  if (options.verbose) reporter.setVerbose(true)
+  reporter.isBuild = options.command === "build"
+  // as gatsby-cli, for bootstrap called without the CLI too: plugins read it (e.g.
+  // gatsby-source-filesystem watches its files in develop)
+  process.env.gatsby_executing_command = options.command
+  await loadEnvFiles(directory, options.command)
+  registerGatsbyModuleHooks({ build: options.command === "build" })
+
+  setCacheRoot(cacheDir)
+  const config = await loadSiteConfig(directory)
+  // (before anything reads or writes .cache and public/: an adapter may bring back both)
+  const adapter =
+    options.command === "build"
+      ? await startAdapter(directory, config, usesPathPrefix(options))
+      : undefined
+  await adapter?.restoreCache()
+  if (!adapter && !config.adapter) reportUnusedHeaders(config)
+
   // like Gatsby: an earlier run's .cache without public/ (e.g. a CI or Docker cache of .cache
   // only) is incomplete and deleted below. Plugins skip work on cache hits whose results are files
   // in public/ (remark sub-plugins writing images and linked files). Unlike Gatsby, an empty
@@ -450,17 +487,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   )
   const cacheIncomplete = publicDirMissing && (pluginCacheExisted || fs.existsSync(metaFile))
 
-  if (process.cwd() !== directory) process.chdir(directory)
-  if (options.verbose) reporter.setVerbose(true)
-  reporter.isBuild = options.command === "build"
-  // as gatsby-cli, for bootstrap called without the CLI too: plugins read it (e.g.
-  // gatsby-source-filesystem watches its files in develop)
-  process.env.gatsby_executing_command = options.command
-  await loadEnvFiles(directory, options.command)
-  registerGatsbyModuleHooks({ build: options.command === "build" })
-
   fs.mkdirSync(cacheDir, { recursive: true })
-  setCacheRoot(cacheDir)
   // gatsby-core-utils mutexes left by an interrupted run (before any plugin runs)
   releaseCoreUtilsMutexes(cacheDir)
   // before any plugin code runs: reverts the plugin cache writes that were never committed, i.e.
@@ -470,7 +497,13 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   startPluginStatusRun()
 
   let activity: ReturnType<typeof reporter.activityTimer>
-  const { config } = await loadSiteAndPlugins(directory, options, { cacheDir, publicDir })
+  await loadSitePlugins(
+    directory,
+    config,
+    options,
+    { cacheDir, publicDir },
+    adapter?.disabledPlugins,
+  )
   // (reported once gatsby-config's reporter transports are set)
   if (reverted) {
     const entries = reverted === 1 ? "entry" : "entries"
@@ -649,7 +682,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   store.dispatch({ type: "BOOTSTRAP_FINISHED", payload: {} })
   reporter.info(`bootstrap finished - ${runtimeName}`)
   phaseDone("postBootstrap")
-  return { queries, cacheRestored, phases }
+  return { queries, cacheRestored, adapter, phases }
 }
 
 /**
@@ -671,6 +704,8 @@ export async function bootstrapWorker(options: {
   sitePageNodes?: boolean
   /** the main thread's plugin cache run: the worker's writes become permanent with it */
   cacheRun?: number
+  /** the plugins the site's adapter disabled in the main thread */
+  disabledPlugins?: string[]
 }) {
   const directory = path.resolve(options.directory)
   reporter.isBuild = true
@@ -687,11 +722,13 @@ export async function bootstrapWorker(options: {
   const quiet = reporter.silent
   reporter.silent = true
   try {
-    const { config } = await loadSiteAndPlugins(
+    const config = await loadSiteConfig(directory, options.renderer)
+    await loadSitePlugins(
       directory,
+      config,
       { command: "build", prefixPaths: options.prefixPaths },
       { cacheDir, publicDir },
-      options.renderer,
+      options.disabledPlugins,
     )
     const ds = await initDataStore(config, cacheDir)
     if (!ds.load || !(await ds.load()))
@@ -733,6 +770,8 @@ export async function bootstrapBundler(options: {
   renderer?: RendererDescriptor | null
   /** the main process's plugin cache run: the child's writes become permanent with it */
   cacheRun?: number
+  /** the plugins the site's adapter disabled in the main process */
+  disabledPlugins?: string[]
   /** the plain data of the main process's plugin options, by place (see pluginOptionsData) */
   pluginOptions: Array<{ name: string; options: unknown }>
 }) {
@@ -750,11 +789,13 @@ export async function bootstrapBundler(options: {
   const quiet = reporter.silent
   reporter.silent = true
   try {
-    await loadSiteAndPlugins(
+    const config = await loadSiteConfig(directory, options.renderer)
+    await loadSitePlugins(
       directory,
+      config,
       { command: "build", prefixPaths: options.prefixPaths },
       { cacheDir, publicDir },
-      options.renderer,
+      options.disabledPlugins,
     )
     // the main process's plugin options as bootstrap left them (e.g. gatsby-plugin-manifest's icon
     // digest) over the child's own, in place – their code stays (see overlayPlainDataInto): before

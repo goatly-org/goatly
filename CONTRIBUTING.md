@@ -189,7 +189,9 @@ version (`fixed` in `.changeset/config.json`); while they are at 0.x, a breaking
    and lists the other files that mention the old version (benchmarks, which record a past one).
    GitHub starts no
    workflows for a pull request the workflow opened, so the workflow starts CI on the branch,
-   with Windows and macOS. Merge once "CI passed" is green. A
+   with Windows and macOS. Most other jobs run only on `develop`, and "CI passed" waits for them:
+   if they fail, re-run them there, and then "Report to the release pull request". Merge once
+   "CI passed" is green. A
    push to `develop` doesn't open the release pull request, so merged pull requests wait for the
    next run: start it by hand to release sooner. While the release pull request is open, every push
    to `develop` updates it, so a pull request merged in the meantime is in the release with its

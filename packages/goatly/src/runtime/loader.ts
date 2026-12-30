@@ -34,25 +34,25 @@ export interface PageResources {
 }
 
 const isDev = process.env.NODE_ENV !== "production"
-let componentLoaders: Record<string, () => Promise<any>> = components
+const componentLoaders: Record<string, () => Promise<any>> = components
 /** the 404 pages of site sections (gatsby-config `notFoundPages`), longest prefix first */
 let notFoundEntries = notFoundPages
 const notFoundListeners = new Set<() => void>()
 
 // Stop HMR propagation here: new page components must never re-instantiate the runtime.
-const hot = (import.meta as any).hot
-if (hot) {
-  hot.accept(
-    ["virtual:goatly/async-requires", "virtual:goatly/not-found-pages"],
-    ([asyncRequires, nf]: any[]) => {
-      if (asyncRequires?.components) componentLoaders = asyncRequires.components
-      if (nf?.default) {
-        notFoundEntries = nf.default
-        loader.forgetNotFound()
-        for (const listener of notFoundListeners) listener()
-      }
-    },
-  )
+// (Vite finds out what a module accepts by reading its code: only calls that are written as
+// `import.meta.hot.accept("…")` count, not ones through a variable. Without them an edited page
+// marks this module as changed, and the page then loads a second copy of the runtime, and of the
+// site's modules that import it, with React contexts of their own.)
+if (import.meta.hot) {
+  // page files were added or removed, or one changed that React Refresh can't update
+  import.meta.hot.accept("virtual:goatly/async-requires", () => location.reload())
+  import.meta.hot.accept("virtual:goatly/not-found-pages", (changed) => {
+    if (!changed) return
+    notFoundEntries = changed.default
+    loader.forgetNotFound()
+    for (const listener of notFoundListeners) listener()
+  })
 }
 
 export function stripPrefix(str: string, prefix = ""): string {

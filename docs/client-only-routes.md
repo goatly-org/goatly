@@ -98,7 +98,7 @@ goes on as usual. If not, the browser loads the URL from the server, which knows
 ## Set up your host
 
 `gatsby develop` and `gatsby serve` answer the URLs of a route with its page. A static host needs a
-rule for that, e.g. on Netlify:
+rule for that. An [adapter](adapters.md) adds it. Without one, e.g. on Netlify:
 
 ```
 /docs/*  /docs/  200
