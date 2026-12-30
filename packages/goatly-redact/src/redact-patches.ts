@@ -205,16 +205,6 @@ function attributeName(name, isSvg) {
     ],
   },
   {
-    name: "style values on the server (no empty or boolean values)",
-    file: "dist/server/escape.js",
-    edits: [
-      [
-        "    if (v == null || v === false)\n      continue;\n",
-        '    if (v == null || typeof v === "boolean" || v === "")\n      continue;\n',
-      ],
-    ],
-  },
-  {
     name: "<!-- in inline scripts (escaped only next to <script, like the HTML parser needs)",
     file: "dist/server/escape.js",
     edits: [
@@ -234,8 +224,8 @@ function attributeName(name, isSvg) {
     file: "dist/dom/dom.js",
     edits: [
       [
-        "function createHostNode(type, isSvg, owner = document) {\n",
-        `function createHostNode(type, isSvg, owner = document) {
+        "function createHostNode(type, isSvg, owner) {\n",
+        `function createHostNode(type, isSvg, owner) {
   if (type === "script" && !isSvg) {
     const goatlyDiv = owner.createElement("div");
     goatlyDiv.innerHTML = "<script><\\/script>";

@@ -11,7 +11,7 @@ import type { RedactPatch } from "../redact-patches"
  * not mind, because its ids depend only on the position of the component in the tree.
  *
  * Redact's browser has React's tree ids already (`identifierStrategy: "react"`, used by its Next.js
- * integration): a component's tree id is forked for each child of an array, and once more below a
+ * integration and its Vite plugin): a component's tree id is forked for each child of an array, and once more below a
  * component that called `useId`. Its server renderer only counts. These patches turn the browser's
  * tree ids on for every root and give the server the same tree context (React Fizz's
  * `treeContext`), with the same arithmetic, so both write the same id for the same component. They
@@ -66,51 +66,62 @@ export const patches: RedactPatch[] = [
     edits: [
       // each child of an array (or iterable) gets its own tree id, like the browser's childrenToArray
       [
-        `function walkNode(node, opts) {
-  if (node == null || node === false || node === true)
-    return;
-`,
-        `${FORK_ID}const GOATLY_TREE_ROOT = Symbol.for("goatly.redact.treeRoot");
-function goatlyWalkChildren(nodes, opts) {
-  const frame = currentSSRFrame();
-  if (!frame) {
-    for (const c of nodes)
-      walkNode(c, opts);
-    return;
-  }
-  const base = frame.goatlyTree ?? 1n;
-  try {
-    for (let i = 0; i < nodes.length; i++) {
-      frame.goatlyTree = goatlyForkId(base, nodes.length, i);
-      walkNode(nodes[i], opts);
+        `function walkIterable(children, opts) {
+  for (const child of children) {
+    if (child == null || typeof child === "boolean")
+      continue;
+    if (Array.isArray(child) || !isTextContent(child) && isIterable(child)) {
+      walkIterable(child, opts);
+    } else {
+      walkNode(child, opts, true);
     }
-  } finally {
-    frame.goatlyTree = base;
   }
 }
-function walkNode(node, opts) {
-  if (node == null || node === false || node === true)
-    return;
+`,
+        `${FORK_ID}const GOATLY_TREE_ROOT = Symbol.for("goatly.redact.treeRoot");
+function walkIterable(children, opts) {
+  const nodes = Array.isArray(children) ? children : Array.from(children);
+  const frame = currentSSRFrame();
+  const base = frame?.goatlyTree ?? 1n;
+  try {
+    for (let i = 0; i < nodes.length; i++) {
+      const child = nodes[i];
+      if (child == null || typeof child === "boolean")
+        continue;
+      if (frame)
+        frame.goatlyTree = goatlyForkId(base, nodes.length, i);
+      if (Array.isArray(child) || !isTextContent(child) && isIterable(child)) {
+        walkIterable(child, opts);
+      } else {
+        walkNode(child, opts, true);
+      }
+    }
+  } finally {
+    if (frame)
+      frame.goatlyTree = base;
+  }
+}
 `,
       ],
+      // an unnamed <ViewTransition> takes an id for its name, so the tree id is forked once more
+      // below it (as in React; the browser's half is Redact's own, dist/dom/react-ids.js)
       [
-        `  if (Array.isArray(node)) {
-    for (const c of node)
-      walkNode(c, opts);
-    return;
-  }
-  if (isFunction(node[Symbol.iterator])) {
-    for (const item of node)
-      walkNode(item, opts);
+        `  if (type === REACT_VIEW_TRANSITION_TYPE) {
+    walkNode(props.children, opts);
     return;
   }
 `,
-        `  if (Array.isArray(node)) {
-    goatlyWalkChildren(node, opts);
-    return;
-  }
-  if (isFunction(node[Symbol.iterator])) {
-    goatlyWalkChildren(Array.from(node), opts);
+        `  if (type === REACT_VIEW_TRANSITION_TYPE) {
+    const frame = (props.name ?? "auto") === "auto" ? currentSSRFrame() : null;
+    const base = frame?.goatlyTree ?? 1n;
+    if (frame)
+      frame.goatlyTree = goatlyForkId(base, 1, 0);
+    try {
+      walkNode(props.children, opts);
+    } finally {
+      if (frame)
+        frame.goatlyTree = base;
+    }
     return;
   }
 `,
@@ -174,6 +185,23 @@ function walkNode(node, opts) {
       [
         "    const restore = applyContextSnapshot(b[3]);\n",
         "    const restore = applyContextSnapshot(b[3]);\n    currentSSRFrame().goatlyTree = b.goatlyTree ?? 1n;\n",
+      ],
+    ],
+  },
+  {
+    // Redact's Vite plugin replaces only the browser's React here (vite.ts), so it takes the server
+    // for React's and turns React's ids on in the browser. Whether they are on is up to the group:
+    // with the server's half turned off, the browser has to count like the server.
+    name: "useId is the same in the browser as on the server (client entry of Redact's Vite plugin)",
+    file: "dist/dom/react-compatible-client.js",
+    edits: [
+      [
+        '  return create(container, { ...options, identifierStrategy: "react" });\n',
+        "  return create(container, options);\n",
+      ],
+      [
+        '  return hydrate(container, children, { ...options, identifierStrategy: "react" });\n',
+        "  return hydrate(container, children, options);\n",
       ],
     ],
   },

@@ -40,6 +40,14 @@ function tree(L: any) {
     ]),
     h(L.Fragment, null, h(Id), h(Ctx.Provider, { value: 1 }, h(Memo), h(Id))),
     h(L.Suspense, { fallback: null }, h(Wrap, null, h(Id, { n: 2 }))),
+    // (an unnamed ViewTransition takes an id for its name; not in every version of React 19)
+    ...(L.ViewTransition
+      ? [
+          h(L.ViewTransition, { key: "v1" }, h(Id), h(Wrap, null, h(Id))),
+          h(L.ViewTransition, { key: "v2", name: "auto" }, h(Id)),
+          h(L.ViewTransition, { key: "v3", name: "hero" }, h(Id)),
+        ]
+      : []),
     new Set([h(Id, { key: "s1" }), h(Id, { key: "s2" })]),
   )
 }

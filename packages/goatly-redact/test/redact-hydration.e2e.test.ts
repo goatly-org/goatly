@@ -480,48 +480,46 @@ describe("e2e: Redact hydration mismatches (like React 19)", () => {
       expect(html).toContain('<p id="sup-empty"></p>')
     })
 
-    it.skipIf(!chromium)(
-      "keeps the server's DOM and reports the differences as hydration errors",
-      async () => {
-        const browser = await chromium.launch()
-        try {
-          let { page, errors } = await newPage(browser, { warnings: true })
-          await page.goto(`${base}/hydration-kept/`)
-          await page.waitForFunction(() => (window as any).__initialClientRender === true)
-          await expectServerDomKept(page)
-          // one report per attribute (React reports them together); none for suppressed or equal
-          // text
-          const reported = errors.map(
-            (e) =>
-              /^error: \[goatly\] hydration error Error: Hydration mismatch on (<\w+> for "\w+(-\w+)?")/.exec(
-                e,
-              )?.[1],
-          )
-          expect(reported).toEqual([
-            '<a> for "href"',
-            '<p> for "title"',
-            '<p> for "data-side"',
-            '<p> for "hidden"',
-            '<p> for "className"',
-            '<p> for "style"',
-            '<div> for "dangerouslySetInnerHTML"',
-            '<button> for "className"',
-          ])
-          expect(errors[0]).toContain("the server's value is kept")
-          await page.close()
-          // a text difference is reported and re-created
-          ;({ page, errors } = await newPage(browser, { warnings: true }))
-          await page.goto(`${base}/hydration-text/`)
-          await page.waitForFunction(() => (window as any).__initialClientRender === true)
-          await expectRecreated(page, "text", '<p id="text">client</p>')
-          expect(errors).toHaveLength(1)
-          expect(errors[0]).toContain(
-            'Hydration text mismatch: expected "client" but found "server"',
-          )
-        } finally {
-          await browser.close()
-        }
-      },
-    )
+    it.skipIf(!chromium)("keeps the server's DOM and reports the differences", async () => {
+      const browser = await chromium.launch()
+      try {
+        let { page, errors } = await newPage(browser, { warnings: true })
+        await page.goto(`${base}/hydration-kept/`)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        await expectServerDomKept(page)
+        // one report per attribute (React reports them together); none for suppressed or equal
+        // text
+        const reported = errors.map(
+          (e) =>
+            /^error: (?:\[goatly\] hydration error )?Error: Hydration (?:attribute )?mismatch on (<\w+> for "\w+(-\w+)?")/.exec(
+              e,
+            )?.[1],
+        )
+        expect(reported).toEqual([
+          '<a> for "href"',
+          '<p> for "title"',
+          '<p> for "data-side"',
+          '<p> for "hidden"',
+          '<p> for "className"',
+          '<p> for "style"',
+          '<div> for "dangerouslySetInnerHTML"',
+          '<button> for "className"',
+        ])
+        expect(errors[0]).toContain("The server attribute is retained")
+        expect(errors.find((e) => e.includes("dangerouslySetInnerHTML"))).toContain(
+          "the server's value is kept",
+        )
+        await page.close()
+        // a text difference is reported and re-created
+        ;({ page, errors } = await newPage(browser, { warnings: true }))
+        await page.goto(`${base}/hydration-text/`)
+        await page.waitForFunction(() => (window as any).__initialClientRender === true)
+        await expectRecreated(page, "text", '<p id="text">client</p>')
+        expect(errors).toHaveLength(1)
+        expect(errors[0]).toContain('Hydration text mismatch: expected "client" but found "server"')
+      } finally {
+        await browser.close()
+      }
+    })
   })
 })

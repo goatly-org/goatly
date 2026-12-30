@@ -16,7 +16,8 @@ import type { RedactPatch } from "../redact-patches"
  * does not send them to. The patch of dom.js asks the portal renderer (through
  * `document.__goatlyPortalSkip`, set when the first portal mounts) whether a native listener must be
  * skipped: for an element that is a DOM ancestor of the target but not a React ancestor, or an
- * enter/leave that React would not dispatch. Each file works without the other: without the
+ * enter/leave that React would not dispatch. The blur of a focused element that a commit removes is
+ * not dispatched, like Redact's own listeners do it (`mutating` of dom.js). Each file works without the other: without the
  * renderer's patch nothing is skipped, without dom.js's patch only the skipping is missing.
  *
  * For the patch of controlled fields (controlled-inputs.ts), the renderer also gives the React path
@@ -182,6 +183,8 @@ function goatlyCall(nodes, e, type, capture, outermostFirst, overrides) {
       const entry = handlers[name];
       if (!entry || !entry.c || entry.e.indexOf(type) < 0 || (name.endsWith("Capture") && !name.endsWith("PointerCapture")) !== capture)
         continue;
+      if (goatlyDom.mutating?.[0] && (name === "onBlur" || name === "onBlurCapture"))
+        continue;
       const event = goatlySyntheticEvent(e);
       if (overrides)
         Object.assign(event, overrides);
@@ -275,7 +278,8 @@ export const patches: RedactPatch[] = [
     edits: [
       [
         "function renderPortal(fiber) {\n  const { children } = fiber.v;\n",
-        `import { createSyntheticEvent as goatlySyntheticEvent } from "../../synthetic-event.js";${PORTAL_EVENTS}function renderPortal(fiber) {\n  const { children } = fiber.v;\n  goatlyRegisterPortal(fiber);\n`,
+        `import { createSyntheticEvent as goatlySyntheticEvent } from "../../synthetic-event.js";
+import * as goatlyDom from "../../dom.js";${PORTAL_EVENTS}function renderPortal(fiber) {\n  const { children } = fiber.v;\n  goatlyRegisterPortal(fiber);\n`,
       ],
     ],
   },
