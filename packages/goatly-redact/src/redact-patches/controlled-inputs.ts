@@ -122,8 +122,8 @@ function renderHost(fiber) {
 `,
       ],
       [
-        "    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;\n",
-        `    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.r.c;
+        "    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.t === 11 ? parent.b.w : parent.r.c;\n",
+        `    const domParent = parent.t === 0 ? parent.n : parent.t === 5 ? parent.v.container : parent.t === 11 ? parent.b.w : parent.r.c;
     if (goatlyControlledTracked)
       goatlyListenControlled(domParent);
 `,

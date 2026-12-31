@@ -6,7 +6,7 @@ import {
 } from "@tanstack/redact/server"
 import type { RendererServer } from "goatly/node"
 import { splitPreamble } from "goatly/runtime/preamble"
-import { clientRenderPendingBoundaries, spliceSuspenseBoundaries } from "./suspense-splice"
+import { spliceSuspenseBoundaries } from "./suspense-splice"
 
 /**
  * goatly's server rendering with TanStack Redact. `react` is Redact here (goatly-
@@ -154,9 +154,7 @@ export const renderBody: RendererServer["renderBody"] = (element, { ignoreError 
   renderToStringAsync(element, ignoreError)
 
 export const splitBody: RendererServer["splitBody"] = (bodyHtml) => {
-  // replaceRenderer: its renderToString leaves boundaries that suspended pending
-  const html = bodyHtml.includes("<!--$?") ? clientRenderPendingBoundaries(bodyHtml) : bodyHtml
-  const { preamble, body } = splitPreamble(html)
+  const { preamble, body } = splitPreamble(bodyHtml)
   return { html: body, head: preamble }
 }
 

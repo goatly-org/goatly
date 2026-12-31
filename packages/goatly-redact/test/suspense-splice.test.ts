@@ -13,10 +13,7 @@ import {
   renderToString,
 } from "@tanstack/redact/server"
 import { describe, expect, it } from "vitest"
-import {
-  clientRenderPendingBoundaries,
-  spliceSuspenseBoundaries,
-} from "../src/runtime/suspense-splice"
+import { spliceSuspenseBoundaries } from "../src/runtime/suspense-splice"
 
 /** Redact's streamed output once every boundary is done */
 function stream(element: any): Promise<string> {
@@ -145,6 +142,23 @@ describe("spliceSuspenseBoundaries", () => {
     expect((out.html + out.head).match(/rel="stylesheet" href="\/a.css"/g)).toHaveLength(1)
   })
 
+  it("reads the reveal scripts of content with inline styles", async () => {
+    const style = h("style", { href: "late", precedence: "default" }, ".late{color:red}")
+    const sheet = h("link", { rel: "stylesheet", href: "/b.css", precedence: "default" })
+    for (const [resources, script] of [
+      [[style], "$RC(0,1)"],
+      [[style, sheet], '$RL(0,[["/b.css","default"]],1)'],
+    ] as const) {
+      const Late = lazy(() => later({ default: () => h("div", null, ...resources, "late") }))
+      const html = await stream(h("main", null, h(Suspense, { fallback: "…" }, h(Late))))
+      expect(html).toContain(`<script>${script}</script>`)
+      const out = splice(html)!
+      expect(out.html).toBe("<main><!--$0--><div>late</div><!--/$--></main>")
+      expect(out.head).toContain(".late{color:red}")
+      expect(out.head.includes('href="/b.css"')).toBe(resources.length === 2)
+    }
+  })
+
   it("skips a boundary of a fallback that was replaced before it resolved (like $RC)", async () => {
     const Spinner = lazy(() => later({ default: () => h("i", null, "spinning") }, 30))
     const Content = lazy(() => later({ default: () => h("p", null, "content") }, 5))
@@ -181,7 +195,7 @@ describe("spliceSuspenseBoundaries", () => {
   })
 })
 
-describe("clientRenderPendingBoundaries (renderToString in replaceRenderer)", () => {
+describe("renderToString (replaceRenderer)", () => {
   it("makes boundaries that suspended client-rendered, like React's renderToString", () => {
     const Pending = lazy(() => new Promise<never>(() => {}))
     const html = renderToString(
@@ -192,10 +206,8 @@ describe("clientRenderPendingBoundaries (renderToString in replaceRenderer)", ()
         h(Suspense, { fallback: "x" }, h("b", null, "done")),
       ) as any,
     )
-    expect(html).toContain('<!--$?0--><div id="B:0">')
-    expect(clientRenderPendingBoundaries(html)).toBe(
-      "<main><!--$!0--><div><i>loading</i></div><!--/$--><!--$1--><b>done</b><!--/$--></main>",
+    expect(html).toBe(
+      "<main><!--$E0--><div><i>loading</i></div><!--/$--><!--$1--><b>done</b><!--/$--></main>",
     )
-    expect(clientRenderPendingBoundaries("<p>no boundaries</p>")).toBe("<p>no boundaries</p>")
   })
 })

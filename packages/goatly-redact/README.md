@@ -34,12 +34,12 @@ installed).
 ## Installation
 
 Requirements: goatly with the `renderer` option, Node.js 22 (≥ 22.22.3), 24 (≥ 24.11.1) or newer, or Bun 1.4, and
-`@tanstack/redact` **0.5.6** exactly. This package patches Redact's published files (see
+`@tanstack/redact` **0.5.11** exactly. This package patches Redact's published files (see
 [Fixed by @goatly/redact](#fixed-by-goatlyredact)), and the patches are exact edits of
 that version: with another version, a patch that no longer applies is skipped with a warning.
 
 ```bash
-npm install --legacy-peer-deps gatsby@npm:goatly @goatly/redact @tanstack/redact@0.5.6
+npm install --legacy-peer-deps gatsby@npm:goatly @goatly/redact @tanstack/redact@0.5.11
 npm install --legacy-peer-deps --save-dev @types/react @types/react-dom   # TypeScript only
 ```
 
@@ -58,7 +58,7 @@ unmet peers; pnpm 11 and later also need `allowBuilds` for `msgpackr-extract` an
   "dependencies": {
     "gatsby": "npm:goatly@^0.5.0",
     "@goatly/redact": "^0.5.0",
-    "@tanstack/redact": "0.5.6"
+    "@tanstack/redact": "0.5.11"
   }
 }
 ```
@@ -73,7 +73,7 @@ npx gatsby serve
 
 ### Moving a React site to Redact
 
-1. `npm install --legacy-peer-deps @goatly/redact @tanstack/redact@0.5.6`
+1. `npm install --legacy-peer-deps @goatly/redact @tanstack/redact@0.5.11`
 2. Add `renderer: redact()` to gatsby-config.
 3. `npm uninstall --legacy-peer-deps react react-dom` (optional: with the renderer on, `react`
    resolves to Redact even when React is installed, for example because another package depends on
@@ -196,12 +196,10 @@ What behaves differently from rendering with react-dom 19, and what to do about 
   has the joined text and hydration keeps it. React 19 writes an empty title and logs an error, so
   use a template string (``<title>{`${page} | ${site}`}</title>``) if the site may go back to React.
 
-The renderer works around these differences of Redact's server renderer, so they do not affect
+The renderer works around a difference of Redact's server renderer, so it does not affect
 sites: it writes the page markup and the comments of `html.js`/`onRenderBody` content without
 Redact's `renderToStaticMarkup` (which drops every HTML comment; only comments that look exactly
-like Redact's own markers, such as `<!-- -->`, are dropped from that content), and renders the
-Suspense boundaries a `replaceRenderer` plugin leaves pending (Redact's `renderToString`) in the
-browser.
+like Redact's own markers, such as `<!-- -->`, are dropped from that content).
 
 ### Fixed by @goatly/redact
 
@@ -222,7 +220,7 @@ against the same pages built with the React 19 version (static HTML, hydration, 
 `develop`). Together they add 3.9 kB (brotli) to the browser bundle, most of it for events in
 portals (see [JavaScript](#javascript)).
 
-| Area                   | Redact 0.5.6 alone                                                                                                                                                                                                                                                                                                                                                       | With @goatly/redact's patch (like React)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Area                   | Redact 0.5.11 alone                                                                                                                                                                                                                                                                                                                                                      | With @goatly/redact's patch (like React)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `javascript:` URLs     | Written as they are in `href`, `src`, `action`, `formAction`, `xlinkHref`, `<object data>`.                                                                                                                                                                                                                                                                              | Replaced with a URL that throws, on the server, in the browser and in hydration.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | SVG attributes         | Only `fill*`/`stroke*`/`clip*` props hyphenated; `stopColor`, `fontSize`, `textAnchor`, `xlinkHref`, … written in camelCase, which browsers ignore.                                                                                                                                                                                                                      | React's names (`stop-color`, `font-size`, `text-anchor`, `xlink:href` with its namespace; `clipPathUnits` stays camelCase).                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -236,11 +234,11 @@ portals (see [JavaScript](#javascript)).
 | Document metadata      | `<title>`, `<meta>` and `<link>` rendered by components (also react-helmet-async 3's) stay in `<body>`, where crawlers ignore a description or canonical link.                                                                                                                                                                                                           | Moved into `<head>`: in the static HTML (also from Suspense boundaries and `replaceRenderer`; not from a fallback), adopted on hydration, added and removed on navigation and with Fast Refresh. Hydration adopts only the component's own element, matched like React (a `<meta>` by name and content), never `html.js`'s or a plugin's that shares its name; on navigation they are added next to the page's own. Left in place like React with `itemProp`, inside `<svg>` or `<noscript>`, and for stylesheets. |
 | `useId`                | Counted in render order (`:R0`, `:R1`, …). One call the browser makes and the server does not (motion's `layout` and `drag`, a hook behind an `isBrowser` check) or Suspense content that arrives in another order shifts every later id, and the first shifted id in an attribute re-creates the page.                                                                  | Ids follow the tree, as React 19's do, in React's form (`_R_1_`, `_R_5bH1_`). Calls only in the browser, and Suspense content in any order, no longer move the ids of other components.                                                                                                                                                                                                                                                                                                                            |
 
-### Gaps in Redact 0.5.6
+### Gaps in Redact 0.5.11
 
 These remain. They were found by testing goatly sites against react-dom:
 
-| Area                        | What happens with Redact 0.5.6                                                                                                                                                                                                                          | What to do                                                               |
+| Area                        | What happens with Redact 0.5.11                                                                                                                                                                                                                         | What to do                                                               |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `onChange` on a form        | An `onChange` on an element that is not a field (a `<form>`, a `<fieldset>`) is called on the native `change` event, which text fields fire when they lose focus. React calls it on every keystroke.                                                    | Put `onChange` on the fields.                                            |
 | `<noscript>` with elements  | Makes Redact re-create the page when it hydrates: the browser parses its content as text, and React does not hydrate it.                                                                                                                                | Use `dangerouslySetInnerHTML`, or render it in `html.js`/`onRenderBody`. |
@@ -255,7 +253,7 @@ Tested with goatly on Redact 0.3.1: production build, `gatsby serve` in Chromium
 hydration without re-rendering, no console errors, interaction) and `gatsby develop` (dev SSR,
 hydration, Fast Refresh).
 
-With Redact 0.5.6, this package's tests pass (they cover the same on its own test site), and Radix,
+With Redact 0.5.11, this package's tests pass (they cover the same on its own test site), and Radix,
 Headless UI, MUI, Emotion, styled-components, motion, react-hook-form, zustand, react-redux and React
 Query were checked again, rendered in the browser and compared with React. The other packages below
 were not.
@@ -311,7 +309,7 @@ too), gatsby-plugin-styled-components 6.16, local plugins with `gatsby-ssr`/`gat
 `@tanstack/redact` is only the renderer's auto-installed peer), bun install, existing CommonJS
 Gatsby sites, sites that also have `react` 18 or 19 installed (never loaded). Without
 `@tanstack/redact`, `build` and `develop` stop with "The renderer @goatly/redact renders with
-TanStack Redact: install it in the site (npm install @tanstack/redact@0.5.6)".
+TanStack Redact: install it in the site (npm install @tanstack/redact@0.5.11)".
 
 **develop**: Fast Refresh keeps state for function components, `memo`, `forwardRef`, `React.lazy`,
 portals, custom hooks and context providers; syntax and render errors recover after the fix without a
@@ -339,8 +337,9 @@ within the noise. What changed is client-side updates: a component whose parent 
 same JSX (`children` passed through) is skipped, as in React. Ten updates of a wrapper around 2,000
 such components take 4.4 ms instead of 17.8 ms, ten changes of a context that one component among
 2,000 reads take 4.4 ms instead of 18.1 ms. Updating every tenth row of a 2,000-row table takes 2.5
-ms instead of 1.8 ms. Redact 0.5.6 adds 0.4 kB (brotli) to the first load over 0.5.1;
-server rendering, hydration and client-side updates take the same time within the noise.
+ms instead of 1.8 ms. Redact 0.5.11 adds 0.6 kB (brotli) to the first load over 0.5.1;
+client-side updates take the same time within the noise, as server rendering and hydration did when
+measured with 0.5.6.
 
 **In short:** Redact ships 54% less JavaScript (@goatly/redact's patches included), and pages hydrate
 about a quarter faster with a quarter of the script time. On the server, Redact renders a page 19%
