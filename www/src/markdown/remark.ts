@@ -72,18 +72,16 @@ function drawMermaid(source: string, index: number): string {
   // the labels of a chart's axis keep their quotes otherwise
   const chart = source.startsWith("xychart")
   const svg = renderMermaidSVG(chart ? source.replace(/"([^"]*)"/g, "$1") : source)
-  return (
-    svg
-      .replace(/<style>[\s\S]*?<\/style>/g, "")
-      // the ids are unique on the page
-      .replace(/(id="|url\(#)arrowhead/g, `$1arrow-${index}`)
-      // shrinks to the width of the page, but stays readable
-      .replace(
-        / width="([\d.]+)"([^>]*?) style="[^"]*"/,
-        (_, width: string, rest: string) =>
-          ` width="${width}"${rest} style="min-width:${Math.round(Number(width) * 0.8)}px" role="img" aria-label="Diagram"`,
-      )
-  )
+  return svg
+    .replace(/<style>[\s\S]*?<\/style>/g, "")
+    // the ids are unique on the page
+    .replace(/(id="|url\(#)arrowhead/g, `$1arrow-${index}`)
+    // shrinks to the width of the page, but stays readable
+    .replace(
+      / width="([\d.]+)"([^>]*?) style="[^"]*"/,
+      (_, width: string, rest: string) =>
+        ` width="${width}"${rest} style="min-width:${Math.round(Number(width) * 0.8)}px" role="img" aria-label="Diagram"`,
+    )
 }
 
 /**
