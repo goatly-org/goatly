@@ -10,7 +10,7 @@
     "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/archivo": "^6.0.2",
     "@goatly/mdx": "workspace:*",
     "@goatly/redact": "workspace:*",
     "@goatly/source-filesystem": "workspace:*",
