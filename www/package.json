@@ -10,7 +10,7 @@
     "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/archivo": "^6.0.2",
     "@goatly/mdx": "workspace:*",
     "@goatly/redact": "workspace:*",
     "@goatly/source-filesystem": "workspace:*",
@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "~22.18.13",
-    "@types/prismjs": "^1.26.5",
+    "@types/prismjs": "^1.26.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0"
   }

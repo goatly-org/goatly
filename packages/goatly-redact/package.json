@@ -36,16 +36,16 @@
     "typecheck": "tsrs --noEmit -p ."
   },
   "dependencies": {
-    "magic-string": "^1.5.3"
+    "magic-string": "^1.5.4"
   },
   "devDependencies": {
     "@tanstack/redact": "0.3.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "goatly": "workspace:*",
-    "rolldown": "^1.5.1",
-    "tsdown": "^0.23.12",
-    "vite": "^8.4.5"
+    "rolldown": "^1.6.0",
+    "tsdown": "^0.23.13",
+    "vite": "^8.4.6"
   },
   "peerDependencies": {
     "@tanstack/redact": "0.3.1",
