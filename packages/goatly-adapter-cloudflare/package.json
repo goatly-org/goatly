@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "gatsby": "workspace:goatly@*",
-    "tsdown": "^0.23.12"
+    "tsdown": "^0.23.13"
   },
   "peerDependencies": {
     "gatsby": "*"

@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "goatly": "workspace:*",
-    "tsdown": "^0.23.12"
+    "tsdown": "^0.23.13"
   },
   "peerDependencies": {
     "goatly": "*"

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@mdx-js/react": "^3.1.1",
+    "@mdx-js/react": "^3.2.0",
     "gatsby": "workspace:goatly@*",
     "gatsby-plugin-mdx": "workspace:@goatly/mdx@*",
     "gatsby-plugin-sharp": "^5.16.1",
