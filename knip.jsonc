@@ -34,9 +34,9 @@
       // a plugin and a site that test/npm-ts-plugin.e2e.test.ts copies into a temporary directory,
       // with goatly installed as "gatsby"
       "ignore": ["test/fixtures/npm-ts-plugin/**"],
-      // test/utils.test.ts loads them from examples/blog, to compare with Gatsby's own utilities;
-      // test/plugin-options.test.ts resolves joi-17 with require.resolve
-      "ignoreDependencies": ["gatsby-source-filesystem", "gatsby-core-utils", "joi-17"],
+      // test/utils.test.ts loads them from examples/blog, to compare with Gatsby's own utilities.
+      // test/e2e-helpers.ts loads playwright only when it is installed
+      "ignoreDependencies": ["gatsby-source-filesystem", "gatsby-core-utils", "playwright"],
     },
     "packages/goatly-redact": {
       "tsdown": false,
@@ -126,8 +126,9 @@
     "examples/benchmark": {
       // the benchmark scripts, as in examples/*
       "entry": ["*.mjs"],
-      // the plugin that gatsby-config uses with SOURCE_FILESYSTEM=goatly
-      "ignoreDependencies": ["@goatly/source-filesystem"],
+      // the plugin that gatsby-config uses with SOURCE_FILESYSTEM=goatly, and playwright, which
+      // browser-bench.mjs needs installed by hand
+      "ignoreDependencies": ["@goatly/source-filesystem", "playwright"],
     },
     "examples/gallery-libvips": {
       // @goatly/image: imports of gatsby-plugin-image resolve to it

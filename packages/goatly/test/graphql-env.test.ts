@@ -243,14 +243,12 @@ describe("GraphQL types for graphql() (gql.tada)", () => {
       } catch (e: any) {
         // the checker did not run (rather than reporting errors)
         if (typeof e.stdout !== "string" || e.status == null) throw e
-        return (
-          e.stdout
-            .split("\n")
-            // the file name before "(line,col)" with / (in case a checker prints \ on Windows)
-            .map((l: string) => l.trim().replace(/^[^(]*/, (file) => file.replaceAll("\\", "/")))
-            .filter((l: string) => /^(src\/|.*types\/(graphql-tada|vendor\/))/.test(l))
-            .join("\n")
-        )
+        return e.stdout
+          .split("\n")
+          // the file name before "(line,col)" with / (in case a checker prints \ on Windows)
+          .map((l: string) => l.trim().replace(/^[^(]*/, (file) => file.replaceAll("\\", "/")))
+          .filter((l: string) => /^(src\/|.*types\/(graphql-tada|vendor\/))/.test(l))
+          .join("\n")
       }
     }
 
