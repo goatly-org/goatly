@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "gatsby": "workspace:goatly@*",
-    "graphql": "^16.15.0",
+    "graphql": "^16.16.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
