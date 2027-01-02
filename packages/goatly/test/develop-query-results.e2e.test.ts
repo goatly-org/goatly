@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { freePort, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
 
 /**
  * develop computes a page's data (and a static query's result) again only when it can have
@@ -13,7 +13,7 @@ import { removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9543
+const PORT = await freePort()
 
 const page = (id: string, extra = "") => `import { graphql } from "gatsby"
 export default function Page() { return null }

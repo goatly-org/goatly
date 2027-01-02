@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
+import { freePort, removeSite, stopProcess, waitForOutput } from "./e2e-helpers"
 import { murmurhash } from "../src/node/utils/murmurhash"
 
 /**
@@ -15,7 +15,7 @@ import { murmurhash } from "../src/node/utils/murmurhash"
  */
 
 const bin = path.resolve(import.meta.dirname, "../bin/goatly.js")
-const PORT = 9545
+const PORT = await freePort()
 const STEPS = 40
 
 /** a deterministic random sequence (mulberry32) */
