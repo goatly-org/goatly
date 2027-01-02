@@ -1,6 +1,6 @@
 {
   "name": "@goatly/adapter-vercel",
-  "version": "0.0.0",
+  "version": "0.6.0",
   "description": "Adapter that sets up a goatly site on Vercel: headers, redirects, client-only routes and 404 pages",
   "keywords": [
     "gatsby-adapter",

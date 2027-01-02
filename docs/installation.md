@@ -21,7 +21,7 @@ Set the version of `gatsby` in your `package.json` to an alias for goatly:
 ```json
 {
   "dependencies": {
-    "gatsby": "npm:goatly@^0.5.0",
+    "gatsby": "npm:goatly@^0.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -47,7 +47,7 @@ npx gatsby build
 ### npm
 
 `overrides`, as above, is required. Gatsby plugins declare a peer dependency on `gatsby@^5`, which
-goatly's version (0.5.0) does not satisfy. `"$gatsby"` resolves those peer dependencies to the
+goatly's version (0.6.0) does not satisfy. `"$gatsby"` resolves those peer dependencies to the
 `gatsby` of your `dependencies`.
 
 Without it, `npm install` stops with `ERESOLVE`. In a site that has a `package-lock.json` it only
@@ -93,7 +93,7 @@ Yarn needs neither setting. It warns about the peer dependency. Yarn 4 needs the
 alias:
 
 ```bash
-yarn add gatsby@npm:goatly@^0.5.0
+yarn add gatsby@npm:goatly@^0.6.0
 ```
 
 ### Bun
