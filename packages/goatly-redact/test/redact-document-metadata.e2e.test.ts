@@ -1033,7 +1033,7 @@ export default function Page() {
         private: true,
         type: "module",
         dependencies: {
-          "@tanstack/redact": "0.3.1",
+          "@tanstack/redact": "0.5.11",
           "react-helmet-async": "3.1.0",
         },
       }),

@@ -5,7 +5,8 @@
  * Redact's `renderToPipeableStream` writes a boundary that suspended as
  *   shell:  <!--$?N--><div id="B:N">fallback</div><!--/$-->  …  <script>RUNTIME</script>
  *   later:  [resource hints] <div hidden id="S:N">content</div><script>$RC(N)</script>
- *           (or `$RL(N,[[href,precedence,…attributes]])` when the content needs stylesheets)
+ *           (or `$RL(N,[[href,precedence,…attributes]])` when the content needs stylesheets; both
+ *           with a last argument `1` when it has inline styles with a precedence)
  * and the runtime replaces the fallback with the content and marks the boundary resolved
  * (`<!--$N-->`). The content of a boundary can have boundaries of its own, revealed later.
  *
@@ -32,10 +33,14 @@ export function spliceSuspenseBoundaries(
       if (idEnd === -1 || !/^\d+$/.test(id)) return undefined
       const contentStart = idEnd + 2
       // the content ends where its reveal script starts
-      const rc = tail.indexOf(`</div><script>$RC(${id})</script>`, contentStart)
-      const rl = tail.indexOf(`</div><script>$RL(${id},`, contentStart)
-      const end = rc !== -1 && (rl === -1 || rc < rl) ? rc : rl
-      if (end === -1) return undefined
+      const reveal = new RegExp(
+        `</div><script>\\$R(?:C\\(${id}(?:,1)?\\)</script>|L\\(${id},)`,
+        "g",
+      )
+      reveal.lastIndex = contentStart
+      const match = reveal.exec(tail)
+      if (!match) return undefined
+      const end = match.index
       const content = tail.slice(contentStart, end)
       const scriptStart = end + "</div>".length
       const scriptEnd = tail.indexOf("</script>", scriptStart)
@@ -45,7 +50,7 @@ export function spliceSuspenseBoundaries(
       // (a boundary inside a fallback that was replaced already: `$RC` skips it too)
       if (replaced === undefined) continue
       doc = replaced
-      if (end === rl) {
+      if (!match[0].endsWith("</script>")) {
         const styles = parseStyles(
           tail.slice(scriptStart + `<script>$RL(${id},`.length, scriptEnd),
           (href) => hasStylesheet(doc, href) || hasStylesheet(head, href),
@@ -140,7 +145,7 @@ const hasStylesheet = (html: string, href: string) =>
 function parseStyles(json: string, exists: (href: string) => boolean): string | undefined {
   let list: unknown
   try {
-    list = JSON.parse(json.replace(/\)$/, ""))
+    list = JSON.parse(json.replace(/(?:,1)?\)$/, ""))
   } catch {
     return undefined
   }
@@ -156,33 +161,4 @@ function parseStyles(json: string, exists: (href: string) => boolean): string | 
     out += `${tag}/>`
   }
   return out
-}
-
-/**
- * Redact's `renderToString` (no streaming) leaves a boundary that suspended pending –
- * `<!--$?N--><div id="B:N">fallback</div><!--/$-->`, whose content never arrives, so the browser
- * would show the fallback forever. Like React's `renderToString`, make such boundaries
- * client-rendered (`<!--$!N-->fallback<!--/$-->`): the browser renders their content.
- */
-export function clientRenderPendingBoundaries(html: string): string {
-  let out = html
-  let from = 0
-  for (;;) {
-    const start = out.indexOf("<!--$?", from)
-    if (start === -1) return out
-    const m = /^<!--\$\?(\d+)--><div id="B:\1">/.exec(out.slice(start, start + 64))
-    if (!m) {
-      from = start + 6
-      continue
-    }
-    const contentStart = start + m[0].length
-    const end = boundaryEnd(out, contentStart)
-    if (end === -1 || !out.endsWith("</div>", end)) {
-      from = contentStart
-      continue
-    }
-    const fallback = out.slice(contentStart, end - "</div>".length)
-    out = `${out.slice(0, start)}<!--$!${m[1]}-->${fallback}${out.slice(end)}`
-    from = start
-  }
 }

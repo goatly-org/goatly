@@ -401,6 +401,25 @@ scenarios.updaterThis = async (root, el) => {
   log(el.innerHTML)
 }
 
+// a class that skips its render does not render the function components below it either, unless they
+// have an update of their own
+scenarios.skippedChildren = async (root) => {
+  let force, setOwn
+  function Fn({ name }) { log("Fn render " + name); return null }
+  function Own() { const [n, s] = useState(0); setOwn = s; log("Own render " + n); return null }
+  class Never extends Component {
+    shouldComponentUpdate() { return false }
+    render() { return h("div", null, h(Fn, { name: "never" }), h(Own)) }
+  }
+  class Pure extends PureComponent {
+    render() { return h("div", null, h(Fn, { name: "pure" })) }
+  }
+  function Parent() { const [n, f] = useReducer((x) => x + 1, 0); force = f; return [h(Never, { key: 1, n }), h(Pure, { key: 2, v: 1 })] }
+  root.render(h(Parent)); await wait()
+  log("-- parent re-render"); force(); await wait()
+  log("-- parent + own update"); force(); setOwn(1); await wait()
+}
+
 window.__run = async () => {
   const results = {}
   for (const [name, fn] of Object.entries(scenarios)) {
@@ -533,6 +552,14 @@ const BROWSER_EXPECTED: Record<string, string[]> = {
     "S render want=true data=null",
     "S render want=true data=ok",
     "ok",
+  ],
+  skippedChildren: [
+    "Fn render never",
+    "Own render 0",
+    "Fn render pure",
+    "-- parent re-render",
+    "-- parent + own update",
+    "Own render 1",
   ],
   updaterThis: ["<q>cWM 1,cWRP 1-&gt;2,own 2,transition 2</q>"],
 }

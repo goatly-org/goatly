@@ -10,7 +10,7 @@ import { patches as portalEvents } from "./redact-patches/portal-events"
 import { patches as useId } from "./redact-patches/use-id"
 
 /**
- * Fixes for gaps of TanStack Redact (0.3) compared to React, applied to Redact's published files
+ * Fixes for gaps of TanStack Redact (0.5) compared to React, applied to Redact's published files
  * wherever they are loaded: by Vite (browser bundle, SSR bundle, dev client), and by the renderer's
  * Node hooks on Node and Bun (dev SSR, Node code; see renderer.ts and vite.ts) – like Redact's own
  * Vite plugin rewrites its runtime for React 18.
@@ -205,20 +205,6 @@ function attributeName(name, isSvg) {
     ],
   },
   {
-    name: "style values on the server (no px for CSS custom properties, no empty or boolean values)",
-    file: "dist/server/escape.js",
-    edits: [
-      [
-        "    if (v == null || v === false)\n      continue;\n",
-        '    if (v == null || typeof v === "boolean" || v === "")\n      continue;\n',
-      ],
-      [
-        '    const value = typeof v === "number" && !UNITLESS_STYLE.test(key) && v !== 0 ? v + "px" : v;\n',
-        '    const value = typeof v === "number" && !key.startsWith("--") && !UNITLESS_STYLE.test(key) && v !== 0 ? v + "px" : v;\n',
-      ],
-    ],
-  },
-  {
     name: "<!-- in inline scripts (escaped only next to <script, like the HTML parser needs)",
     file: "dist/server/escape.js",
     edits: [
@@ -238,8 +224,8 @@ function attributeName(name, isSvg) {
     file: "dist/dom/dom.js",
     edits: [
       [
-        "function createHostNode(type, isSvg, owner = document) {\n",
-        `function createHostNode(type, isSvg, owner = document) {
+        "function createHostNode(type, isSvg, owner) {\n",
+        `function createHostNode(type, isSvg, owner) {
   if (type === "script" && !isSvg) {
     const goatlyDiv = owner.createElement("div");
     goatlyDiv.innerHTML = "<script><\\/script>";

@@ -4,11 +4,11 @@ import type { RedactPatch } from "../redact-patches"
  * Hydration like React 19: attribute, style and dangerouslySetInnerHTML differences keep the server
  * DOM instead of re-creating the page; suppressHydrationWarning also covers text.
  *
- * Redact compares every prop while hydrating and re-creates the DOM from the nearest safe host (in
- * practice the page) on any difference. React 19 never patches up attributes: it keeps the server's
- * element with the server's attribute values, style and inner HTML (it only warns in development,
- * here through onRecoverableError), and so does this patch; production builds skip the comparison,
- * like React. One exception: a value with a `useId` id (`_R_…_`, or Redact's own `:R…`) still
+ * React 19 never patches up attributes: it keeps the server's element with the server's attribute
+ * values, style and inner HTML, and only warns in development. Redact does this for attributes and
+ * style, but re-creates the DOM from the nearest safe host (in practice the page) when
+ * dangerouslySetInnerHTML differs. With this patch it keeps that too (reported in development through
+ * onRecoverableError), and production builds skip the comparison, like React. One exception: a value with a `useId` id (`_R_…_`, or Redact's own `:R…`) still
  * re-creates the DOM: keeping the server's ids would leave the client's pointing to nothing.
  *
  * Text differences still re-create the DOM (React does too), except inside an element with
@@ -36,6 +36,11 @@ export const patches: RedactPatch[] = [
       [
         "    if (event || props.suppressHydrationWarning)\n      continue;\n",
         '    if (event || props.suppressHydrationWarning || process.env.NODE_ENV === "production" && !recoverInPlace && !goatlyHasHydrationId(value))\n      continue;\n',
+      ],
+      // Redact keeps the server's attributes itself; not those with an id
+      [
+        '    if (mismatch && !recoverInPlace && !(k[0] === "o" && k[1] === "n") && k !== "dangerouslySetInnerHTML") {\n',
+        '    if (mismatch && !recoverInPlace && !(k[0] === "o" && k[1] === "n") && k !== "dangerouslySetInnerHTML" && !goatlyHasHydrationId(value)) {\n',
       ],
       // report (onRecoverableError, development only), keep the server's value and go on hydrating
       [

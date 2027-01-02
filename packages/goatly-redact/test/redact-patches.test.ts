@@ -125,7 +125,7 @@ describe("@goatly/redact's patches of Redact", () => {
       expect(out).toContain("goatlySanitizeURL") // another patch of the file still applies
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toMatch(
-        /TanStack Redact 0\.3\.\d+: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
+        /TanStack Redact 0\.5\.\d+: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
       )
     })
   })
@@ -159,7 +159,7 @@ describe("@goatly/redact's patches of Redact", () => {
           expect(warn).toHaveBeenCalledTimes(1)
           const message = String(warn.mock.calls[0]![0])
           expect(message).toMatch(
-            /^TanStack Redact 0\.3\.\d+: @goatly\/redact could not apply its fix /,
+            /^TanStack Redact 0\.5\.\d+: @goatly\/redact could not apply its fix /,
           )
           expect(message).toContain(`"${broken.name}" (${broken.file} has changed)`)
           expect(message).toContain(`Its fixes "${group}" only work together`)
@@ -175,7 +175,7 @@ describe("@goatly/redact's patches of Redact", () => {
     fs.mkdirSync(path.join(tmp, "work"), { recursive: true })
     fs.writeFileSync(path.join(tmp, "work/package.json"), JSON.stringify({ version: "7.7.7" }))
     const root = redactCopy(path.join(tmp, "work/dist/site/node_modules/@tanstack/redact"), {
-      version: "0.3.99",
+      version: "0.5.99",
     })
     const abs = path.join(root, "dist/server/escape.js")
     const code = fs
@@ -186,7 +186,7 @@ describe("@goatly/redact's patches of Redact", () => {
       patchRedactFile(abs, code)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toMatch(
-        /^TanStack Redact 0\.3\.99: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
+        /^TanStack Redact 0\.5\.99: @goatly\/redact could not apply its fix "<!-- in inline scripts/,
       )
     })
   })

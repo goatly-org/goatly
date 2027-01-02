@@ -170,8 +170,9 @@ export async function redactVitePlugins(options: {
       features: { ...features, ...REQUIRED_REDACT_FEATURES },
     }) as Plugin[]
   )
-    // When the site also has react@18 installed, this part rewrites Redact's browser runtime to
-    // React 18's element and context protocols, for elements created by real React. Here every
+    // When the site also has react@18 (or 19.0, 19.1) installed, this part rewrites Redact's browser
+    // runtime to that version's element and context protocols and useId format, for elements created
+    // and HTML rendered by real React. Here every
     // `react` import is Redact, and the server renders with Redact's own (React 19) protocols.
     .filter((plugin) => plugin.name !== "redact:react18")
   const isServer = (environment: { config: { consumer: string } }) =>

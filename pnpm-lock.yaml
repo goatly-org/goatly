@@ -246,8 +246,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/goatly-source-filesystem
       '@tanstack/redact':
-        specifier: 0.3.1
-        version: 0.3.1(vite@8.4.6)
+        specifier: 0.5.11
+        version: 0.5.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(vite@8.4.6)
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../packages/goatly
@@ -834,8 +834,8 @@ importers:
         version: 1.5.4
     devDependencies:
       '@tanstack/redact':
-        specifier: 0.3.1
-        version: 0.3.1(vite@8.4.6)
+        specifier: 0.5.11
+        version: 0.5.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(vite@8.4.6)
       '@types/react':
         specifier: ^19.3.4
         version: 19.3.4
@@ -861,8 +861,8 @@ importers:
         specifier: workspace:*
         version: link:../../..
       '@tanstack/redact':
-        specifier: 0.3.1
-        version: 0.3.1(vite@8.4.6)
+        specifier: 0.5.11
+        version: 0.5.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(vite@8.4.6)
       gatsby:
         specifier: workspace:goatly@*
         version: link:../../../../goatly
@@ -1137,8 +1137,8 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5(vite@8.4.6)
       '@tanstack/redact':
-        specifier: 0.3.1
-        version: 0.3.1(vite@8.4.6)
+        specifier: 0.5.11
+        version: 0.5.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(vite@8.4.6)
       beautiful-mermaid:
         specifier: ^1.1.3
         version: 1.1.3
@@ -2688,15 +2688,21 @@ packages:
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
 
-  '@tanstack/redact@0.3.1':
-    resolution: {integrity: sha512-8A4SWi2RluvHj5j3/mifSPkUrhvmBLvvVXzM2DU7eTafvcWRXFLA/8cMe7ivZAbL7W1FMKZjitnIoP0sYIAWJA==}
+  '@tanstack/redact@0.5.11':
+    resolution: {integrity: sha512-gpfIV3w2rNM2gP3i9hsUftffFGu9ARVQHHf1jQju2ILEvx6GLALKRbWdDY/4DUv0hhCABj7/oK/QXGV1INQSaQ==}
     peerDependencies:
-      '@cloudflare/vite-plugin': 1.65.0
+      '@cloudflare/vite-plugin': 1.65.0 || 2.0.0-beta.v.11
+      '@types/react': '*'
+      '@types/react-dom': '*'
       next: ~15.5.0 || ~16.0.0 || ~16.1.0 || ~16.2.0 || ~16.3.0 || ~16.4.0
       vinext: ~1.3.0
       vite: '>=5'
     peerDependenciesMeta:
       '@cloudflare/vite-plugin':
+        optional: true
+      '@types/react':
+        optional: true
+      '@types/react-dom':
         optional: true
       next:
         optional: true
@@ -7343,12 +7349,14 @@ snapshots:
       tailwindcss: 4.3.5
       vite: 8.4.6(@types/node@22.18.13)(@vitejs/devtools@0.9.3)(jiti@2.7.0)(yaml@2.9.1)
 
-  '@tanstack/redact@0.3.1(vite@8.4.6)':
+  '@tanstack/redact@0.5.11(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(vite@8.4.6)':
     dependencies:
       '@jridgewell/remapping': 2.3.5
       acorn: 8.19.2
       magic-string: 0.30.21
     optionalDependencies:
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
       vite: 8.4.6(@types/node@22.18.13)(@vitejs/devtools@0.9.3)(jiti@2.7.0)(yaml@2.9.1)
 
   '@tokenizer/inflate@0.6.1(supports-color@7.2.0)':

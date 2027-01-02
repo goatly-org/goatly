@@ -1,6 +1,6 @@
 import { Link, type HeadFC } from "gatsby"
 
-/** Gaps of Redact 0.3 that goatly patches (see packages/goatly-redact/src/redact-patches.ts) */
+/** Gaps of Redact 0.5 that goatly patches (see packages/goatly-redact/src/redact-patches.ts) */
 export default function RedactFixes() {
   return (
     <main>

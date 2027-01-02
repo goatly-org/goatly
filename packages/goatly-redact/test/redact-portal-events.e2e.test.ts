@@ -106,6 +106,18 @@ function NestedInContent() {
   )
 }
 
+/** an input that removes itself while it has the focus */
+function Removed() {
+  const [shown, setShown] = useState(true)
+  return (
+    <div id="l-outer" {...h("l-outer", "Blur")}>
+      <ToBody>
+        <p id="l-portal" style={{ height: 30 }}>{shown && <input id="l-input" onKeyDown={() => setShown(false)} />}</p>
+      </ToBody>
+    </div>
+  )
+}
+
 function Toggle() {
   const [open, setOpen] = useState(false)
   return (
@@ -227,6 +239,7 @@ export default function PortalEvents() {
         </ToBody>
       </div>
       <input id="f-other" />
+      <Removed />
       <div id="k-outer" {...h("k-outer", "KeyDown")}>
         <ToBody>
           <input id="k-input" {...h("k-input", "KeyDown")} />
@@ -400,6 +413,8 @@ const EXPECTED: Array<[string, string]> = [
   ["F focus", CAPTURE_BUBBLE(["f-outer", "f-input"])],
   ["F blur", CAPTURE_BUBBLE(["f-outer-blur", "f-input-blur"])],
   ["K keydown", CAPTURE_BUBBLE(["k-outer", "k-input"])],
+  // no blur for a focused element that React removes
+  ["L remove the focused input", "inputs=0"],
   // enter/leave along the React tree
   ["G hover outer", "g-outer:bubble"],
   ["G hover portal", "g-portal:bubble"],
@@ -486,6 +501,12 @@ async function interact(page: any): Promise<Array<[string, string]>> {
   await run("F focus", () => page.focus("#f-input"))
   await run("F blur", () => page.focus("#f-other"))
   await run("K keydown", () => page.focus("#k-input").then(() => page.keyboard.press("a")))
+  await run("L remove the focused input", async () => {
+    await page.focus("#l-input")
+    await page.keyboard.press("a")
+    await page.waitForSelector("#l-input", { state: "detached" })
+    await push(() => "inputs=" + document.querySelectorAll("#l-portal input").length)
+  })
   for (const k of ["G", "P"]) {
     const outer = `#${k.toLowerCase()}-outer`
     const portal = `#${k.toLowerCase()}-portal`

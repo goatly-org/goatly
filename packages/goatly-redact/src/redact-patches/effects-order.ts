@@ -79,8 +79,8 @@ export const patches: RedactPatch[] = [
     edits: [
       ["function runEffects(root) {\n", `${TREE_ORDER}function runEffects(root) {\n`],
       [
-        "      const [batch, insertion, layout] = batches;\n",
-        "      const [batch, insertion, layout] = batches.map(goatlyTreeOrder);\n",
+        "    const [batch, insertion, layout] = batches;\n",
+        "    const [batch, insertion, layout] = batches.map(goatlyTreeOrder);\n",
       ],
     ],
   },
