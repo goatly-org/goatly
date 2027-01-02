@@ -1,6 +1,6 @@
 {
   "name": "@goatly/adapter-cloudflare",
-  "version": "0.0.0",
+  "version": "0.6.0",
   "description": "Cloudflare adapter for goatly: headers, redirects, and client-only routes on Workers and Pages",
   "keywords": [
     "cloudflare",

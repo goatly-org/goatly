@@ -1,5 +1,61 @@
 # goatly
 
+## 0.6.0
+
+### Minor Changes
+
+- [#301](https://github.com/goatly-org/goatly/pull/301) [`c0ec5cb`](https://github.com/goatly-org/goatly/commit/c0ec5cbceefe34b575140c738cf5bb6ed5a4972a) Thanks [@Pyrax](https://github.com/Pyrax)! - Add `@goatly/adapter-cloudflare`, an adapter for Cloudflare Workers and Pages: files with a hash in their name are cached for a year, and `headers`, `createRedirect`, and client-only routes (`matchPath`) work on Cloudflare. A build on Cloudflare uses it when it is installed.
+
+- [#300](https://github.com/goatly-org/goatly/pull/300) [`bb19c87`](https://github.com/goatly-org/goatly/commit/bb19c87fbd6f0b623629c331c6490804ba3c8454) Thanks [@Pyrax](https://github.com/Pyrax)! - Add `@goatly/adapter-vercel`, an adapter that sets up headers, redirects, client-only routes, and the 404 pages of sections on Vercel. A build on Vercel uses it when it is in the site's dependencies. Adapters also get `headerRules`: the `headers` of gatsby-config as written there, for hosts that limit the number of rules.
+
+- [#299](https://github.com/goatly-org/goatly/pull/299) [`218316b`](https://github.com/goatly-org/goatly/commit/218316b34c56010d1a699c62e30344f3df0d66a5) Thanks [@Pyrax](https://github.com/Pyrax)! - Gatsby's adapters work: the `adapter` and `headers` options of gatsby-config, e.g. with gatsby-adapter-netlify. They set up headers, redirects, and client-only routes on the host, and keep the cache between builds. Functions and the Image CDN are left out, as goatly builds static files. See the "Adapters" page of the docs.
+
+- [#290](https://github.com/goatly-org/goatly/pull/290) [`314c641`](https://github.com/goatly-org/goatly/commit/314c64139f61a0bba18291c7fec593f3c2340a76) Thanks [@Pyrax](https://github.com/Pyrax)! - Remove `typesVersions` from `goatly` and `@goatly/source-filesystem`. TypeScript 7 removed `moduleResolution: "node10"` (also called `"node"`), and only that setting read `typesVersions`. A site that still uses `"node10"` or `"node"` (the TypeScript 5 default for `module: "commonjs"`) no longer gets types for subpaths such as `gatsby/graphql` or `gatsby/node`. Set `"moduleResolution": "bundler"` (with `"module": "preserve"` or `"esnext"`) or `"node16"` in the site's `tsconfig.json`.
+
+- [#298](https://github.com/goatly-org/goatly/pull/298) [`98203d5`](https://github.com/goatly-org/goatly/commit/98203d5551e57f6490867d0d9d3171eea92c8d93) Thanks [@Pyrax](https://github.com/Pyrax)! - Client-only routes scale to large sites: the static pages that a `matchPath` such as `/docs/*` covers are no longer all listed in the app's JavaScript. A long list is split into small files in `public/page-data/match-paths/`, which the browser loads when it needs them. Adding a page no longer builds the HTML of every other page again on such sites. The API is unchanged. See [Client-only routes](https://github.com/goatly-org/goatly/blob/develop/docs/client-only-routes.md).
+
+- [#311](https://github.com/goatly-org/goatly/pull/311) [`47f8ea0`](https://github.com/goatly-org/goatly/commit/47f8ea030b67e3f49be3280bb462a2782fb4b91f) Thanks [@Pyrax](https://github.com/Pyrax)! - On Netlify, `gatsby-adapter-netlify` serves the 404 pages of `notFoundPages` without rules of your own. The catch-all `matchPath` that i18n plugins give these pages no longer answers unknown URLs with status 200.
+
+### Patch Changes
+
+- [#302](https://github.com/goatly-org/goatly/pull/302) [`a484a06`](https://github.com/goatly-org/goatly/commit/a484a066aa1f4b287aa4ca58b9bb610b3e0cc8a9) Thanks [@Pyrax](https://github.com/Pyrax)! - Update dependencies: Vite 8.4.5, magic-string 1.5.3, js-yaml 5.6.1, devframe 1.6.0 and other patch releases.
+
+- [#319](https://github.com/goatly-org/goatly/pull/319) [`9506864`](https://github.com/goatly-org/goatly/commit/9506864efbcbf693c45540482057518162ae94fb) Thanks [@Pyrax](https://github.com/Pyrax)! - Update dependencies, among them Vite 8.4.6, graphql 16.16 and MDX 3.2.
+
+- [#283](https://github.com/goatly-org/goatly/pull/283) [`adbf886`](https://github.com/goatly-org/goatly/commit/adbf88689547746fa6623a8167f8ffc4e96d5b97) Thanks [@Pyrax](https://github.com/Pyrax)! - Update dependencies: Vite 8.4.4, magic-string 1.5.1, devframe 1.5.0 and smaller patch releases.
+
+- [#304](https://github.com/goatly-org/goatly/pull/304) [`cb9bcab`](https://github.com/goatly-org/goatly/commit/cb9bcab15bb80691a77065cc76c7b081d6dd6c47) Thanks [@Pyrax](https://github.com/Pyrax)! - Update @vitejs/plugin-react to 6.4.0, whose peer range includes the oxc-transform-react versions that goatly needs for React Compiler.
+
+- [#307](https://github.com/goatly-org/goatly/pull/307) [`5dc2a5c`](https://github.com/goatly-org/goatly/commit/5dc2a5c245fded9cba5de938321d6b57b509079d) Thanks [@Pyrax](https://github.com/Pyrax)! - Pass the right `params` to collection route pages whose file name has a character such as `+`, `(` or `[` next to a field (`c++-{Post.title}.js`).
+
+- [#312](https://github.com/goatly-org/goatly/pull/312) [`9a8e4a2`](https://github.com/goatly-org/goatly/commit/9a8e4a209ce3ef2bb24a6354264828a2cc775f8f) Thanks [@Pyrax](https://github.com/Pyrax)! - Serve pages whose path has an extension (`/docs/intro.html`, `/docs/v1.2`) in develop to clients that don't ask for HTML, such as curl, `fetch` and link checkers, as Gatsby does. They got a 404; browsers got the page.
+
+- [#282](https://github.com/goatly-org/goatly/pull/282) [`ea77bf3`](https://github.com/goatly-org/goatly/commit/ea77bf37131d9211339a176b7b35fb7721727652) Thanks [@Pyrax](https://github.com/Pyrax)! - Report an import of a name that the module does not export in develop as the build does: `"X" is not exported by "module"`, with the importer, in the terminal and the error overlay. Before, server rendering failed with a misleading error (or got `undefined`), and in the browser the modules failed to link and the page stayed blank without an overlay.
+
+- [#313](https://github.com/goatly-org/goatly/pull/313) [`2bdd518`](https://github.com/goatly-org/goatly/commit/2bdd5189d3b7a1d65f3c2ec2786b4bb772a7e0f8) Thanks [@Pyrax](https://github.com/Pyrax)! - Show edits of page files in develop on sites whose components import from `gatsby` and share a React context with `gatsby-browser`. Before, a hot update of a page loaded a second copy of goatly's browser runtime and of the site's modules that import it: the page lost its state, or failed with an error such as "useToast must be used within a ToastProvider" and did not show the edit.
+
+- [#294](https://github.com/goatly-org/goatly/pull/294) [`6291979`](https://github.com/goatly-org/goatly/commit/62919799e5dee1db9e71b3bde46e214e79ebdf0b) Thanks [@Pyrax](https://github.com/Pyrax)! - Wait in develop until `onCreateNode` has transformed a changed file before running `createPages` and the page queries. When a transformer took longer than 50 ms, they ran without the file's child nodes (`Mdx`, `MarkdownRemark`), which failed with errors such as `Variable "$id" got invalid value undefined` until the next refresh.
+
+- [#281](https://github.com/goatly-org/goatly/pull/281) [`54a8e14`](https://github.com/goatly-org/goatly/commit/54a8e146e7d6fa9919b05e759786156a5b220d38) Thanks [@Pyrax](https://github.com/Pyrax)! - Fix imports by the `paths` and `baseUrl` of the site's `tsconfig.json` (`import Seo from "components/seo"`) in develop: they failed with "Failed to resolve import", while the build resolved them. Vite's `resolve.tsconfigPaths` is now on in develop and in the build, so a path from the tsconfig comes first, as in TypeScript.
+
+- [#315](https://github.com/goatly-org/goatly/pull/315) [`5ce489f`](https://github.com/goatly-org/goatly/commit/5ce489fd8ad7abf03dbff5b39c49c4a8feec2b2f) Thanks [@Pyrax](https://github.com/Pyrax)! - Keep the trailing slash of page paths with a dot, as Gatsby does: `/blog/release-10.0/` was created as `/blog/release-10.0`, also in the sitemap. Only paths that end with `.html`, `.json`, `.js`, `.map`, `.txt`, `.xml`, or `.pdf` stay without it.
+
+- [#279](https://github.com/goatly-org/goatly/pull/279) [`f0f8f4a`](https://github.com/goatly-org/goatly/commit/f0f8f4a6a638e62f680d6f93d0bad8f11fa9d078) Thanks [@Pyrax](https://github.com/Pyrax)! - Read the text of `graphql` tags raw, as Gatsby does: an escape in a query, as in `regex: "/a\\.b/"`, is GraphQL's, not JavaScript's. Before, such a query failed. A `graphql()` call still reads its argument's string value.
+
+- [#278](https://github.com/goatly-org/goatly/pull/278) [`003f059`](https://github.com/goatly-org/goatly/commit/003f05990362b38e56af5550f1ad26172a099380) Thanks [@Pyrax](https://github.com/Pyrax)! - Keep the fields that `createResolvers` adds to a type that is not a node type, such as `gatsbyImageData` of gatsby-transformer-cloudinary on an SDL type.
+
+- [#307](https://github.com/goatly-org/goatly/pull/307) [`5dc2a5c`](https://github.com/goatly-org/goatly/commit/5dc2a5c245fded9cba5de938321d6b57b509079d) Thanks [@Pyrax](https://github.com/Pyrax)! - Match URL paths, layout names and the opening line of frontmatter in linear time, so that a very long run of slashes or spaces no longer slows them down.
+
+- [#307](https://github.com/goatly-org/goatly/pull/307) [`5dc2a5c`](https://github.com/goatly-org/goatly/commit/5dc2a5c245fded9cba5de938321d6b57b509079d) Thanks [@Pyrax](https://github.com/Pyrax)! - Never change `Object.prototype` when the bundler's process receives plugin options with a `__proto__` key.
+
+- [#294](https://github.com/goatly-org/goatly/pull/294) [`6291979`](https://github.com/goatly-org/goatly/commit/62919799e5dee1db9e71b3bde46e214e79ebdf0b) Thanks [@Pyrax](https://github.com/Pyrax)! - Link the packages on npm to the website and to the right branch. goatly's README on npm is shorter, and the reference is in the documentation on GitHub.
+
+- [#280](https://github.com/goatly-org/goatly/pull/280) [`04accc5`](https://github.com/goatly-org/goatly/commit/04accc5efa3841d53a8a619dbf6b81586446c7f6) Thanks [@Pyrax](https://github.com/Pyrax)! - Give the location an absolute `href` while a page renders on the server, so that `new URL(location.href)` no longer stops the build. The server does not know the site's origin, so the `href` has the placeholder origin `http://localhost`, and `origin` and the host fields stay empty.
+
+- [#277](https://github.com/goatly-org/goatly/pull/277) [`afa0f42`](https://github.com/goatly-org/goatly/commit/afa0f4231784ad23bbaef98a19712a2d52b486b1) Thanks [@Pyrax](https://github.com/Pyrax)! - `getConfig()` in `onCreateWebpackConfig` gives the config with the settings of the plugins that ran before, as in Gatsby. So `replaceWebpackConfig(getConfig())` (for example in gatsby-plugin-svgr-svgo) no longer removes the aliases and definitions of other plugins, such as `__MANIFEST_PLUGIN_HAS_LOCALISATION__` of gatsby-plugin-manifest.
+
+- [#316](https://github.com/goatly-org/goatly/pull/316) [`2fd7997`](https://github.com/goatly-org/goatly/commit/2fd799774fc651fda5fd8e3e92d07e39e7971579) Thanks [@Pyrax](https://github.com/Pyrax)! - The rules that the `rules` helper of `onCreateWebpackConfig` makes have Gatsby's `test`. Plugins that look for a rule by it, such as gatsby-plugin-react-svg, no longer stop the build with `Cannot read properties of undefined (reading 'toString')`.
+
 ## 0.5.0
 
 ### Minor Changes

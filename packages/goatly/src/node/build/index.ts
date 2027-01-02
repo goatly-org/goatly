@@ -140,7 +140,7 @@ export interface BuildResult {
 
 type RenderError = { pagePath: string; message: string; stack?: string }
 
-const GENERATOR = "goatly 0.5.0"
+const GENERATOR = "goatly 0.6.0"
 const IN_PROCESS_THRESHOLD = 150
 const BATCH_SIZE = 32
 
