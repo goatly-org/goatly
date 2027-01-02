@@ -3,4 +3,6 @@ export default {
   trailingSlash: "always",
   // goatly: unknown URLs under /de/ get src/pages/de/404.tsx
   notFoundPages: ["/de"],
+  // goatly: client-side navigations run in a view transition (the browser tests navigate with it)
+  viewTransitions: true,
 }
